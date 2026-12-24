@@ -63,19 +63,24 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
   }
   // The pseudo-language turns every sample name, so a long Latin one is written here.
   const names = await main.locator('.member-name').evaluateAll((nodes) => nodes.map((node) => {
+    const range = document.createRange();
     node.textContent = 'CPU';
     const row = getComputedStyle(node.parentElement);
     const start = node.parentElement.getBoundingClientRect().right - parseFloat(row.paddingRight) - parseFloat(row.borderRightWidth);
-    const placed = Math.abs(node.getBoundingClientRect().right - start) < 1;
+    // The text, not its box: a box as wide as its column holds a Latin name at the wrong end.
+    range.selectNodeContents(node);
+    const placed = Math.abs(range.getBoundingClientRect().right - start) < 1;
     node.textContent = 'A long Latin name of a curve '.repeat(6);
-    const range = document.createRange();
     range.setStart(node.firstChild, 0);
     range.setEnd(node.firstChild, 1);
     const kept = node.scrollWidth > node.clientWidth && range.getBoundingClientRect().left >= node.getBoundingClientRect().left - 1;
-    return { placed, kept };
+    return { placed, kept, card: node.closest('article').className };
   }));
-  expect(names.length && names.every(({ placed }) => placed), 'a short Latin name stays at the start of its row');
-  expect(names.length && names.every(({ kept }) => kept), 'a long Latin name keeps its beginning');
+  for (const card of ['curve-card', 'sensor-card']) {
+    expect(names.some((name) => name.card.includes(card)), `a ${card} lists names`);
+  }
+  expect(names.every(({ placed }) => placed), 'a short Latin name stays at the start of its row');
+  expect(names.every(({ kept }) => kept), 'a long Latin name keeps its beginning');
   await main.locator('.sparkline-button').first().click();
   const plot = page.locator('.plot-svg');
   await plot.waitFor();
