@@ -120,6 +120,48 @@ fn an_off_that_ends_after_the_return_stays_blocked_while_it_runs_and_by_its_reco
 }
 
 #[test]
+fn an_outcome_saved_after_the_loss_does_not_revive_the_record() {
+    let h = one_monitor("console_outcome_after_loss");
+    lock_off(&h);
+    let outcome = h.journal.entries().remove(0);
+    assert!(outcome.phase.authorizes_automatic_restore());
+
+    // The worker chose this outcome before the loss and saves it after.
+    h.pool.update_auth(LOST);
+    h.journal.persist_outcome(outcome, &h.logger).unwrap();
+    assert_eq!(h.journal.entries()[0].phase, EntryPhase::Relinquished);
+
+    h.pool.update_auth(auth_console(1));
+    h.pool.request_restore_owned(false);
+    lock_off(&h);
+    assert_eq!(h.ddc.write_count(), 1);
+    assert_eq!(h.journal.entries().len(), 1);
+}
+
+#[test]
+fn an_off_that_succeeded_keeps_its_record_even_if_the_monitor_still_reads_on() {
+    let h = one_monitor("console_late_off_reads_on");
+    h.ddc.set_monitor(
+        MON_A,
+        FakeMonitorBehavior {
+            read_result_override: Some(Ok(VCP_POWER_ON)),
+            ..FakeMonitorBehavior::default()
+        },
+    );
+    h.ddc.block_writes_for(MON_A);
+    h.pool.request_off_managed(OffTrigger::LockDeadline);
+    h.ddc.wait_until_write_entered(MON_A);
+    h.pool.update_auth(LOST);
+    h.pool.update_auth(auth_console(1));
+    h.ddc.release_writes_for(MON_A);
+    h.pool.wait_idle_for_test();
+
+    assert_eq!(h.journal.entries()[0].phase, EntryPhase::Relinquished);
+    lock_off(&h);
+    assert_eq!(h.ddc.write_count(), 1);
+}
+
+#[test]
 fn an_off_that_failed_with_the_monitor_on_leaves_no_record_and_no_block() {
     let h = one_monitor("console_late_failed_off");
     h.ddc.set_monitor(
@@ -312,6 +354,20 @@ fn other_blocks_survive_the_return() {
     h.pool.set_display_yield(false);
     lock_off(&h);
     assert_eq!(h.ddc.write_count(), 3);
+
+    // A worker that Windows refused to start.
+    let h = one_monitor("console_degraded_slot");
+    h.pool
+        .shared
+        .fail_worker_spawn
+        .store(true, Ordering::SeqCst);
+    lock_off(&h);
+    assert!(h.pool.is_slot_degraded(MON_A));
+    h.pool.update_auth(LOST);
+    h.pool.update_auth(auth_console(1));
+    let state = h.pool.shared.state.lock().unwrap();
+    assert!(state.slots.values().all(|slot| slot.yielded.is_some()));
+    drop(state);
 
     // A journal that could not save the loss.
     let h = one_monitor("console_degraded");
