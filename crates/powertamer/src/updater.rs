@@ -17,6 +17,7 @@ pub(crate) mod lock;
 pub(crate) mod machine;
 pub(crate) mod manifest;
 pub(crate) mod net;
+pub(crate) mod schemas;
 pub(crate) mod semver;
 #[cfg(windows)]
 pub(crate) mod service;

@@ -1366,6 +1366,9 @@ mod tests {
             Ok(None)
         }
 
+        fn read_display_version(&self) -> io::Result<Option<String>> {
+            Ok(self.display_version.borrow().clone())
+        }
         fn write_display_version(&self, display_version: &str) -> io::Result<()> {
             *self.display_version.borrow_mut() = Some(display_version.to_owned());
             Ok(())
@@ -1948,6 +1951,9 @@ mod tests {
             impl UninstallRegistry for PostUnlockRegistry {
                 fn read_install_location(&self) -> io::Result<Option<String>> {
                     Ok(None)
+                }
+                fn read_display_version(&self) -> io::Result<Option<String>> {
+                    Ok(self.display_version.borrow().clone())
                 }
                 fn write_display_version(&self, display_version: &str) -> io::Result<()> {
                     // DisplayVersion write happens after cleanup and lock release.

@@ -18,6 +18,8 @@ const PROGRAM_BASENAMES: [&str; 3] = ["powertamer.exe", "powertamer-ui.exe", "pw
 pub(crate) trait UninstallRegistry {
     /// Reads `InstallLocation`, returning `Ok(None)` if the key or value is absent.
     fn read_install_location(&self) -> io::Result<Option<String>>;
+    /// Reads `DisplayVersion`, returning `Ok(None)` if the key or value is absent.
+    fn read_display_version(&self) -> io::Result<Option<String>>;
     /// Writes only `DisplayVersion` (ADR 0034 §4).
     fn write_display_version(&self, display_version: &str) -> io::Result<()>;
 }
@@ -32,9 +34,31 @@ impl UninstallRegistry for HkcuUninstallRegistry {
         win32::read_hkcu_string(UNINSTALL_KEY_PATH, "InstallLocation")
     }
 
+    fn read_display_version(&self) -> io::Result<Option<String>> {
+        win32::read_hkcu_string(UNINSTALL_KEY_PATH, "DisplayVersion")
+    }
+
     fn write_display_version(&self, display_version: &str) -> io::Result<()> {
         win32::write_hkcu_string(UNINSTALL_KEY_PATH, "DisplayVersion", display_version)
     }
+}
+
+/// Corrects `DisplayVersion` at an ordinary start of an installed release build, when the write that
+/// follows an update failed (ADR 0034 §4). Returns whether it was written.
+///
+/// Only for `dev` and `stable`, whose installer writes the build's own version. The installer of a
+/// `local` or `pr` build writes the version of its package instead.
+pub(crate) fn refresh_display_version(
+    channel: &str,
+    version: &str,
+    registry: &dyn UninstallRegistry,
+) -> io::Result<bool> {
+    if !matches!(channel, "stable" | "dev")
+        || registry.read_display_version()?.as_deref() == Some(version)
+    {
+        return Ok(false);
+    }
+    registry.write_display_version(version).map(|()| true)
 }
 
 /// Whether this running build is eligible for self-update and its verified install folder.
@@ -608,6 +632,10 @@ mod tests {
             }
         }
 
+        fn read_display_version(&self) -> io::Result<Option<String>> {
+            Ok(self.display_version.borrow().clone())
+        }
+
         fn write_display_version(&self, display_version: &str) -> io::Result<()> {
             *self.display_version.borrow_mut() = Some(display_version.to_owned());
             Ok(())
@@ -721,5 +749,20 @@ mod tests {
             reg.display_version.borrow().as_deref(),
             Some("0.1.0-dev.42+abcdef0")
         );
+    }
+
+    #[test]
+    fn an_installed_release_build_corrects_only_a_different_display_version() {
+        let registry = FakeRegistry::default();
+        let shown = || registry.display_version.borrow().clone();
+        for channel in ["local", "pr"] {
+            assert!(!refresh_display_version(channel, "0.2.0-local", &registry).unwrap());
+        }
+        assert_eq!(shown(), None);
+        assert!(refresh_display_version("dev", "0.2.0-dev.7", &registry).unwrap());
+        assert_eq!(shown().as_deref(), Some("0.2.0-dev.7"));
+        assert!(!refresh_display_version("dev", "0.2.0-dev.7", &registry).unwrap());
+        assert!(refresh_display_version("stable", "0.2.0", &registry).unwrap());
+        assert_eq!(shown().as_deref(), Some("0.2.0"));
     }
 }

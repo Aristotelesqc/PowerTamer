@@ -9,6 +9,7 @@ use super::{
     machine::{self, BuildRef, Phase, UpdaterState},
     manifest::{Channel, UpdateError, UpdateMode},
     net::{RELEASES, Transport},
+    schemas,
     semver::SemVer,
     stage,
     store::{self, PersistedState},
@@ -159,17 +160,21 @@ impl Worker {
                 Vec::new(),
             )
         } else {
-            let verify_inputs = stage::VerifyStagedInputs {
-                channel,
-                running: &running,
-                state: saved.channel(channel),
-                stable_base_floor: &floor,
-                supported_ceilings: (1, 1),
-                confirmed_channel_switch: false,
-                confirmed_downgrade: false,
-                trusted_keys,
-            };
-            match scan_staged_build(&data, verify_inputs, verify) {
+            // Data that cannot be read now only hides the staged build until the next check.
+            let staged = schemas::on_disk(&data).ok().and_then(|on_disk_schemas| {
+                let verify_inputs = stage::VerifyStagedInputs {
+                    channel,
+                    running: &running,
+                    state: saved.channel(channel),
+                    stable_base_floor: &floor,
+                    on_disk_schemas,
+                    confirmed_channel_switch: false,
+                    confirmed_downgrade: false,
+                    trusted_keys,
+                };
+                scan_staged_build(&data, verify_inputs, verify)
+            });
+            match staged {
                 Some(build) => (
                     UpdaterState::restored_staged(build, saved.last_checked_at_utc.clone()),
                     machine::blocked_by(resident.gates()),
@@ -309,6 +314,13 @@ impl Worker {
                 return Ok(());
             };
             let exe = std::env::current_exe().map_err(|_| UpdateError::FileError)?;
+            let on_disk_schemas = match schemas::on_disk(&self.data) {
+                Ok(on_disk_schemas) => on_disk_schemas,
+                Err(error) => {
+                    self.refusal = reported_refusal(policy, error);
+                    return Err(error);
+                }
+            };
             let id = format!("{}-{}", std::process::id(), SystemClock::new().now_utc_ms());
             self.resident
                 .install(
@@ -328,7 +340,7 @@ impl Worker {
                             running: &self.running,
                             state: self.saved.channel(self.channel),
                             stable_base_floor: &self.floor,
-                            supported_ceilings: (1, 1),
+                            on_disk_schemas,
                             confirmed_channel_switch: false,
                             confirmed_downgrade: false,
                             trusted_keys: TRUSTED_KEYS,
@@ -355,6 +367,7 @@ impl Worker {
             let _lease = lock.begin_mutation(&self.data)?;
             store::load(&path).map_err(|_| UpdateError::FileError)?
         };
+        let on_disk_schemas = schemas::on_disk(&self.data)?;
         let mut next = self.state.clone();
         let outcome = check::run_check(
             lock,
@@ -366,7 +379,7 @@ impl Worker {
                 running: &self.running,
                 state: before.channel(self.channel),
                 stable_base_floor: &self.floor,
-                supported_ceilings: (1, 1),
+                on_disk_schemas,
                 confirmed_channel_switch: false,
                 trusted_keys: keys,
             },

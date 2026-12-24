@@ -149,8 +149,8 @@ pub(crate) struct VerifyStagedInputs<'a> {
     /// The channel's persisted high-water marks.
     pub(crate) state: &'a State,
     pub(crate) stable_base_floor: &'a SemVer,
-    /// The config and journal schema versions supported by the target / on-disk data.
-    pub(crate) supported_ceilings: (u32, u32),
+    /// The config and journal schema versions of the data on disk ([`super::schemas::on_disk`]).
+    pub(crate) on_disk_schemas: (u32, u32),
     /// Explicit, user-confirmed `Dev -> Stable` channel switch (ADR 0009 §3, ADR 0025 §3).
     pub(crate) confirmed_channel_switch: bool,
     /// Explicit, user-confirmed downgrade to an older build (ADR 0025 §3).
@@ -190,7 +190,7 @@ pub(crate) fn verify_staged(
             &manifest,
             inputs.running,
             inputs.stable_base_floor,
-            inputs.supported_ceilings,
+            inputs.on_disk_schemas,
             true,
         )?;
     } else if manifest::decide(
@@ -198,7 +198,7 @@ pub(crate) fn verify_staged(
         inputs.running,
         inputs.state,
         inputs.stable_base_floor,
-        inputs.supported_ceilings,
+        inputs.on_disk_schemas,
         inputs.confirmed_channel_switch,
     )? != manifest::Decision::Available
     {
@@ -1588,7 +1588,7 @@ trusted comment: timestamp:1766016000\tfile:stable.json\tprehashed
             running: &running,
             state,
             stable_base_floor: &floor,
-            supported_ceilings: (1, 1),
+            on_disk_schemas: (1, 1),
             confirmed_channel_switch: false,
             confirmed_downgrade: false,
             trusted_keys: keys,
@@ -1655,7 +1655,7 @@ trusted comment: timestamp:1766016000\tfile:stable.json\tprehashed
                     running: &same_running,
                     state: &empty,
                     stable_base_floor: &floor,
-                    supported_ceilings: (1, 1),
+                    on_disk_schemas: (1, 1),
                     confirmed_channel_switch: false,
                     confirmed_downgrade: false,
                     trusted_keys: &[KEY],
