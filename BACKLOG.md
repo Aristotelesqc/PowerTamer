@@ -13,8 +13,8 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 5 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 37 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 6 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 36 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 1 |
 | [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 178 |
@@ -73,13 +73,13 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#174](https://github.com/Aristotelesqc/PowerTamer/issues/174) GPU support beyond NVIDIA: AMD, Intel, Qualcomm · backlog · p3
 
 - [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window · in-progress · p1 · 1/26 sub-issues closed
+  - [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors · review · p1
   - [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation · in-progress · p0
   - [#29](https://github.com/Aristotelesqc/PowerTamer/issues/29) Prototype to verify the stack · in-progress · p1
   - [#30](https://github.com/Aristotelesqc/PowerTamer/issues/30) DESIGN.md, tokens and lint setup · in-progress · p1
   - [#31](https://github.com/Aristotelesqc/PowerTamer/issues/31) Primitive components, wave 1 · in-progress · p1
   - [#50](https://github.com/Aristotelesqc/PowerTamer/issues/50) Section contracts and mock core · in-progress · p1
   - [#51](https://github.com/Aristotelesqc/PowerTamer/issues/51) Pages, wave 1: shell, Status, General, Keep-awake and Tiers · in-progress · p1
-  - [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors · in-progress · p1
   - [#55](https://github.com/Aristotelesqc/PowerTamer/issues/55) Primitive components, wave 2 · in-progress · p1
   - [#63](https://github.com/Aristotelesqc/PowerTamer/issues/63) Icons: app icon and tray state glyphs · in-progress · p1
   - [#133](https://github.com/Aristotelesqc/PowerTamer/issues/133) UX review and reorganization of the settings pages · in-progress · p1
@@ -401,11 +401,11 @@ Label [area:monitors](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
+| [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors | review | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) | — |
 | [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | review | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500), [#510](https://github.com/Aristotelesqc/PowerTamer/pull/510) | — |
 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) Monitors module | in-progress | p0 | — | — | — |
 | [#17](https://github.com/Aristotelesqc/PowerTamer/issues/17) DDC/CI power control by hardware ID | in-progress | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) System mutation ownership, rollback and crash recovery | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
-| [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) | — |
 | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) | in-progress | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) | — |
 | [#109](https://github.com/Aristotelesqc/PowerTamer/issues/109) Validate connector-scoped monitor recovery after deep sleep on the reference PC | ready | p0 | — | — | — |
 | [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294) Screens that stay on while the session is locked: show who prevents it, report on return, optional enforcement | backlog | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
@@ -480,6 +480,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | --- | --- | --- | --- | --- | --- |
 | [#511](https://github.com/Aristotelesqc/PowerTamer/issues/511) Navigation leaves too little room for the page with large text | unclassified | — | — | — | bug |
 | [#213](https://github.com/Aristotelesqc/PowerTamer/issues/213) Stop validation feedback from shifting the Tiers custom-limits editor | blocked | p1 | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | bug |
+| [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors | review | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) | — |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
 | [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | review | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500), [#510](https://github.com/Aristotelesqc/PowerTamer/pull/510) | — |
 | [#506](https://github.com/Aristotelesqc/PowerTamer/issues/506) Choose the same language in the core, the window and pwrtmr for every tag | review | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | [#508](https://github.com/Aristotelesqc/PowerTamer/pull/508) | bug |
@@ -491,7 +492,6 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#31](https://github.com/Aristotelesqc/PowerTamer/issues/31) Primitive components, wave 1 | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#50](https://github.com/Aristotelesqc/PowerTamer/issues/50) Section contracts and mock core | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#51](https://github.com/Aristotelesqc/PowerTamer/issues/51) Pages, wave 1: shell, Status, General, Keep-awake and Tiers | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
-| [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) | — |
 | [#55](https://github.com/Aristotelesqc/PowerTamer/issues/55) Primitive components, wave 2 | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#63](https://github.com/Aristotelesqc/PowerTamer/issues/63) Icons: app icon and tray state glyphs | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#133](https://github.com/Aristotelesqc/PowerTamer/issues/133) UX review and reorganization of the settings pages | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | enhancement |
