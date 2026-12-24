@@ -28,6 +28,10 @@ const IDENTITY_INPUT: &str = "POWERTAMER_SOURCE_COMMIT";
 #[serde(deny_unknown_fields)]
 pub(crate) struct Recipe {
     recipe_version: u32,
+    /// The commit with its date and count, which the build embeds.
+    pub(crate) identity: Identity,
+    /// The merged commit that `pt-build` itself was built from.
+    tool_commit: String,
     target: String,
     profile: String,
     channel: String,
@@ -40,8 +44,9 @@ pub(crate) struct Recipe {
     msvc: String,
     windows_sdk: String,
     lockfiles: BTreeMap<String, String>,
-    /// Cargo settings of this account and of the folders above the copy, by place.
-    cargo_settings: BTreeMap<String, String>,
+    /// Cargo and npm settings of this account, and Cargo settings of the folders above the copy, by
+    /// place.
+    settings: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +65,8 @@ impl Recipe {
         source: &Path,
         listing: &Listing,
         cache: &Path,
+        identity: &Identity,
+        tool_commit: &str,
     ) -> Result<Self> {
         let text = |path: &str| {
             listing.sha256(path)?;
@@ -93,6 +100,8 @@ impl Recipe {
         }
         Ok(Self {
             recipe_version: RECIPE_VERSION,
+            identity: identity.clone(),
+            tool_commit: tool_commit.to_owned(),
             target: TARGET.to_owned(),
             profile: "release".to_owned(),
             channel: "local".to_owned(),
@@ -104,7 +113,7 @@ impl Recipe {
             msvc: msvc(tools, cache)?,
             windows_sdk: windows_sdk()?,
             lockfiles,
-            cargo_settings: cargo_settings(source)?,
+            settings: settings(source)?,
         })
     }
 
@@ -115,6 +124,22 @@ impl Recipe {
         Ok(sha256::to_hex(&hasher.finish()))
     }
 
+    /// Asks Node.js and pnpm for their versions again, in the folder where they build: a version
+    /// manager can choose another one there. Call it on a verified copy, since they read its files.
+    pub(crate) fn require_same_in(&self, tools: &Tools, folder: &Path) -> Result<()> {
+        for (name, expected) in [("node", &self.node), ("pnpm", &self.pnpm)] {
+            let mut command = tools.command(name, folder)?;
+            settle(&mut command, &self.pinned.rust).arg("--version");
+            let found = tools::output(command)?;
+            if found != *expected {
+                return Err(format!(
+                    "{name} is {expected} elsewhere and {found} for PowerTamer. Make {found} the default version, then run prepare again."
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// A build command in `folder`, with the variables this recipe stands for and nothing else.
     pub(crate) fn command(
         &self,
@@ -122,8 +147,8 @@ impl Recipe {
         name: &str,
         folder: &Path,
         target: &Path,
-        identity: &Identity,
     ) -> Result<Command> {
+        let identity = &self.identity;
         let mut command = tools.command(name, folder)?;
         settle(&mut command, &self.pinned.rust)
             .env("CARGO_TARGET_DIR", target)
@@ -137,11 +162,13 @@ impl Recipe {
     }
 }
 
-/// Keeps rustup and pnpm from choosing or downloading another version by themselves.
+/// Keeps rustup, Corepack and pnpm from choosing or downloading another version by themselves.
 fn settle<'a>(command: &'a mut Command, rust: &str) -> &'a mut Command {
     command
         .env("RUSTUP_TOOLCHAIN", rust)
         .env("RUSTUP_AUTO_INSTALL", "0")
+        .env("COREPACK_ENABLE_PROJECT_SPEC", "0")
+        .env("COREPACK_ENABLE_NETWORK", "0")
         .env("npm_config_manage_package_manager_versions", "false")
 }
 
@@ -211,8 +238,22 @@ fn require_major(name: &str, pinned: &str, found: &str) -> Result<()> {
     }
 }
 
-/// Cargo also reads settings outside the copy, and they can change the result.
-fn cargo_settings(source: &Path) -> Result<BTreeMap<String, String>> {
+/// Cargo and pnpm also read settings outside the copy, and they can change the result.
+fn settings(source: &Path) -> Result<BTreeMap<String, String>> {
+    let mut found = BTreeMap::new();
+    for (variable, file) in [
+        ("USERPROFILE", ".npmrc"),
+        ("LOCALAPPDATA", "pnpm/config/rc"),
+        ("LOCALAPPDATA", "pnpm/config/config.yaml"),
+        ("APPDATA", "npm/etc/npmrc"),
+    ] {
+        if let Some(folder) = std::env::var_os(variable) {
+            let path = Path::new(&folder).join(file);
+            if path.is_file() {
+                found.insert(format!("npm/{file}"), hash(&path)?);
+            }
+        }
+    }
     let home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .or_else(|| {
@@ -224,7 +265,6 @@ fn cargo_settings(source: &Path) -> Result<BTreeMap<String, String>> {
         .skip(1)
         .enumerate()
         .map(|(level, folder)| (format!("above-{}", level + 1), folder.join(".cargo")));
-    let mut found = BTreeMap::new();
     for (place, folder) in home
         .map(|home| ("home".to_owned(), home))
         .into_iter()
@@ -233,13 +273,34 @@ fn cargo_settings(source: &Path) -> Result<BTreeMap<String, String>> {
         for name in ["config", "config.toml"] {
             let path = folder.join(name);
             if path.is_file() {
-                let (_, hash) = sha256::file_size_and_sha256(&path)
-                    .map_err(|error| failed("read", &path, &error))?;
-                found.insert(format!("{place}/{name}"), hash);
+                let text =
+                    fs::read_to_string(&path).map_err(|error| failed("read", &path, &error))?;
+                if includes_files(&text) {
+                    return Err(format!(
+                        "{} includes other files, which the approval would not cover",
+                        path.display()
+                    ));
+                }
+                found.insert(format!("cargo/{place}/{name}"), hash(&path)?);
             }
         }
     }
     Ok(found)
+}
+
+fn hash(path: &Path) -> Result<String> {
+    sha256::file_size_and_sha256(path)
+        .map(|(_, hash)| hash)
+        .map_err(|error| failed("read", path, &error))
+}
+
+/// Whether Cargo settings may name other files (`include`). Says yes too often rather than not
+/// enough: any key that starts with it counts.
+fn includes_files(settings: &str) -> bool {
+    settings.lines().any(|line| {
+        line.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '[' | '"' | '\''))
+            .starts_with("include")
+    })
 }
 
 #[cfg(windows)]
@@ -312,9 +373,11 @@ fn windows_sdk() -> Result<String> {
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) fn sample() -> Recipe {
+    pub(crate) fn sample(identity: Identity) -> Recipe {
         Recipe {
             recipe_version: RECIPE_VERSION,
+            identity,
+            tool_commit: "2".repeat(40),
             target: TARGET.into(),
             profile: "release".into(),
             channel: "local".into(),
@@ -330,7 +393,7 @@ pub(crate) mod tests {
             msvc: "14.50.1".into(),
             windows_sdk: "10.0.26100.0".into(),
             lockfiles: BTreeMap::new(),
-            cargo_settings: BTreeMap::new(),
+            settings: BTreeMap::new(),
         }
     }
 
@@ -372,16 +435,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn cargo_settings_that_include_files_are_found() {
+        for text in [
+            "include = \"other.toml\"",
+            "[net]\nretry = 2\n  include=[\"a\"]",
+            "\"include\" = \"a\"",
+            "[[include]]\npath = \"a\"",
+        ] {
+            assert!(includes_files(text), "{text}");
+        }
+        assert!(!includes_files("[build]\njobs = 4 # include\n"));
+    }
+
+    #[test]
     fn the_digest_changes_with_any_input() {
+        let sample = || {
+            sample(Identity {
+                commit: "1".repeat(40),
+                epoch: 1,
+                merges: 1,
+            })
+        };
         let digest = sample().digest().unwrap();
         let mut linker = sample();
         linker.msvc = "14.50.2".into();
         let mut settings = sample();
         settings
-            .cargo_settings
-            .insert("home/config.toml".into(), "0".into());
-        assert_ne!(linker.digest().unwrap(), digest);
-        assert_ne!(settings.digest().unwrap(), digest);
+            .settings
+            .insert("cargo/home/config.toml".into(), "0".into());
+        let mut tool = sample();
+        tool.tool_commit = "3".repeat(40);
+        let mut date = sample();
+        date.identity.epoch = 2;
+        for changed in [linker, settings, tool, date] {
+            assert_ne!(changed.digest().unwrap(), digest);
+        }
         let json = serde_json::to_string(&sample()).unwrap();
         let read: Recipe = serde_json::from_str(&json).unwrap();
         assert_eq!(read.digest().unwrap(), digest);

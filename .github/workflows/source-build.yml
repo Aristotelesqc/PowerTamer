@@ -12,7 +12,11 @@ on:
       - tools/pt-build/**
       - crates/powertamer/build.rs
       - crates/powertamer/src/build_info/**
+      - crates/powertamer/src/updater/sha256.rs
       - apps/ui/src-tauri/build.rs
+      - apps/ui/package.json
+      - rust-toolchain.toml
+      - .node-version
   pull_request:
     paths: *paths
 
@@ -44,7 +48,7 @@ jobs:
       - name: Seal, build and package this commit
         env:
           PT_BUILD_TEST_CACHE: C:\t\pt-build
-          # None of these may reach the build.
-          RUSTFLAGS: --cfg pt_build_leak
-          POWERTAMER_BUILD_CHANNEL: pr
+          # Each of these breaks the build if it leaks into it, and leaves this test alone.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '9'
+          NODE_OPTIONS: --require C:/pt-build-leak/missing.js
         run: cargo test --locked -p pt-build compile::tests::end_to_end -- --ignored --exact --nocapture

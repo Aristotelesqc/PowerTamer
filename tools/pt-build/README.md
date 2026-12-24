@@ -18,9 +18,10 @@ cargo run --locked --release -p pt-build -- prepare --commit <full SHA>
 ```
 
 `prepare` reads `dev` and `main` from GitHub, copies the files of the commit into a sealed folder
-without running any of them, and prints a JSON object: the commit, the SHA-256 digest of the copy, and
-the recipe (tools with their versions, lock files, Cargo settings outside the copy) with its digest.
-**This is what a person approves.** An agent may show it and pass the answer on, never answer itself
+without running any of them, and prints a JSON object with three values: the commit, the SHA-256
+digest of the copy, and the digest of the recipe. The recipe is printed too: the commit's date and
+count, this tool's own commit, the build tools with their versions, the lock files, and the Cargo and
+npm settings outside the copy. **This is what a person approves.** An agent may show it and pass the answer on, never answer itself
 (ADR 0044 §2).
 
 ```powershell
@@ -28,14 +29,19 @@ cargo run --locked --release -p pt-build -- compile --commit <full SHA> `
   --source-digest <digest> --recipe-digest <digest>
 ```
 
-`compile` takes the approved values back. It refuses if the copy, a tool or a setting changed since,
-then builds, checks that the core carries the approved commit, and prints the folder of the package:
-`powertamer.exe`, `powertamer-ui.exe` and `manifest.json` with the size and SHA-256 of each file. The
-hashes prove that the files are intact, not who made them.
+`compile` takes the approved values back. It refuses if the copy, a tool, a setting or `pt-build`
+itself changed since. Then it builds, checks that the core carries the approved commit, and prints the
+folder of the package: `powertamer.exe`, `powertamer-ui.exe` and `manifest.json` with the size and
+SHA-256 of each file. The hashes prove that the files are intact, not who made them.
 
 It needs Git, Rust (through rustup), Node.js, pnpm, the Visual Studio C++ tools and the Windows SDK. It
 says which one is missing and installs none of them. A tool runs with a short list of inherited
-variables, so `RUSTFLAGS`, `CARGO_*` or an npm setting of the caller never changes the result unseen.
+variables, so `RUSTFLAGS`, `CARGO_*` or `NODE_OPTIONS` of the caller never reaches the build. Settings
+files of the account still apply, and any change to them asks for a new approval. A Cargo settings file
+that includes other files is refused.
+
+If a build fails, for example without a network, run `prepare` again. It gives the same digests while
+nothing changed, so the approval still holds.
 
 ## Where it works
 

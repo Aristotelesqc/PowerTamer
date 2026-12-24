@@ -25,7 +25,6 @@ struct Manifest<'a> {
     source_digest: String,
     recipe_digest: String,
     recipe: &'a Recipe,
-    tool_commit: &'a str,
     files: Vec<PackagedFile>,
 }
 
@@ -45,8 +44,8 @@ struct Finished<'a> {
     commit: &'a str,
 }
 
-/// Copies the executables of `built` into a folder named by the digest of its manifest, and deletes
-/// the package it replaces.
+/// Copies the executables of `built` into a folder named by the digest of its manifest, then deletes
+/// the package it replaces. A file of the old one that is still open does not lose the new one.
 pub(crate) fn store(
     cache: &Cache,
     built: &Path,
@@ -71,7 +70,7 @@ pub(crate) fn store(
             sha256,
         });
     }
-    let commit = prepared.identity.commit.as_str();
+    let commit = prepared.recipe.identity.commit.as_str();
     let manifest = to_json(&Manifest {
         schema_version: 1,
         channel: "local",
@@ -81,7 +80,6 @@ pub(crate) fn store(
         source_digest: prepared.source.digest()?,
         recipe_digest: prepared.recipe.digest()?,
         recipe: &prepared.recipe,
-        tool_commit: &prepared.tool_commit,
         files,
     })?;
     let path = draft.join(MANIFEST);
@@ -91,10 +89,13 @@ pub(crate) fn store(
     let digest = sha256::to_hex(&hasher.finish());
 
     let folder = packages.join(&digest);
-    for old in others(&packages, &draft)? {
-        remove_dir(&old)?;
-    }
+    remove_dir(&folder)?;
     fs::rename(&draft, &folder).map_err(|error| failed("rename", &draft, &error))?;
+    for old in others(&packages, &folder)? {
+        if let Err(reason) = remove_dir(&old) {
+            eprintln!("pt-build: the last package stays until the next build: {reason}");
+        }
+    }
     to_json(&Finished {
         folder: &folder,
         package_digest: &digest,
@@ -103,14 +104,14 @@ pub(crate) fn store(
     })
 }
 
-fn others(packages: &Path, draft: &Path) -> Result<Vec<PathBuf>> {
+fn others(packages: &Path, kept: &Path) -> Result<Vec<PathBuf>> {
     let entries = fs::read_dir(packages).map_err(|error| failed("read", packages, &error))?;
     let mut others = Vec::new();
     for entry in entries {
         let path = entry
             .map_err(|error| failed("read", packages, &error))?
             .path();
-        if path != draft {
+        if path != kept {
             others.push(path);
         }
     }

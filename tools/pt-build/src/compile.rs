@@ -3,7 +3,7 @@
 use crate::Result;
 use crate::cache::{Cache, failed};
 use crate::package;
-use crate::prepare::Prepared;
+use crate::prepare::{Prepared, own_commit};
 use crate::recipe::Recipe;
 use crate::tools::{self, Tools};
 use std::fs;
@@ -19,30 +19,57 @@ pub(crate) struct Approval {
 }
 
 pub(crate) fn run(approval: &Approval) -> Result<String> {
+    let tool_commit = own_commit()?;
     let cache = Cache::open(&Cache::default_root()?)?;
     let tools = Tools::new(cache.root())?;
-    build(&cache, &tools, approval)
+    build(&cache, &tools, approval, tool_commit)
 }
 
-pub(crate) fn build(cache: &Cache, tools: &Tools, approval: &Approval) -> Result<String> {
+pub(crate) fn build(
+    cache: &Cache,
+    tools: &Tools,
+    approval: &Approval,
+    tool_commit: &str,
+) -> Result<String> {
     let prepared = approved(cache, approval)?;
-    // Last look before any code of the commit runs.
-    let recipe = Recipe::resolve(tools, &cache.source(), &prepared.source, cache.root())?;
-    if recipe != prepared.recipe {
-        return Err("a build tool changed since the approval. Run prepare again.".into());
-    }
+    // Last look before any code of the commit runs. The recipe also names this tool, which `prepare`
+    // found merged.
     let source = cache.source();
-    prepared.source.verify(&source)?;
+    let recipe = Recipe::resolve(
+        tools,
+        &source,
+        &prepared.source,
+        cache.root(),
+        &prepared.recipe.identity,
+        tool_commit,
+    )?;
+    if recipe != prepared.recipe {
+        return Err(
+            "a build tool, or pt-build itself, changed since the approval. Run prepare again."
+                .into(),
+        );
+    }
+    prepared.source.verify(&source).map_err(|reason| {
+        format!(
+            "{reason}. If an earlier build failed, run prepare again: the approval still holds while the digests are the same."
+        )
+    })?;
 
     let target = cache.target();
     let release = target.join("release");
     let interface = source.join("apps").join("ui");
+    recipe.require_same_in(tools, &interface)?;
     let command = |name: &str, folder: &Path, args: &[&str]| {
-        let mut command = recipe.command(tools, name, folder, &target, &prepared.identity)?;
+        let mut command = recipe.command(tools, name, folder, &target)?;
         command.args(args);
         tools::run(command)
     };
-    command("pnpm", &interface, &["install", "--frozen-lockfile"])?;
+    // A `pnpm-workspace.yaml` in a folder above would otherwise take over.
+    command(
+        "pnpm",
+        &interface,
+        &["install", "--ignore-workspace", "--frozen-lockfile"],
+    )?;
     command(
         "cargo",
         &source,
@@ -56,7 +83,7 @@ pub(crate) fn build(cache: &Cache, tools: &Tools, approval: &Approval) -> Result
     // The build must not have edited the source it was approved for.
     prepared.source.verify_unchanged(&source)?;
 
-    let version = require_identity(tools, &release, &prepared.identity.commit)?;
+    let version = require_identity(tools, &release, &recipe.identity.commit)?;
     let finished = package::store(cache, &release, &version, &prepared)?;
     // The package holds all that is needed; the copy and its build files take gigabytes.
     if let Err(reason) = cache.clear_build() {
@@ -75,7 +102,7 @@ fn approved(cache: &Cache, approval: &Approval) -> Result<Prepared> {
     let prepared: Prepared = serde_json::from_str(&text)
         .map_err(|_| "the prepared build is unreadable. Run prepare again.")?;
     let found = Approval {
-        commit: prepared.identity.commit.clone(),
+        commit: prepared.recipe.identity.commit.clone(),
         source_digest: prepared.source.digest()?,
         recipe_digest: prepared.recipe.digest()?,
     };
@@ -115,7 +142,7 @@ fn local_version(line: &str) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::cache::tests::TempDir;
-    use crate::git::Identity;
+
     use crate::git::tests::Repository;
     use crate::prepare::{seal, write_json};
     use crate::recipe::tests::sample;
@@ -144,16 +171,8 @@ mod tests {
         let commit = repository.commit(&[("a", b"1")]);
         let cache = Cache::open(&repository.dir.0.join("cache")).unwrap();
         let source = Listing::seal(&repository.reader(), &commit, &cache.source()).unwrap();
-        let prepared = Prepared {
-            identity: Identity {
-                commit: commit.clone(),
-                epoch: 1,
-                merges: 1,
-            },
-            tool_commit: "0".repeat(40),
-            source,
-            recipe: sample(),
-        };
+        let recipe = sample(repository.reader().identity(&commit).unwrap());
+        let prepared = Prepared { source, recipe };
         let approval = |commit: &str, source: &str, recipe: &str| Approval {
             commit: commit.to_owned(),
             source_digest: source.to_owned(),
@@ -189,10 +208,8 @@ mod tests {
         let repository = Repository::new("package-source");
         let commit = repository.commit(&[("a", b"1")]);
         let prepared = Prepared {
-            identity: repository.reader().identity(&commit).unwrap(),
-            tool_commit: commit.clone(),
             source: Listing::seal(&repository.reader(), &commit, &cache.source()).unwrap(),
-            recipe: sample(),
+            recipe: sample(repository.reader().identity(&commit).unwrap()),
         };
         let store = |content: &str| {
             for name in package::FILES {
@@ -243,7 +260,9 @@ mod tests {
             source_digest: value("source_digest"),
             recipe_digest: value("recipe_digest"),
         };
-        let finished = build(&cache, &tools, &approval).unwrap();
+        // Another version of the tool does not inherit the approval.
+        assert!(build(&cache, &tools, &approval, &"0".repeat(40)).is_err());
+        let finished = build(&cache, &tools, &approval, &commit).unwrap();
         eprintln!("{finished}");
         let finished: serde_json::Value = serde_json::from_str(&finished).unwrap();
         let folder = Path::new(finished["folder"].as_str().unwrap());
@@ -254,6 +273,6 @@ mod tests {
         }
         assert!(!cache.source().exists() && !cache.prepared().exists());
         // One approval builds once.
-        assert!(build(&cache, &tools, &approval).is_err());
+        assert!(build(&cache, &tools, &approval, &commit).is_err());
     }
 }

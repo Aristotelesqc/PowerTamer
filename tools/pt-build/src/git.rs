@@ -48,6 +48,8 @@ impl<'a> Git<'a> {
         command
             // A replaced object would show another tree under an approved SHA.
             .env("GIT_NO_REPLACE_OBJECTS", "1")
+            // So would a graft, which gives a commit other parents.
+            .env("GIT_GRAFT_FILE", "/dev/null")
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .arg("--no-optional-locks")
@@ -55,6 +57,8 @@ impl<'a> Git<'a> {
             .args(["-c", "core.hooksPath=/dev/null"])
             .args(["-c", "credential.helper="])
             .args(["-c", "maintenance.auto=false"])
+            // The longest rule wins, so a general rule for github.com does not apply.
+            .args(["-c", &format!("url.{UPSTREAM}.insteadOf={UPSTREAM}")])
             .args(args);
         Ok(command)
     }
@@ -63,8 +67,23 @@ impl<'a> Git<'a> {
         tools::output(self.command(args)?)
     }
 
+    /// An incomplete history would call a merged commit unmerged, and count it wrong.
+    pub(crate) fn require_full_history(&self) -> Result<()> {
+        if self.read(&["rev-parse", "--is-shallow-repository"])? == "false" {
+            Ok(())
+        } else {
+            Err("this checkout has no full history. Run git fetch --unshallow.".into())
+        }
+    }
+
     /// Updates the known state of `dev` and `main`, from the public repository only.
     pub(crate) fn fetch_merged_branches(&self) -> Result<()> {
+        if self.read(&["ls-remote", "--get-url", UPSTREAM])? != UPSTREAM {
+            return Err(
+                "a Git setting (url.*.insteadOf) sends GitHub addresses elsewhere. Nothing was built."
+                    .into(),
+            );
+        }
         let mut args = vec![
             "fetch",
             "--quiet",
@@ -103,9 +122,6 @@ impl<'a> Git<'a> {
 
     /// The identity that the build cannot read by itself in a copy without `.git`.
     pub(crate) fn identity(&self, commit: &str) -> Result<Identity> {
-        if self.read(&["rev-parse", "--is-shallow-repository"])? != "false" {
-            return Err("this checkout has no full history. Run git fetch --unshallow.".into());
-        }
         let exact = self.read(&[
             "rev-parse",
             "--verify",
@@ -295,6 +311,61 @@ pub(crate) mod tests {
         assert_eq!(identity.commit, commit);
         assert_eq!(identity.merges, 2);
         assert!(identity.epoch > 1_700_000_000);
+    }
+
+    #[test]
+    fn a_graft_does_not_make_a_commit_merged() {
+        let repository = Repository::new("graft");
+        let merged = repository.commit(&[("a", b"1")]);
+        repository.git(&["update-ref", BRANCHES[0], &merged]);
+        repository.git(&["update-ref", BRANCHES[1], &merged]);
+        repository.git(&["checkout", "--quiet", "--orphan", "other"]);
+        let other = repository.commit(&[("a", b"2")]);
+        fs::create_dir_all(repository.path().join(".git/info")).unwrap();
+        fs::write(
+            repository.path().join(".git/info/grafts"),
+            format!("{merged} {other}\n"),
+        )
+        .unwrap();
+        let git = repository.reader();
+        assert!(git.require_merged(&other, "commit").is_err());
+        assert!(git.require_merged(&merged, "commit").is_ok());
+    }
+
+    #[test]
+    fn another_address_for_the_repository_is_refused() {
+        let repository = Repository::new("address");
+        let git = repository.reader();
+        let address = || git.read(&["ls-remote", "--get-url", UPSTREAM]).unwrap();
+        assert_eq!(address(), UPSTREAM);
+        // A general rule, such as HTTPS to SSH, does not apply here.
+        repository.git(&[
+            "config",
+            "url.git@github.com:.insteadOf",
+            "https://github.com/",
+        ]);
+        assert_eq!(address(), UPSTREAM);
+        // A rule for this very address does, and is refused before anything is fetched.
+        repository.git(&[
+            "config",
+            "url.https://example.invalid/x.git.insteadOf",
+            UPSTREAM,
+        ]);
+        assert_ne!(address(), UPSTREAM);
+        assert!(git.fetch_merged_branches().is_err());
+    }
+
+    #[test]
+    fn a_shallow_checkout_is_named() {
+        let repository = Repository::new("shallow");
+        let commit = repository.commit(&[("a", b"1")]);
+        assert!(repository.reader().require_full_history().is_ok());
+        fs::write(
+            repository.path().join(".git/shallow"),
+            format!("{commit}\n"),
+        )
+        .unwrap();
+        assert!(repository.reader().require_full_history().is_err());
     }
 
     #[test]

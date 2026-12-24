@@ -14,6 +14,7 @@
 mod cache;
 mod compile;
 mod git;
+mod job;
 mod package;
 mod prepare;
 mod recipe;
@@ -50,10 +51,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = match request {
+    let result = job::end_children_with_this_process().and_then(|()| match request {
         Request::Prepare { commit } => prepare::run(&commit),
         Request::Compile(approval) => compile::run(&approval),
-    };
+    });
     match result {
         Ok(json) => {
             println!("{json}");
