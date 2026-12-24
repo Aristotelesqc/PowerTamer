@@ -12,7 +12,7 @@ import { textElements } from './used-fonts.mjs';
 
 // Other hosts than the reference (#457): what they may decide, their fonts and their gap.
 
-const hosts = { reference: 'windows', advisoryTag: 'windows-fonts', fonts: { stand: { family: 'Stand-in' } } };
+const hosts = { reference: 'windows', advisoryTag: 'windows-fonts', referenceOnlyTag: 'windows-only', fonts: { stand: { family: 'Stand-in' } } };
 
 test('one name per operating system, from a browser or from Node', () => {
   const { platformName } = createPlaywrightAdapter(null);
@@ -36,6 +36,13 @@ test('a contract that depends on the reference fonts only advises on another hos
   assert.equal(isAdvisory({ status: 'fail', error: 'timed out' }, tagged, 'linux', hosts), false, 'so is a contract that threw');
 });
 
+test('a contract that checks what only the reference has advises elsewhere, whatever the font', () => {
+  const only = { tags: ['languages', 'windows-only'] };
+  assert.equal(isAdvisory({ status: 'fail', fonts: ['Stand-in'] }, only, 'linux', hosts), true);
+  assert.equal(isAdvisory({ status: 'fail', fonts: ['Stand-in'] }, only, 'windows', hosts), false);
+  assert.equal(isAdvisory({ status: 'fail', error: 'timed out' }, only, 'linux', hosts), false, 'a crash is a defect anywhere');
+});
+
 test('an advisory result is never printed as a pass and never fails the run', () => {
   const run = { name: 'demo', status: 'pass', advisory: true, invariants: 3, seconds: 1, fonts: ['Other'] };
   assert.equal(runLine(run, 'linux', hosts), 'ADVISORY demo (3 checks, 1s): pass on linux with Other, judged on windows');
@@ -56,7 +63,9 @@ test('the project names a reference, readable page patterns and the families its
   for (const pattern of Object.values(HOSTS.pages)) assert.doesNotThrow(() => new RegExp(pattern));
   assert.ok(['windows', 'linux', 'macos'].includes(HOSTS.reference));
   for (const { name, tags } of CONTRACTS) {
-    for (const tag of tags.filter((tag) => /-fonts$/.test(tag))) assert.equal(tag, HOSTS.advisoryTag, `${name} has a tag nobody reads`);
+    for (const tag of tags.filter((tag) => tag.startsWith(`${HOSTS.reference}-`))) {
+      assert.ok([HOSTS.advisoryTag, HOSTS.referenceOnlyTag].includes(tag), `${name} has a tag nobody reads: ${tag}`);
+    }
   }
 });
 

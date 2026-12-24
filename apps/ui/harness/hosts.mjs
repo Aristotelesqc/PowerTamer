@@ -11,6 +11,10 @@ export const HOSTS = {
   // and neither a pass nor a failure.
   advisoryTag: 'windows-fonts',
 
+  // The tag of a contract that checks something only the reference has, such as its own fonts.
+  // Elsewhere its result is always advisory: no stand-in can give it a meaning.
+  referenceOnlyTag: 'windows-only',
+
   // Fonts measured to stand in for the reference's on another host (LINUX-GAP.md). They are downloaded for a run,
   // into its output folder, and never reach the application or this repository.
   fonts: {

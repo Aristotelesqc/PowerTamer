@@ -16,8 +16,9 @@
 //
 // It runs on any system Chrome runs on. The reference is named in harness/hosts.mjs. On another
 // system, a contract tagged as depending on the reference's fonts is ADVISORY (#457) unless its
-// page was drawn with a measured stand-in for them (host-fonts.mjs): its result is shown and
-// never decides the exit code, unless it threw or its page raised an uncaught error.
+// page was drawn with a measured stand-in for them (host-fonts.mjs), and one that checks what
+// only the reference has always is. An advisory result is shown and never decides the exit
+// code, unless the contract threw or its page raised an uncaught error.
 //
 // Chrome: `PT_CHROME=<path>` selects an executable; otherwise the installed Chrome
 // (`channel: 'chrome'`, present on GitHub's runners) is used.
@@ -75,12 +76,14 @@ export function settleRun(contract, { result, error, pageErrors = [] }) {
   return { run, reports: contract.selfTest ? [] : reports };
 }
 
-// Whether a run only advises: its contract depends on the reference host's fonts, and this is
-// another host that drew the page without a stand-in for them (or could not say what it used).
-// A contract that threw or raised a page error met a defect no font explains: it keeps its verdict.
+// Whether a run only advises, on another host than the reference: its contract checks what only
+// the reference has, or depends on the reference's fonts and no stand-in for them drew the page
+// (or the host could not say what did). A contract that threw did not measure the rest, and a page
+// error is a defect on any host: both keep their verdict.
 export function isAdvisory(run, { tags = [] }, platform, hosts = HOSTS) {
-  if (platform === hosts.reference || !tags.includes(hosts.advisoryTag) || run.pageErrors || run.error) return false;
-  return !Object.values(hosts.fonts).some(({ family }) => run.fonts?.includes(family));
+  if (platform === hosts.reference || run.pageErrors || run.error) return false;
+  if (tags.includes(hosts.referenceOnlyTag)) return true;
+  return tags.includes(hosts.advisoryTag) && !Object.values(hosts.fonts).some(({ family }) => run.fonts?.includes(family));
 }
 
 export const succeeded = (runs) => runs.every(({ status, advisory }) => advisory || status === 'pass');

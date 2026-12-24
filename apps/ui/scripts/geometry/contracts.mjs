@@ -6,7 +6,8 @@
 // select, radio, expander, number-input, dialog, navigation), a page (general,
 // keep-awake, tiers, status) or a concern (layout, focus, overlay, harness).
 // `windows-fonts` marks a contract that gave another verdict with another font than Windows' own
-// (harness/LINUX-GAP.md): on another system its result only advises (harness/hosts.mjs).
+// (harness/LINUX-GAP.md), and `windows-only` one that checks what only Windows has: on another
+// system their results only advise (harness/hosts.mjs).
 // `anchors` lists the `data-ui-component` anchors a contract's host locates
 // (contracts.test.mjs checks it): RenderRail's inspector names the contracts that
 // measure a component from it, and `--only` accepts an anchor as well.
@@ -20,7 +21,7 @@ export const CONTRACTS = [
   },
   {
     name: 'profiles-monitors', host: 'profiles-monitors.contract.playwright.js',
-    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'scenarios'], anchors: ['disclosure-panel', 'settings-card'],
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'scenarios', 'windows-fonts'], anchors: ['disclosure-panel', 'settings-card'],
   },
   {
     name: 'exploratory-observation', host: 'exploratory-observation.contract.playwright.js',
@@ -109,11 +110,11 @@ export const CONTRACTS = [
   {
     name: 'component-languages', host: 'component-languages.contract.playwright.js', url: 'harness/lab.html?lang=en-XA',
     anchors: ['curve-preview'],
-    options: { known: [] }, tags: ['languages', 'layout', 'harness'],
+    options: { known: [] }, tags: ['languages', 'layout', 'harness', 'windows-fonts'],
   },
   {
     name: 'script-fonts', host: 'script-fonts.contract.playwright.js', url: 'harness/primitives.html?lang=en',
-    tags: ['languages'],
+    tags: ['languages', 'windows-only'],
   },
   {
     name: 'language-fixture', host: 'language-fixture.playwright.js', url: 'scripts/fixtures/languages.html',

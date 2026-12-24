@@ -79,7 +79,7 @@ export function gap(reference, host) {
     const judged = differences.filter(({ difference }) => difference !== 'measurement');
     const agrees = verdict(left) === verdict(right) && judged.length === 0 && !left?.error && !right?.error;
     return {
-      name, reference: verdict(left), host: verdict(right), agrees,
+      name, reference: verdict(left), host: verdict(right), agrees, advisory: right?.advisory === true,
       checks: matched, shifts: shifts.length,
       differences: judged,
       // What the host said where the two disagree, so the cause can be looked up.
@@ -158,8 +158,8 @@ export function formatGap(reference, hosts, pages) {
         .map(({ page, scenarios, checks, differences, boxes }) => [page, scenarios, checks, differences, share(boxes), side(boxes.width), side(boxes.height)])),
       '',
       table(['Contract', 'Agrees', reference.name, host.name, 'Checks', 'Checks that differ', 'Same size', 'Other width', 'Other height'], rows
-        .map(({ name, agrees, reference: left, host: right, checks, differences, boxes }) => [
-          name, agrees ? 'yes' : '**no**', left, right, checks, differences.length, share(boxes), side(boxes.width), side(boxes.height)])));
+        .map(({ name, agrees, advisory, reference: left, host: right, checks, differences, boxes }) => [
+          name, agrees ? 'yes' : advisory ? 'no, advisory' : '**no**', left, right, checks, differences.length, share(boxes), side(boxes.width), side(boxes.height)])));
     const moved = reflows(compareBoxes(reference.reports, host.reports));
     if (moved.length) lines.push('', 'Largest differences of height:', '', ...moved);
     for (const { name, agrees, differences, failure } of rows) {
