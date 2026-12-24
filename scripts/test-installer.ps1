@@ -93,12 +93,16 @@ $answer = (& $client quit | Out-String).TrimEnd()
 if ($LASTEXITCODE -ne 0 -or $answer -cne 'status=not_running') { throw "Unexpected answer to quit: $answer" }
 
 Write-Host '2. An install waits for a short command to end by itself.'
+$running = Start-Program $core
+Wait-Until 'the installed core answers' { Test-CoreAnswers }
 Copy-Item -LiteralPath $standIn -Destination $client -Force
-$short = Start-Program $client @('3')
-$started = [DateTime]::Now
+$short = Start-Program $client @('4')
 Install 0
 if (-not $short.HasExited -or $short.ExitCode -ne 7) { throw 'The installer did not wait for the short command.' }
-if (($short.ExitTime - $started).TotalSeconds -lt 2) { throw 'The short command ended too early to test the wait.' }
+# The installer stops the core just before it waits for pwrtmr.
+if (-not $running.HasExited -or ($short.ExitTime - $running.ExitTime).TotalSeconds -lt 1) {
+    throw 'The short command ended before the installer waited for it.'
+}
 Assert-Installed
 
 Write-Host '3. An install ends a long command of the installed pwrtmr, and no other pwrtmr.'
@@ -139,7 +143,18 @@ Install 0
 if (Get-Core) { throw 'The core still runs.' }
 Assert-Installed
 
-Write-Host '6. The uninstaller ends a long command and removes the three programs.'
+Write-Host '6. An install that meets a file in use during the copy fails, and the next one repairs it.'
+# With no core to stop, the installer does not look at this file before the copy.
+$held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
+try {
+    Install 2
+} finally {
+    $held.Close()
+}
+Install 0
+Assert-Installed
+
+Write-Host '7. The uninstaller ends a long command and removes the three programs.'
 Copy-Item -LiteralPath $standIn -Destination $client -Force
 $long = Start-Program $client @('600')
 $null = Start-Program (Join-Path $app 'uninstall.exe') @('/S')
