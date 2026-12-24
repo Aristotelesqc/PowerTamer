@@ -16,6 +16,13 @@ that abandoned the install, and the core can stay stopped in one residual case, 
 the transaction): it logs `update_lock_lost` with the cause and the holder, keeps the staged build,
 and the next sign-in starts it again.*
 
+*Amended by [ADR 0044](0044-source-install-through-core.md#5-going-back-from-a-source-build)
+(2026-12-24): in §3, a revert confirmed on a source build, to the signed build it replaced, also
+waives the `non_release_build` refusal of ADR 0009 §3 for that one target; every check §3 never
+waives still holds, and an unsigned previous build is not offered. In §4, when a source install had
+to force the core to stop, `install.ps1` starts the installed core again if the swap cannot begin,
+and the supervisor does it otherwise.*
+
 ## Context
 
 ADR 0009 gives the user an update policy (`disabled`, `notify_only`, `download_and_prompt`,

@@ -21,6 +21,11 @@ granting silent build/launch approval), and `Dev` target selection during an exp
 signed channel transition remains gated on `developer_mode == true`; `stable` excludes the
 Preview Manager at compile time regardless of `developer_mode`.*
 
+*Extended by [ADR 0044](0044-source-install-through-core.md#3-developer-mode-a-live-stream-and-an-open-mock)
+(2026-12-24): on every channel, `stable` included, `developer_mode` also gates a source install over
+an installed core (`developer_mode_off` otherwise). It approves nothing by itself, and a first
+install and "Revert to previous version" do not depend on it.*
+
 ## Context
 
 ADR 0009 offers two update channels, `Stable` (default) and `Dev` (opt-in), and lets any user switch
