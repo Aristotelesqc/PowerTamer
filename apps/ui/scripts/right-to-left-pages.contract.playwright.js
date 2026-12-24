@@ -62,14 +62,20 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     expect(['0deg', 'none'].includes(opened), `the open ${name} arrow points down (${opened})`);
   }
   // The pseudo-language turns every sample name, so a long Latin one is written here.
-  const kept = await main.locator('.member-name').first().evaluate((node) => {
+  const names = await main.locator('.member-name').evaluateAll((nodes) => nodes.map((node) => {
+    node.textContent = 'CPU';
+    const row = getComputedStyle(node.parentElement);
+    const start = node.parentElement.getBoundingClientRect().right - parseFloat(row.paddingRight) - parseFloat(row.borderRightWidth);
+    const placed = Math.abs(node.getBoundingClientRect().right - start) < 1;
     node.textContent = 'A long Latin name of a curve '.repeat(6);
     const range = document.createRange();
     range.setStart(node.firstChild, 0);
     range.setEnd(node.firstChild, 1);
-    return node.scrollWidth > node.clientWidth && range.getBoundingClientRect().left >= node.getBoundingClientRect().left - 1;
-  });
-  expect(kept, 'a long Latin name keeps its beginning');
+    const kept = node.scrollWidth > node.clientWidth && range.getBoundingClientRect().left >= node.getBoundingClientRect().left - 1;
+    return { placed, kept };
+  }));
+  expect(names.length && names.every(({ placed }) => placed), 'a short Latin name stays at the start of its row');
+  expect(names.length && names.every(({ kept }) => kept), 'a long Latin name keeps its beginning');
   await main.locator('.sparkline-button').first().click();
   const plot = page.locator('.plot-svg');
   await plot.waitFor();
