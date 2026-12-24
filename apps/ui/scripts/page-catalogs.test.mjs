@@ -327,10 +327,24 @@ test('every Lighting reason and load state the core reports has a sentence in ev
   }
 });
 
+// A `%` that ends a message is a unit too ("Démarrage %"); elsewhere it can be the sign itself ("sans % pour").
+const frenchBreak = / [;:!?»]|« |[\d}] (?:%|°C|tr\/min|Gio|min|ms|Hz|W|s|h)(?![\p{L}\d'’])|\p{L} %$/u;
+
 test('French has no ordinary space before its punctuation and units', () => {
   const folder = new URL('../../../locales/fr/', import.meta.url);
-  const breaks = / [;:!?»]|« |[\d}] (?:%|°C|tr\/min|Gio|min|ms|Hz|W|s|h)(?![\p{L}\d’])/u;
-  const breakable = readdirSync(folder).flatMap((file) => readFileSync(new URL(file, folder), 'utf8').split('\n')
-    .flatMap((line, index) => (!line.startsWith('#') && breaks.test(line) ? [`${file}:${index + 1}`] : [])));
+  const catalogs = readdirSync(folder).filter((file) => file.endsWith('.ftl'));
+  assert.ok(catalogs.length > 0);
+  const breakable = catalogs.flatMap((file) => readFileSync(new URL(file, folder), 'utf8').split(/\r?\n/)
+    .flatMap((line, index) => (!line.startsWith('#') && frenchBreak.test(line) ? [`${file}:${index + 1}`] : [])));
   assert.deepEqual(breakable, []);
+});
+
+test('the French spacing check knows a unit from a word', () => {
+  for (const line of ['a = 5 %', 'a = { $n } s', 'a = { $n } h.', 'a = Démarrage %', 'a = Attention !']) {
+    assert.match(line, frenchBreak);
+  }
+  for (const line of [
+    'a = 5\u00a0%', 'a = { $n }\u00a0s', 'a = Démarrage\u00a0%', 'a = %', 'a = Un chemin sans % pour démarrer',
+    "a = { $app } s'arrête", 'a = { $app } s’arrête',
+  ]) assert.doesNotMatch(line, frenchBreak);
 });

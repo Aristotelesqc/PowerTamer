@@ -87,6 +87,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not build the stand-in for pwrtmr.' }
 Write-Host '1. A new install holds the three programs, and pwrtmr finds the core beside its folder.'
 Install 0
 Assert-Installed
+# A silent install shows no page, so only the hook of installer-hooks.nsh saves its language, by number.
+$saved = Get-ItemProperty -LiteralPath 'HKCU:\Software\powertamer\PowerTamer' -ErrorAction SilentlyContinue
+if ($saved.'Installer Language' -notmatch '^\d+$') { throw 'The language of the install is not saved for the uninstaller.' }
 $version = (& $client --version | Out-String).TrimEnd()
 if ($LASTEXITCODE -ne 0 -or -not $version.StartsWith('pwrtmr ')) { throw "Unexpected version: $version" }
 $answer = (& $client quit | Out-String).TrimEnd()
