@@ -686,7 +686,7 @@ export function createGeometryCore() {
   }
 
   const ENVIRONMENT_FIELDS = [
-    'viewport', 'devicePixelRatio', 'textScale', 'theme', 'locale', 'runtime', 'revision', 'userAgent',
+    'viewport', 'devicePixelRatio', 'textScale', 'theme', 'locale', 'runtime', 'platform', 'revision', 'userAgent',
   ];
 
   function environment(values = {}) {
@@ -706,7 +706,10 @@ export function createGeometryCore() {
     const env = report.environment;
     const viewport = env.viewport === UNAVAILABLE ? UNAVAILABLE : `${env.viewport.width}x${env.viewport.height}`;
     const context = `tolerance ${result.tolerance} px, dpr ${env.devicePixelRatio}, text ${env.textScale}, `
-      + `${viewport}, ${env.locale}, ${env.theme}, ${env.runtime}`;
+      + `${viewport}, ${env.locale}, ${env.theme}, ${env.runtime}`
+      // The operating system the browser ran on (#457), so cloud Linux evidence is never
+      // read as Windows evidence. Older reports have none.
+      + (env.platform && env.platform !== UNAVAILABLE ? ` on ${env.platform}` : '');
     const prefix = `${result.status.toUpperCase()} ${report.scenario} ${result.invariant}`;
     const worst = result.observations.find(({ status }) => status === 'fail')
       ?? result.observations.find(({ status }) => status === UNAVAILABLE);

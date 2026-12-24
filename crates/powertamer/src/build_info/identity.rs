@@ -25,6 +25,22 @@ impl GitIdentity {
             dirty,
         })
     }
+
+    /// The identity `pt-build` passes for a sealed source copy: commit, commit time and
+    /// first-parent count. All three or none: a partial identity fails the build instead of being
+    /// lost (ADR 0029 §2).
+    pub(super) fn from_source_inputs(
+        inputs: [Option<String>; 3],
+    ) -> Result<Option<Self>, &'static str> {
+        let [commit, epoch, merges] = match inputs {
+            [None, None, None] => return Ok(None),
+            [Some(commit), Some(epoch), Some(merges)] => [commit, epoch, merges],
+            _ => return Err("the source identity is incomplete"),
+        };
+        Self::from_git(&format!("{commit}\n{epoch}"), Some(&merges), false)
+            .map(Some)
+            .ok_or("the source identity is malformed")
+    }
 }
 
 pub(super) struct VersionIdentity {

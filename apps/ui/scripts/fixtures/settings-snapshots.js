@@ -9,9 +9,45 @@ const action = (action_id, unavailable_reason = null) => ({
   action_id, allowed: unavailable_reason === null, unavailable_reason,
 });
 
-const monitor = (index, edid_model_id, monitor_name, desktop_mode, physical_size_mm) => ({
+const fact = (value, source, status = 'reported') => ({ value, status, source });
+// An HDR monitor in use and an SDR one that lists a higher rate than the current one.
+const hdrFacts = {
+  name: fact('Example 27', 'edid'),
+  manufacture_date: fact({ year: 2025, week: 14, model_year: false }, 'edid'),
+  physical_size_mm: fact({ width: 597, height: 336 }, 'edid'),
+  color_primaries: fact({ red: [0.68, 0.32], green: [0.265, 0.69], blue: [0.15, 0.06], white: [0.3125, 0.3291] }, 'edid'),
+  connection: fact('displayport', 'wmi'),
+  listed_modes: fact({
+    preferred: { width: 2560, height: 1440, refresh_hz: 59.951 },
+    modes: [{ width: 2560, height: 1440, refresh_hz: 143.97 }, { width: 2560, height: 1440, refresh_hz: 59.951 }],
+  }, 'wmi'),
+  bits_per_color: fact(10, 'dxgi'),
+  color_space: fact('hdr10', 'dxgi'),
+  luminance_nits: fact({ min: 0.05, max: 603, max_full_frame: 400 }, 'dxgi'),
+  color_mode: fact('hdr', 'ccd'),
+  hdr_supported: fact(true, 'ccd'),
+};
+const sdrFacts = {
+  ...hdrFacts,
+  name: fact('Example 24', 'edid'),
+  manufacture_date: fact({ year: 2021, week: null, model_year: false }, 'edid'),
+  physical_size_mm: fact({ width: 531, height: 299 }, 'edid'),
+  connection: fact('hdmi', 'wmi'),
+  listed_modes: fact({
+    preferred: { width: 1920, height: 1080, refresh_hz: 60 },
+    modes: [{ width: 1920, height: 1080, refresh_hz: 74.973 }, { width: 1920, height: 1080, refresh_hz: 60 }],
+  }, 'wmi'),
+  bits_per_color: fact(8, 'dxgi'),
+  color_space: fact('srgb', 'dxgi'),
+  // The monitor states no luminance, so Windows fills in a standard display.
+  luminance_nits: fact({ min: 0.5, max: 270, max_full_frame: 270 }, 'dxgi', 'default'),
+  color_mode: fact('sdr', 'ccd'),
+  hdr_supported: fact(false, 'ccd'),
+};
+const monitor = (index, edid_model_id, monitor_name, desktop_mode, physical_size_mm, facts) => ({
   resource_id: `monitor:EXAMPLE#${index}`, display_name: `\\\\.\\DISPLAY${index}`, edid_model_id,
   physical_monitor_count: 1, monitor_name, adapter_name: 'Example Graphics Adapter', desktop_mode, physical_size_mm,
+  facts,
 });
 
 // The updater contract of a `local` build (docs/core-pipe-mock.md#updater-contract).
@@ -83,8 +119,8 @@ export function realSettingsSnapshots(connection_epoch = '1') {
     }, {
       discovery: 'observed', discovery_error: null,
       monitors: [
-        monitor('1', 'EXA0027', 'Example 27', { x: 0, y: 0, width: 2560, height: 1440, refresh_hz: 144, rotation: 0 }, { width: 597, height: 336 }),
-        monitor('2', 'EXA0024', 'Example 24', { x: -1080, y: -240, width: 1080, height: 1920, refresh_hz: 60, rotation: 90 }, { width: 531, height: 299 }),
+        monitor('1', 'EXA0027', 'Example 27', { x: 0, y: 0, width: 2560, height: 1440, refresh_hz: 144, rotation: 0 }, { width: 597, height: 336 }, hdrFacts),
+        monitor('2', 'EXA0024', 'Example 24', { x: -1080, y: -240, width: 1080, height: 1920, refresh_hz: 60, rotation: 90 }, { width: 531, height: 299 }, sdrFacts),
       ],
       ambiguous_displays: [],
     }, [

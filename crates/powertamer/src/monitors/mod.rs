@@ -5,6 +5,7 @@ pub mod connection;
 pub mod ddc;
 pub mod discovery;
 pub mod edid;
+pub mod facts;
 pub mod identity;
 #[allow(dead_code, reason = "Consumed by the learned evidence store (#463)")]
 pub mod instance;

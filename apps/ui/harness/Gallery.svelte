@@ -16,6 +16,7 @@
   import { createOverlayController } from '../scripts/geometry/overlay.mjs';
   import { describeInPage, formatInspection, LAYOUT_PROPERTIES, selectorFor } from '../scripts/geometry/inspection.mjs';
   import { buildInspectionContext, contractsFor, reproduceCommand } from '../scripts/geometry/inspection-context.mjs';
+  import { createPlaywrightAdapter } from '../scripts/geometry/adapter.mjs';
   import { digest, formatDigest, reportsOf } from '../scripts/geometry/report-digest.mjs';
 
   let { initialLanguage }: { initialLanguage: Language } = $props();
@@ -330,7 +331,7 @@
     const snapshot = inspected && $state.snapshot(inspected);
     if (!snapshot) return Promise.resolve();
     return write('context', async () => `${JSON.stringify(buildInspectionContext({
-      ...snapshot, contracts: CONTRACTS, revision: await revision(),
+      ...snapshot, contracts: CONTRACTS, revision: await revision(), platform: createPlaywrightAdapter(null).platformName(navigator),
     }), null, 2)}\n`);
   }
 

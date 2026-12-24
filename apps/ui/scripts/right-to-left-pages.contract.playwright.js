@@ -52,6 +52,9 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
   }
 
   await open('cooling');
+  // Each measurement above gave the motion preference back to the system. With animations on, an arrow
+  // read right after the click has not turned yet.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   // A chevron drawn downwards points left, to its title, after a quarter turn clockwise.
   for (const [name, section] of [['tuning', main.locator('.tuning-details').first()], ['summary', main.locator('.simulation-drawer')]]) {
     const turn = () => section.locator(`.${name}-chevron`).evaluate((node) => getComputedStyle(node).rotate);

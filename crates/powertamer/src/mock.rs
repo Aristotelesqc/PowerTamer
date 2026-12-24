@@ -459,14 +459,26 @@ fn mock_lighting(scenario: Scenario) -> Value {
 }
 
 /// Simulated `monitors.observed_context`, in the resident core's shape. Normal shows two
-/// unambiguous monitors and one clone-mode display; Unknown has not discovered yet; Degraded
-/// reports a failed enumeration; the other scenarios found no monitor.
+/// unambiguous monitors, one with HDR on, and one clone-mode display. Conflict shows the monitors
+/// Windows knows less about: an internal panel, one without EDID and one in a clone set. Unknown
+/// has not discovered yet; Degraded reports a failed enumeration; Unsupported found no monitor.
 fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
+    use crate::monitors::facts::{
+        ColorMode, ColorSpace, Connector, Known, ListedMode, ListedModes, Luminance,
+        ManufactureDate, MonitorFacts, Source, Status,
+    };
     use crate::monitors::identity::{
         AmbiguousDisplay, DiscoveredMonitor, DiscoverySnapshot, DisplayMode, MonitorDetails,
         PhysicalSize,
     };
     use crate::pipe::real::{MonitorsObservation, monitors_context};
+    fn known<T>(source: Source, status: Status, value: T) -> Option<Known<T>> {
+        Some(Known {
+            value,
+            status,
+            source,
+        })
+    }
     let monitor = |index: u32, model: &str| DiscoveredMonitor {
         display_name: format!("\\\\.\\DISPLAY{index}"),
         resource_id: format!(
@@ -476,8 +488,8 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
         state_flags: 1,
         physical_monitor_count: 1,
     };
-    let details = |name: &str, x, width, height, refresh, (width_mm, height_mm)| MonitorDetails {
-        monitor_name: Some(name.to_owned()),
+    let details = |name: Option<&str>, x, (width, height), refresh, facts| MonitorDetails {
+        monitor_name: name.map(str::to_owned),
         adapter_name: Some("Simulated Graphics Adapter".into()),
         desktop_mode: Some(DisplayMode {
             x,
@@ -487,10 +499,64 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
             refresh_hz: Some(refresh),
             rotation: 0,
         }),
-        physical_size_mm: Some(PhysicalSize {
-            width: width_mm,
-            height: height_mm,
-        }),
+        facts: Some(facts),
+    };
+    // What the EDID and the mode list of a described monitor give.
+    let described = |name: &str, year, size: (u32, u32), connector, best: (u32, u32, u32)| {
+        let edid = Source::Edid;
+        let mode = |rate| ListedMode::new(best.0, best.1, rate, 1);
+        MonitorFacts {
+            name: known(edid, Status::Reported, name.to_owned()),
+            manufactured: known(
+                edid,
+                Status::Reported,
+                ManufactureDate {
+                    year,
+                    week: Some(12),
+                    model_year: false,
+                },
+            ),
+            physical_size: known(
+                edid,
+                Status::Reported,
+                PhysicalSize {
+                    width: size.0,
+                    height: size.1,
+                },
+            ),
+            chromaticities: known(
+                edid,
+                Status::Reported,
+                [[655, 338], [307, 614], [154, 61], [320, 337]],
+            ),
+            connector: known(Source::Wmi, Status::Reported, connector),
+            listed_modes: known(
+                Source::Wmi,
+                Status::Reported,
+                ListedModes {
+                    preferred: mode(60),
+                    modes: [mode(best.2), mode(60)].into_iter().flatten().collect(),
+                },
+            ),
+            ..MonitorFacts::default()
+        }
+    };
+    // What the display pipeline reports, `status` telling whether it describes the monitor.
+    let driven = |facts, bits, mode, hdr_supported, peak: f32, status| MonitorFacts {
+        bits_per_color: known(Source::Dxgi, status, bits),
+        color_space: known(
+            Source::Dxgi,
+            status,
+            match mode {
+                ColorMode::Hdr => ColorSpace::Hdr10,
+                ColorMode::Sdr | ColorMode::WideColor => ColorSpace::Srgb,
+            },
+        ),
+        luminance: Luminance::from_nits(0.5, peak, peak)
+            .and_then(|luminance| known(Source::Dxgi, status, luminance)),
+        color_mode: known(Source::Ccd, Status::Reported, mode),
+        hdr_supported: known(Source::Ccd, Status::Reported, hdr_supported),
+        ..facts
     };
     let observation = match scenario {
         Scenario::Normal => Some(MonitorsObservation::Observed(
@@ -504,13 +570,75 @@ fn mock_monitors(scenario: Scenario) -> serde_json::Map<String, Value> {
                 }],
             },
             vec![
-                details("Simulated 27 inch", 0, 2560, 1440, 144, (597, 336)),
-                details("Simulated 32 inch", 2560, 3840, 2160, 60, (708, 398)),
+                {
+                    let name = "Simulated 27 inch";
+                    let facts = described(
+                        name,
+                        2024,
+                        (597, 336),
+                        Connector::DisplayPort,
+                        (2560, 1440, 144),
+                    );
+                    let mut facts =
+                        driven(facts, 8, ColorMode::Sdr, false, 270.0, Status::Reported);
+                    // The EDID of an SDR monitor states no luminance, so Windows fills it in.
+                    if let Some(luminance) = &mut facts.luminance {
+                        luminance.status = Status::Default;
+                    }
+                    details(Some(name), 0, (2560, 1440), 144, facts)
+                },
+                {
+                    let name = "Simulated 32 inch";
+                    let facts =
+                        described(name, 2025, (708, 398), Connector::Hdmi, (3840, 2160, 120));
+                    let facts = driven(facts, 10, ColorMode::Hdr, true, 603.0, Status::Reported);
+                    details(Some(name), 2560, (3840, 2160), 60, facts)
+                },
+            ],
+        )),
+        Scenario::Conflict => Some(MonitorsObservation::Observed(
+            DiscoverySnapshot {
+                monitors: vec![
+                    monitor(1, "SIM0003"),
+                    monitor(2, "SIM0004"),
+                    monitor(3, "SIM0005"),
+                ],
+                ambiguous: Vec::new(),
+            },
+            vec![
+                {
+                    let name = "Simulated built-in panel";
+                    let facts = described(
+                        name,
+                        2025,
+                        (302, 189),
+                        Connector::Internal,
+                        (2880, 1800, 120),
+                    );
+                    let facts = driven(facts, 10, ColorMode::Sdr, true, 500.0, Status::Reported);
+                    details(Some(name), 0, (1920, 1200), 120, facts)
+                },
+                {
+                    // No EDID: only the connection is about this monitor.
+                    let facts = MonitorFacts {
+                        connector: known(Source::Ccd, Status::Reported, Connector::Vga),
+                        ..MonitorFacts::default()
+                    };
+                    let facts = driven(facts, 8, ColorMode::Sdr, false, 270.0, Status::Default);
+                    details(None, 1920, (1024, 768), 60, facts)
+                },
+                {
+                    let name = "Simulated clone";
+                    let facts =
+                        described(name, 2023, (527, 296), Connector::Hdmi, (1920, 1080, 60));
+                    let facts = driven(facts, 8, ColorMode::Sdr, false, 270.0, Status::Default);
+                    details(Some(name), 2944, (1920, 1080), 60, facts)
+                },
             ],
         )),
         Scenario::Unknown => None,
         Scenario::Degraded => Some(MonitorsObservation::Failed(31)),
-        Scenario::Unsupported | Scenario::Conflict => Some(MonitorsObservation::Observed(
+        Scenario::Unsupported => Some(MonitorsObservation::Observed(
             DiscoverySnapshot::default(),
             Vec::new(),
         )),
@@ -559,6 +687,37 @@ mod monitor_tests {
                 ))
                 .then_some("module_unimplemented")
         }));
+
+        let fact = |snapshot: &SectionSnapshot, monitor: usize, name: &str| {
+            let fact = &snapshot.observed_context["monitors"][monitor]["facts"][name];
+            (
+                fact["value"].clone(),
+                fact["status"].as_str().unwrap().to_owned(),
+            )
+        };
+        let reported = |value: Value| (value, "reported".to_owned());
+        assert_eq!(fact(&normal, 0, "hdr_supported"), reported(json!(false)));
+        assert_eq!(fact(&normal, 0, "luminance_nits").1, "default");
+        assert_eq!(fact(&normal, 1, "color_mode"), reported(json!("hdr")));
+        assert_eq!(fact(&normal, 1, "luminance_nits").0["max"], 603.0);
+
+        // The monitors Windows knows less about are still listed, read-only.
+        let conflict = MockSection::new(Section::Monitors, Scenario::Conflict).snapshot;
+        assert_eq!(
+            conflict.capability.unavailable_reason.as_deref(),
+            Some("external_owner")
+        );
+        assert_eq!(
+            fact(&conflict, 0, "connection"),
+            reported(json!("internal"))
+        );
+        assert_eq!(
+            fact(&conflict, 1, "manufacture_date"),
+            (Value::Null, "absent".to_owned())
+        );
+        assert_eq!(fact(&conflict, 1, "bits_per_color").1, "default");
+        assert_eq!(fact(&conflict, 2, "manufacture_date").1, "reported");
+        assert_eq!(fact(&conflict, 2, "bits_per_color").1, "default");
 
         let unknown = MockSection::new(Section::Monitors, Scenario::Unknown).snapshot;
         assert_eq!(unknown.observed_context["discovery"], "pending");

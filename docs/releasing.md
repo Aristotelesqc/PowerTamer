@@ -94,3 +94,8 @@ Git metadata. The build script stops watching a missing tracked file after it de
 If that file is restored without a Git index update, the dirty marker can stay stale until the next
 build-script rerun. Run `cargo clean -p powertamer` before rebuilding to refresh the marker
 immediately.
+
+A sealed copy made by [`tools/pt-build`](../tools/pt-build/README.md) has no `.git`. It passes the commit,
+its date and its first-parent count in `POWERTAMER_SOURCE_COMMIT`, `POWERTAMER_SOURCE_EPOCH` and
+`POWERTAMER_SOURCE_MERGES`. A partial identity, a checkout that has `.git`, or a channel other than
+`local` fails the build.

@@ -68,14 +68,16 @@ const sampleInput = {
   viewport: { width: 960, height: 800 }, selector: 'main > section:nth-of-type(3) > h2',
   description: sampleDescription,
   contracts: [{ name: 'a', tags: [], anchors: ['settings-card'] }, { name: 'b', tags: ['settings-card'], anchors: ['select'] }],
-  revision: { commit: '0123456789abcdef0123456789abcdef01234567', dirty: false },
+  revision: { commit: '0123456789abcdef0123456789abcdef01234567', dirty: false }, platform: 'linux',
 };
 
 test('the inspection context has the documented, versioned shape', () => {
   const context = buildInspectionContext(sampleInput);
   assert.equal(context.schema, INSPECTION_CONTEXT_SCHEMA);
+  assert.equal(context.platform, 'linux');
+  assert.equal(buildInspectionContext({ ...sampleInput, platform: undefined }).platform, null, 'unknown is null');
   assert.deepEqual(Object.keys(context), [
-    'schema', 'revision', 'view', 'route', 'scenario', 'lab', 'locale', 'previewTheme', 'colorScheme', 'textScale',
+    'schema', 'revision', 'platform', 'view', 'route', 'scenario', 'lab', 'locale', 'previewTheme', 'colorScheme', 'textScale',
     'viewport', 'scroll', 'component', 'element', 'bounds', 'box', 'source', 'command',
   ]);
   assert.deepEqual(Object.keys(context.component), ['id', 'version', 'instance', 'enclosing', 'bounds', 'contracts']);

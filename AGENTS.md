@@ -284,6 +284,9 @@ The whole open backlog is on one generated page, described in
   Antigravity (Antigravity IDE or `agy` CLI, including orchestrator models) use Antigravity's
   native subagent capabilities instead of invoking `agy` recursively, unless the owner
   explicitly asks for the CLI harness.
+- External hosts (Codex, Antigravity, etc.) delegating to Claude through the Claude Code CLI
+  follow [the claude-cli-worker skill](.agents/skills/claude-cli-worker/SKILL.md). Sessions already
+  running inside Claude Code use its native subagents, with the same exception.
 
 ## Build and test
 

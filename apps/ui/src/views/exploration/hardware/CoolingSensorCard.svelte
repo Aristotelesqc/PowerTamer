@@ -3,7 +3,7 @@
   import PopupMenu from '../../../components/PopupMenu.svelte';
   import Select from '../../../components/Select.svelte';
   import type { Reading } from '../../../exploration/scenarios';
-  import { formatNumber, t } from '../../../i18n.svelte';
+  import { amount, formatNumber, t } from '../../../i18n.svelte';
   import { celsius, readingText } from '../measurements';
   import CoolingIcons from './CoolingIcons.svelte';
   import {
@@ -262,7 +262,7 @@
         class="core-strip"
         viewBox="0 0 160 32"
         role="img"
-        aria-label={t('cooling-aggregate-cores-label', { name: displayName, count: formatNumber(CORE_COUNT) })}
+        aria-label={t('cooling-aggregate-cores-label', { name: displayName, count: amount(CORE_COUNT) })}
       >
         {#each cores ?? [] as core, i (i)}
           {@const height = Math.max(1, ((clamp(core, 20, 100) - 20) / 80) * 30)}

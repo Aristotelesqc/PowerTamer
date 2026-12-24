@@ -78,6 +78,16 @@ test('compare pairs runs and flags status and measurement differences between ru
   assert.equal(compare([], []).status, 'unavailable');
 });
 
+test('compare names the operating system of each run when the reports record it (#457)', () => {
+  const on = (platform, shift) => {
+    const value = run('text-wrap', 'browser', shift);
+    value.environment.platform = platform;
+    return value;
+  };
+  const text = formatComparison(compare([on('windows', 0)], [on('linux', 12)]));
+  assert.match(text, /text-wrap bounds: browser on windows pass, browser on linux fail/);
+});
+
 test('two reports with the same scenario and invariant are an error, not a silent overwrite (#334)', () => {
   const first = run('same-id', 'browser', 0);
   const second = run('same-id', 'browser', 4);

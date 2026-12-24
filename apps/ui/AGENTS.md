@@ -184,9 +184,11 @@ interface, not a settings-only window ([ADR 0023](../../docs/adr/0023-main-appli
   sizes, unitless `line-height`, `min-block-size` rather than a fixed `height` on text containers;
   never set `font-size` on `html` or `:root`.
 - Text for every language ([ADR 0043](../../docs/adr/0043-any-script-and-lagging-translations.md)): a sentence is
-  one message, never pieces joined in code; numbers, lists and dates go through `src/i18n.svelte.ts`; a
-  name from the system or the user shown on its own sits in `<bdi>`. A component sets no direction,
-  except for what does not turn: the monitors, gauges and plotted curves.
+  one message, never pieces joined in code; numbers, lists and dates go through `src/i18n.svelte.ts`,
+  and a number that a sentence counts with is an `amount(n)`, which picks its plural form; a name from
+  the system or the user shown on its own sits in `<bdi>`, or in a box with `dir="auto"` where it
+  is cut on one line. A component sets no other direction, except for what does not turn: the
+  monitors, gauges and plotted curves.
 - Every interactive control styles hover, active, disabled, `:focus-visible` (outline, 3:1
   contrast) and `forced-colors`, and puts spatial motion under
   `@media (prefers-reduced-motion: no-preference)`. Motion driven from script (`Element.animate`)
