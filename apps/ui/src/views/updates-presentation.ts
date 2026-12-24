@@ -14,6 +14,8 @@ export interface UpdatesContext {
   target: UpdateBuild | null;
   progress: { received_bytes: number; total_bytes: number } | null;
   error_code: string | null;
+  /** Why the last install was refused, while its build stays staged. */
+  refusal_code: string | null;
   last_checked_at_utc: string | null;
   blocked_by: readonly string[];
 }
@@ -27,7 +29,11 @@ const errorCodes = [
   'update_rollback_blocked', 'update_rollback_triggered', 'update_other_session_active', 'update_in_progress',
   // ADR 0036 §4: local file failures name their cause.
   'update_disk_full', 'update_file_error',
+  // ADR 0038 §3: a mock opened from the installed copy holds its files.
+  'update_mock_running',
 ];
+// Refusals of a staged build that name what the user has to end first.
+const actionableRefusals = ['update_mock_running', 'update_other_session_active'];
 
 export interface Message {
   key: string;
@@ -56,6 +62,7 @@ export function updatesContext(snapshot: SectionSnapshot): UpdatesContext | unde
     progress: isObject(progress) && Number.isFinite(progress.received_bytes) && Number.isFinite(progress.total_bytes)
       ? { received_bytes: progress.received_bytes as number, total_bytes: progress.total_bytes as number } : null,
     error_code: typeof value.error_code === 'string' ? value.error_code : null,
+    refusal_code: typeof value.refusal_code === 'string' ? value.refusal_code : null,
     // A timestamp the date formatter cannot read is dropped, so the card falls back to no date.
     last_checked_at_utc: typeof value.last_checked_at_utc === 'string' && Number.isFinite(Date.parse(value.last_checked_at_utc))
       ? value.last_checked_at_utc : null,
@@ -67,6 +74,8 @@ function percent({ received_bytes, total_bytes }: NonNullable<UpdatesContext['pr
   if (!(total_bytes > 0) || received_bytes < 0) return;
   return Math.min(100, Math.floor((received_bytes / total_bytes) * 100));
 }
+
+const errorKey = (code: string) => `general-updates-${code.replaceAll('_', '-')}`;
 
 /**
  * What the status card says: a headline that names the state and an optional detail. The core decides
@@ -103,20 +112,23 @@ export function updatesStatus(context: UpdatesContext, mode?: string): { title: 
     }
     case 'verifying':
       return { title, detail: label ? { key: 'general-updates-verifying-detail', args: { label } } : undefined };
-    case 'staged':
+    case 'staged': {
+      const refusal = context.refusal_code;
+      if (refusal && actionableRefusals.includes(refusal)) return { title, detail: { key: errorKey(refusal) } };
       if (!label) return { title };
       return {
         title,
         // Only Automatic installs by itself once the safety checks pass; the other modes wait for the user.
         detail: {
-          key: !context.blocked_by.length ? 'general-updates-staged-detail'
+          key: !context.blocked_by.length ? (refusal ? 'general-updates-staged-refused' : 'general-updates-staged-detail')
             : mode === 'automatic' ? 'general-updates-staged-waiting' : 'general-updates-staged-blocked',
           args: { label },
         },
       };
+    }
     case 'error': {
       const code = context.error_code;
-      return { title, detail: { key: code && errorCodes.includes(code) ? `general-updates-${code.replaceAll('_', '-')}` : 'general-updates-error-other' } };
+      return { title, detail: { key: code && errorCodes.includes(code) ? errorKey(code) : 'general-updates-error-other' } };
     }
     default:
       return { title };
@@ -130,7 +142,7 @@ export const updatesMessageKeys = [
   'general-updates', 'general-updates-mode', 'general-updates-unavailable',
   ...unavailableReasons.flatMap((reason) => [`general-updates-unavailable-${reason}`, `general-updates-unavailable-${reason}-detail`]),
   ...phases.map((phase) => `general-updates-phase-${phase}`), 'general-updates-phase-unknown',
-  ...errorCodes.map((code) => `general-updates-${code.replaceAll('_', '-')}`), 'general-updates-error-other',
+  ...errorCodes.map(errorKey), 'general-updates-error-other',
   ...updateModes.flatMap((mode) => [`general-updates-mode-${mode}`, `general-updates-mode-${mode}-description`]),
 ] as const;
 
@@ -145,4 +157,5 @@ export const updatesMessageSignatures: Readonly<Record<string, readonly string[]
   'general-updates-staged-detail': ['label'],
   'general-updates-staged-waiting': ['label'],
   'general-updates-staged-blocked': ['label'],
+  'general-updates-staged-refused': ['label'],
 };

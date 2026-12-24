@@ -21,6 +21,8 @@ pub(crate) enum UpdateError {
     OtherSessionActive,
     /// An update step already runs, or holds `update.lock` exclusively.
     InProgress,
+    /// A mock core or window opened from this install is starting or running (ADR 0038 §3).
+    MockRunning,
     /// The disk holding `updates\` has no room left, or the disk quota is used up (ADR 0036 §4).
     DiskFull,
     /// Any other local file failure while downloading, extracting or staging: access denied, a
@@ -29,8 +31,8 @@ pub(crate) enum UpdateError {
 }
 
 impl UpdateError {
-    /// Every code: the ADR 0009 §3 list, then the two of ADR 0036 §4.
-    pub(crate) const ALL: [Self; 10] = [
+    /// Every code: the ADR 0009 §3 list, the two of ADR 0036 §4, then the one of ADR 0038 §3.
+    pub(crate) const ALL: [Self; 11] = [
         Self::NetworkError,
         Self::SignatureInvalid,
         Self::ChecksumMismatch,
@@ -41,6 +43,7 @@ impl UpdateError {
         Self::InProgress,
         Self::DiskFull,
         Self::FileError,
+        Self::MockRunning,
     ];
 
     pub(crate) fn code(self) -> &'static str {
@@ -53,6 +56,7 @@ impl UpdateError {
             Self::ArchiveInvalid => "update_archive_invalid",
             Self::OtherSessionActive => "update_other_session_active",
             Self::InProgress => "update_in_progress",
+            Self::MockRunning => "update_mock_running",
             Self::DiskFull => "update_disk_full",
             Self::FileError => "update_file_error",
         }
@@ -565,7 +569,7 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
     }
 
     #[test]
-    fn error_codes_match_adr_0009() {
+    fn error_codes_match_the_adrs() {
         let codes: Vec<&str> = UpdateError::ALL.iter().map(|error| error.code()).collect();
         assert_eq!(
             codes,
@@ -580,6 +584,7 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
                 "update_in_progress",
                 "update_disk_full",
                 "update_file_error",
+                "update_mock_running",
             ]
         );
     }

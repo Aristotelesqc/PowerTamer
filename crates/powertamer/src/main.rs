@@ -18,6 +18,8 @@ mod log;
 #[cfg(all(windows, any(powertamer_mock, test)))]
 mod mock;
 #[cfg(all(windows, powertamer_mock))]
+mod mock_gate;
+#[cfg(all(windows, powertamer_mock))]
 mod mock_launcher;
 #[cfg(any(powertamer_mock, test))]
 #[allow(

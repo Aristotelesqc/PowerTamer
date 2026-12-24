@@ -1828,6 +1828,8 @@ pub fn run(
         lease_slot: Arc::clone(&update_lease_slot),
         update_draining: Arc::clone(&update_draining),
         trigger: keep_awake_apply.clone(),
+        #[cfg(powertamer_mock)]
+        close_mock_launches: Arc::new(crate::mock_launcher::close_launches),
     });
     let resident = Arc::new(crate::updater::handoff::Resident::new(
         &pool,

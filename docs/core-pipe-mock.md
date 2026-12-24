@@ -115,8 +115,13 @@ request or installation is enabled. The isolated mock never contacts a release s
   the ADR 0009 §3 hard safety gates that currently hold, in that ADR's order: `lease`, `ddc_job`,
   `passive_yielded`, `journal` and `other_session_active`.
 
-  The names of `target`, `progress` and `blocked_by` and its values are not fixed by an ADR. They
-  are provisional until the service slice of #57 emits them.
+- `refusal_code` says why the last install was refused while its build stays `staged`, with one of
+  the updater codes, such as `update_mock_running` while an installed mock is open (ADR 0036 §2,
+  ADR 0038 §3). It is `null` before an install, once another check or install starts, and when
+  Automatic only waits.
+
+  The names of `target`, `progress`, `refusal_code` and `blocked_by` and its values are not fixed by
+  an ADR. They are provisional until the service slice of #57 emits them.
 - `can_leave_dev` and `leave_dev_reason` are the ADR 0027 §5 return check and its reason
   (`checking`, `offline`, `no_stable` or `stable_lacks_developer_mode`). They stay `null` until
   the Dev channel and developer mode reach the contract.

@@ -259,6 +259,17 @@ test('the updates status words every reported state and has every catalog', () =
     'general-updates-staged-waiting');
   assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }, 'ask').detail.key,
     'general-updates-staged-blocked');
+  // A refused install keeps the build staged and says why.
+  const refused = (refusal_code, blocked_by = []) =>
+    updatesStatus({ ...ready, phase: 'staged', target, refusal_code, blocked_by }, 'ask').detail.key;
+  assert.equal(refused('update_mock_running'), 'general-updates-update-mock-running');
+  assert.equal(refused('update_other_session_active', ['other_session_active']), 'general-updates-update-other-session-active');
+  assert.equal(refused('update_in_progress', ['lease']), 'general-updates-staged-blocked');
+  assert.equal(refused('update_in_progress'), 'general-updates-staged-refused');
+  assert.equal(refused('update_future'), 'general-updates-staged-refused');
+  assert.equal(updatesContext({
+    ...general, observed_context: { ...general.observed_context, updates: { ...general.observed_context.updates, refusal_code: 7 } },
+  }).refusal_code, null);
   assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_network_error' }).detail.key,
     'general-updates-update-network-error');
   assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_disk_full' }).detail.key,

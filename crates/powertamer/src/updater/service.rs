@@ -89,6 +89,8 @@ pub(crate) struct Worker {
     saved: PersistedState,
     offer: Option<Box<VerifiedManifest>>,
     blocked: Vec<machine::Gate>,
+    /// Why the last install was refused, while its build stays staged (ADR 0036 §2).
+    refusal: Option<UpdateError>,
 }
 
 impl Worker {
@@ -189,6 +191,7 @@ impl Worker {
             saved,
             offer: None,
             blocked,
+            refusal: None,
         })
     }
 
@@ -203,8 +206,11 @@ impl Worker {
             label: b.label.clone(),
             channel: b.channel.clone(),
         });
-        self.state
-            .context(None, &installed, previous.as_ref(), &self.blocked)
+        let mut context = self
+            .state
+            .context(None, &installed, previous.as_ref(), &self.blocked);
+        context["refusal_code"] = json!(self.refusal.map(UpdateError::code));
+        context
     }
 
     /// Re-exposes a retained staged build after a failed replacement (ADR 0036 §1).
@@ -230,6 +236,7 @@ impl Worker {
         if !permits(mode, request, !TRUSTED_KEYS.is_empty()) {
             return Ok(());
         }
+        self.refusal = None;
         let lock = UpdateLock::open(&self.data);
         if request != Request::Install {
             let mut transport = match WinHttpTransport::new() {
@@ -329,6 +336,7 @@ impl Worker {
                     },
                 )
                 .map_err(|r| {
+                    self.refusal = reported_refusal(policy, r.error);
                     self.blocked = r.blocked_by;
                     r.error
                 })?;
@@ -387,6 +395,12 @@ impl Worker {
         self.offer = verified;
         Ok(())
     }
+}
+
+/// The refusals worth showing: any answer to a confirmed install, and what holds an Automatic one
+/// that only the user can end. Automatic otherwise waits by itself and tries again.
+fn reported_refusal(policy: InstallPolicy, error: UpdateError) -> Option<UpdateError> {
+    (policy == InstallPolicy::UserConfirmed || error == UpdateError::MockRunning).then_some(error)
 }
 
 type Completion = (Worker, Option<UpdateError>);
@@ -478,6 +492,7 @@ impl Service {
             saved: PersistedState::default(),
             offer: None,
             blocked: Vec::new(),
+            refusal: None,
         };
         let view = worker.context();
         let (progress, events) = watch::channel(view.clone());
@@ -519,6 +534,7 @@ impl Service {
             return;
         };
         self.busy = true;
+        self.view["refusal_code"] = Value::Null;
         if request != Request::Install {
             self.view["phase"] = json!("checking");
             for k in ["progress", "error_code", "target"] {
@@ -587,6 +603,7 @@ mod tests {
             saved: PersistedState::default(),
             offer: None,
             blocked: vec![],
+            refusal: None,
         };
         let (mut transport, key) = check::tests::signed_fixture();
         worker.check(&lock, &mut transport, &[key]).unwrap();
@@ -600,6 +617,34 @@ mod tests {
         assert_eq!(saved, store::load(&store::state_path(&data)).unwrap());
         assert!(worker.offer.is_none());
         std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_refused_install_reports_its_reason_and_keeps_the_build() {
+        use UpdateError::{InProgress, MockRunning};
+        let (user, automatic) = (InstallPolicy::UserConfirmed, InstallPolicy::Automatic);
+        assert_eq!(reported_refusal(user, MockRunning), Some(MockRunning));
+        assert_eq!(reported_refusal(user, InProgress), Some(InProgress));
+        assert_eq!(reported_refusal(automatic, MockRunning), Some(MockRunning));
+        assert_eq!(reported_refusal(automatic, InProgress), None);
+
+        let data = temp_dir("refusal");
+        let mut service = Service::for_test_idle(data.clone());
+        assert!(service.view["refusal_code"].is_null());
+        let mut worker = service.worker.take().unwrap();
+        let build = BuildRef {
+            version: "0.3.0".into(),
+            label: "v0.3.0".into(),
+            channel: "stable".into(),
+        };
+        worker.state = UpdaterState::restored_staged(build, None);
+        worker.refusal = Some(MockRunning);
+        service.complete(worker, Some(MockRunning));
+        assert_eq!(service.view["phase"], "staged");
+        assert_eq!(service.view["refusal_code"], "update_mock_running");
+        assert!(service.view["error_code"].is_null());
+        assert_eq!(service.view["target"]["version"], "0.3.0");
+        let _ = fs::remove_dir_all(data);
     }
 
     #[test]
