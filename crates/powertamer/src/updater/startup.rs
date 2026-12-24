@@ -74,18 +74,24 @@ fn exit(error: LockError) -> ExitCode {
 /// The shared `update.lock` lease of an installed mock core, or of the launcher that starts one
 /// (ADR 0028 §4, ADR 0038 §2). `Ok(None)` when `exe` is not in the registered install folder.
 ///
-/// Unlike [`enter`], it never reads or recovers `update-tx.json`: a mock touches no real state.
+/// An `update-tx.json` left by an interrupted swap refuses it like a swap in progress: a mock must
+/// not run from a half-replaced folder, nor hold the lock the real core needs to repair it at its
+/// next start (ADR 0009 §3 step 6). A mock never repairs it itself.
 #[cfg(powertamer_mock)]
 pub(crate) fn acquire_installed_shared() -> Result<Option<UpdateLease>, LockError> {
-    let io = |err: std::io::Error| LockError::Io {
+    let exe = std::env::current_exe().map_err(io_error)?;
+    let data = crate::paths::default_data_dir().map_err(|_| LockError::Io { code: 0 })?;
+    acquire_installed_shared_at(&exe, &data, &HkcuUninstallRegistry)
+}
+
+#[cfg(powertamer_mock)]
+fn io_error(err: std::io::Error) -> LockError {
+    LockError::Io {
         code: err
             .raw_os_error()
             .and_then(|code| u32::try_from(code).ok())
             .unwrap_or(0),
-    };
-    let exe = std::env::current_exe().map_err(io)?;
-    let data = crate::paths::default_data_dir().map_err(|_| LockError::Io { code: 0 })?;
-    acquire_installed_shared_at(&exe, &data, &HkcuUninstallRegistry)
+    }
 }
 
 #[cfg(powertamer_mock)]
@@ -98,9 +104,12 @@ fn acquire_installed_shared_at(
         return Ok(None);
     }
     // A junction at `updates\` or `update.lock` would put the lock somewhere nobody else looks.
-    tx::check_under_root(data, &super::lock::update_lock_path(data))
-        .map_err(|_| LockError::Io { code: 0 })?;
-    UpdateLock::open(data).acquire_shared().map(Some)
+    tx::check_under_root(data, &super::lock::update_lock_path(data)).map_err(io_error)?;
+    let lease = UpdateLock::open(data).acquire_shared()?;
+    if tx::tx_path(data).try_exists().map_err(io_error)? {
+        return Err(LockError::Held);
+    }
+    Ok(Some(lease))
 }
 
 pub(crate) fn enter(
@@ -252,6 +261,19 @@ mod tests {
         assert!(fixture.acquire("elsewhere").unwrap().is_none());
         drop(swap);
         assert!(fixture.acquire("app").unwrap().is_some());
+    }
+
+    #[test]
+    fn an_interrupted_swap_refuses_an_installed_mock_and_leaves_its_repair_possible() {
+        let fixture = Fixture::new();
+        let record = tx::tx_path(&fixture.data());
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(&record, b"{}").unwrap();
+        assert_eq!(fixture.acquire("app").err(), Some(LockError::Held));
+        // The refused mock keeps nothing, so the real core can take the lock and repair.
+        let lock = UpdateLock::open(&fixture.data());
+        assert!(lock.acquire_exclusive().is_ok());
+        assert_eq!(std::fs::read(&record).unwrap(), b"{}");
     }
 
     #[test]

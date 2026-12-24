@@ -219,7 +219,17 @@ fn launch_mock_sync(profile: MockProfile, logger: &Logger) -> Option<Option<&'st
         ));
     }
 
-    let result = installed_lease(acquire_installed_shared()).and_then(|lease| {
+    let acquired = acquire_installed_shared();
+    if let Err(LockError::Io { code }) = &acquired {
+        logger.warn(
+            "mock_update_lock_failed",
+            &[
+                ("profile", FieldValue::Str(profile.as_str())),
+                ("os_code", FieldValue::I64(i64::from(*code))),
+            ],
+        );
+    }
+    let result = installed_lease(acquired).and_then(|lease| {
         let outcome = run_launch_protocol(session, profile, &core_exe, &ui_exe, logger);
         // Held until the mock core and its window hold their own (ADR 0028 §4). The core's lease
         // does not cover this: an install drops it, and this thread does not stop for one.
@@ -311,6 +321,10 @@ fn run_launch_protocol(
         allow_foreground_for_child(&ui_child);
         breakaway_limited |= ui_limited;
         wait_for_started_ui(&mut ui_child, || ui_instance_exists(&target)).await;
+        // A window that finds another one open, or an install under way, ends with success.
+        if matches!(ui_child.try_wait(), Ok(Some(status)) if !status.success()) {
+            return Err(LaunchFailure::Failed("ui_exited_early"));
+        }
         Ok(LaunchOutcome { breakaway_limited })
     })
 }
