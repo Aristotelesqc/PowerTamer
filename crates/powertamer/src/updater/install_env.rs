@@ -82,7 +82,9 @@ pub(crate) fn path_is_inside(candidate: &Path, root: &Path) -> bool {
     cand.starts_with(&base) && cand.as_bytes().get(base.len()) == Some(&b'\\')
 }
 
-fn is_on_updates_volume(install_final: &Path, data_dir: &Path) -> bool {
+/// Whether the install folder is on the volume of `updates\`, which a swap by rename needs
+/// (ADR 0034 §1).
+pub(super) fn is_on_updates_volume(install_final: &Path, data_dir: &Path) -> bool {
     let updates = updates_dir(data_dir);
     let updates_anchor = if updates.exists() {
         updates.as_path()

@@ -240,6 +240,8 @@ test('the updates status words every reported state and has every catalog', () =
     title: { key: 'general-updates-unavailable-non_release_build' },
     detail: { key: 'general-updates-unavailable-non_release_build-detail' },
   });
+  assert.deepEqual(updatesStatus({ ...local, unavailable_reason: 'install_location_unsupported' }).detail,
+    { key: 'general-updates-unavailable-install_location_unsupported-detail' });
   const unknownReason = updatesStatus({ ...local, unavailable_reason: 'future_reason' });
   assert.deepEqual(unknownReason, { title: { key: 'general-updates-unavailable' } });
 
@@ -254,14 +256,12 @@ test('the updates status words every reported state and has every catalog', () =
   assert.deepEqual(updatesStatus({ ...ready, phase: 'downloading', target, progress: { received_bytes: 1, total_bytes: 0 } }).detail,
     { key: 'general-updates-build', args: { label: 'v0.2.0-dev.42' } });
   assert.equal(updatesStatus({ ...ready, phase: 'staged', target }).detail.key, 'general-updates-staged-detail');
-  // Held by a safety check: only Automatic installs by itself afterwards.
-  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }, 'automatic').detail.key,
-    'general-updates-staged-waiting');
-  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }, 'ask').detail.key,
+  // Held by a safety check.
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }).detail.key,
     'general-updates-staged-blocked');
   // A refused install keeps the build staged and says why.
   const refused = (refusal_code, blocked_by = []) =>
-    updatesStatus({ ...ready, phase: 'staged', target, refusal_code, blocked_by }, 'ask').detail.key;
+    updatesStatus({ ...ready, phase: 'staged', target, refusal_code, blocked_by }).detail.key;
   assert.equal(refused('update_mock_running'), 'general-updates-update-mock-running');
   assert.equal(refused('update_other_session_active', ['other_session_active']), 'general-updates-update-other-session-active');
   assert.equal(refused('update_in_progress', ['lease']), 'general-updates-staged-blocked');
