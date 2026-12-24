@@ -698,6 +698,9 @@ enum CoordinatorJob {
     RefreshAuth {
         remote_or_disconnected: bool,
     },
+    RecheckLostConsole {
+        remote_or_disconnected: bool,
+    },
     RequestOff {
         trigger: crate::monitors::policy::OffTrigger,
     },
@@ -998,6 +1001,11 @@ fn coordinator_loop(
                 let auth = wts::query_session_auth(own_session_id, remote_or_disconnected);
                 pool.update_auth(auth);
             }
+            CoordinatorJob::RecheckLostConsole {
+                remote_or_disconnected,
+            } => pool.recheck_lost_console(|| {
+                wts::query_session_auth(own_session_id, remote_or_disconnected)
+            }),
             CoordinatorJob::RequestOff { trigger } => {
                 pool.request_off_managed(trigger);
             }
@@ -1149,6 +1157,16 @@ impl crate::platform::window::WindowObserver for MonitorRuntime {
                         | Observation::Suspend
                 ),
             );
+        }
+        // Runs before the Off or the restore that this event leads to.
+        if matches!(
+            obs,
+            Observation::SessionLock { .. } | Observation::SessionUnlock { .. }
+        ) && self.pool.console_lost()
+        {
+            self.send(CoordinatorJob::RecheckLostConsole {
+                remote_or_disconnected: state.is_remote_or_disconnected(),
+            });
         }
         let mut cmds = Vec::new();
         match obs {
@@ -2762,6 +2780,59 @@ mod tests {
         drop(pool);
         drop(logger);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lock_and_unlock_recheck_the_console_first_and_only_while_it_is_lost() {
+        use crate::clock::test_support::FakeClock;
+        use crate::monitors::policy::{EffectiveLockTimeout, SessionAuth};
+        use std::sync::Arc;
+
+        let dir = temp_test_dir("recheck_lost_console");
+        let logger = Arc::new(Logger::open(&dir).expect("open logger"));
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let (pool, _journal, _ddc, _, _gate) = make_test_pool(&dir, clock.clone(), logger.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut core = CoreState::new(Some(true), false);
+        let mut runtime = MonitorRuntime::with_test_channel(
+            pool.clone(),
+            tx,
+            clock,
+            Some(true),
+            logger.clone(),
+            Box::new(|_, _| EffectiveLockTimeout::Never),
+        );
+        for lost in [false, true] {
+            pool.update_auth(SessionAuth {
+                own_session_id: Some(1),
+                active_console_session_id: Some(if lost { 2 } else { 1 }),
+                remote_or_disconnected: lost,
+                foreign_console_unreadable: false,
+            });
+            for observation in [
+                Observation::SessionUnlock { session_id: 1 },
+                Observation::SessionLock { session_id: 1 },
+            ] {
+                dispatch_observation(&mut core, &mut runtime, &logger, observation);
+                let jobs: Vec<_> = rx.try_iter().collect();
+                let rechecks = jobs
+                    .iter()
+                    .filter(|job| matches!(job, CoordinatorJob::RecheckLostConsole { .. }))
+                    .count();
+                assert_eq!(rechecks, usize::from(lost));
+                assert_eq!(jobs.len(), 1 + usize::from(lost));
+                assert_eq!(
+                    matches!(jobs[0], CoordinatorJob::RecheckLostConsole { .. }),
+                    lost
+                );
+            }
+        }
+
+        drop(runtime);
+        drop(pool);
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(windows)]

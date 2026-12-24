@@ -251,7 +251,7 @@ fn tray_reports_display_yield_journal_degradation_and_foreign_console() {
     assert_eq!(h.ddc.write_count(), 0);
 }
 
-fn recovery_test_record(h: &Harness, resource: &str, phase: EntryPhase) -> JournalEntry {
+pub(super) fn recovery_test_record(h: &Harness, resource: &str, phase: EntryPhase) -> JournalEntry {
     let (operation, command_sent) = if phase == EntryPhase::RestoreUnverified {
         (Operation::Restore, VCP_POWER_ON)
     } else {

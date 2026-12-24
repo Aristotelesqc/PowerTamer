@@ -198,7 +198,9 @@ struct MonitorSlot {
     worker_running: bool,
     in_flight: bool,
     degraded: bool,
-    relinquished: bool,
+    /// Why this session gave up this monitor. A `relinquished` journal record blocks it on its
+    /// own: see [`PoolShared::is_relinquished`].
+    yielded: Option<YieldCause>,
     followups: Option<RestoreFollowups>,
     lost_records: HashMap<String, u64>,
     unknown_records: HashSet<String>,
@@ -516,6 +518,56 @@ impl PoolShared {
         if spawned.is_err() {
             self.logger.warn("monitor_presentation_spawn_failed", &[]);
         }
+    }
+}
+
+impl PoolShared {
+    /// Whether automatic writes to this monitor are blocked, by a yield of this session or by a
+    /// `relinquished` record (ADR 0005 §1). Only reads the journal, so it may run under the pool
+    /// lock.
+    fn is_relinquished(&self, key: &str, slot: Option<&MonitorSlot>) -> bool {
+        slot.is_some_and(|slot| slot.yielded.is_some()) || self.journal.has_relinquished_record(key)
+    }
+
+    /// Lifts the block set when this session lost the console, for each monitor with nothing left
+    /// to resolve, once the session is verified to hold the console again (ADR 0004 §2). Returns
+    /// how many were lifted; the caller reports them with [`Self::console_yield_lifted`] once the
+    /// pool lock is released.
+    ///
+    /// A `restore_unverified` record does not keep this block: it refuses a new Off by itself
+    /// (ADR 0019 §2), and this block would refuse the check that resolves it.
+    fn lift_console_yield(&self, state: &mut PoolState) -> usize {
+        if !state.auth.holds_physical_console()
+            || !self.journal.holds_gate()
+            || self.journal.is_degraded()
+        {
+            return 0;
+        }
+        let mut lifted = 0;
+        for (key, slot) in &mut state.slots {
+            if slot.yielded == Some(YieldCause::OtherSessionActive)
+                && !slot.worker_running
+                && slot.pending.is_none()
+                && !slot.degraded
+                && !self.journal.has_relinquished_record(key)
+            {
+                slot.yielded = None;
+                lifted += 1;
+            }
+        }
+        lifted
+    }
+
+    fn console_yield_lifted(&self, lifted: usize) {
+        if lifted == 0 {
+            return;
+        }
+        self.logger.info(
+            "console_yield_lifted",
+            &[("monitors", FieldValue::U64(lifted as u64))],
+        );
+        #[cfg(windows)]
+        self.notify_tray_status_changed();
     }
 }
 

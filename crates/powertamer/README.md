@@ -37,6 +37,11 @@ write-ahead crash recovery ([ADR 0005](../../docs/adr/0005-mutation-journal.md))
     exhaustion. The log includes the result and error code of each follow-up DDC read. A newer
     intent, session lock, lock deadline, display Off, or shutdown cancels the follow-ups.
     `WM_DISPLAYCHANGE` can resolve a returning monitor or trigger a pending restore.
+  - When another session takes the console (Remote Desktop, another Windows user) or Windows cannot
+    say who holds it: stops all monitor writes and marks owned records `relinquished`. Protection
+    comes back once this session is verified to hold the console again, asked at each console event
+    and, while the console counts as lost, at lock and unlock. A monitor with a `relinquished`
+    record stays blocked until `--restore-owned` or `--forget`.
   - On `PBT_APMSUSPEND`: cancels queued writes and keeps journal entries on disk; on
     `PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`: reconciles using fresh post-resume WTS and
     display observations.

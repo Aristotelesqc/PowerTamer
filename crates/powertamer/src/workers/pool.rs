@@ -65,7 +65,7 @@ impl MonitorWorkerPool {
             .is_some_and(|(own, console)| own != console);
         let yielded = foreign_console
             || state.display_yielded
-            || state.slots.values().any(|s| s.relinquished);
+            || state.slots.values().any(|s| s.yielded.is_some());
         let mut status = crate::tray::MonitorStatus::from_journal(
             entries.iter().map(|entry| entry.phase),
             degraded,
@@ -384,8 +384,7 @@ impl MonitorWorkerPool {
                     self.shared.quirks,
                     &entry.resource_id,
                 );
-                let relinquished = state.slots.get(&key).is_some_and(|s| s.relinquished)
-                    || self.shared.journal.has_relinquished_record(&key);
+                let relinquished = self.shared.is_relinquished(&key, state.slots.get(&key));
                 if let Err(reason) = can_authorize_shared(
                     &state.auth,
                     self.shared.journal.holds_gate(),
@@ -498,7 +497,11 @@ impl MonitorWorkerPool {
             for (key, slot) in state.slots.iter_mut() {
                 slot.generation = slot.generation.saturating_add(1);
                 slot.pending = None;
-                if shared_auth_ok && slot.worker_running && !slot.relinquished && !slot.degraded {
+                if shared_auth_ok
+                    && slot.worker_running
+                    && !self.shared.is_relinquished(key, Some(slot))
+                    && !slot.degraded
+                {
                     let persisted_max = self.shared.journal.max_generation_for_resource(key);
                     slot.generation = slot.generation.max(persisted_max).saturating_add(1);
                     let generation = slot.generation;
@@ -527,7 +530,10 @@ impl MonitorWorkerPool {
                         .journal
                         .max_generation_for_resource(&entry.resource_id);
                     let slot = state.slots.entry(key.clone()).or_default();
-                    if slot.relinquished || slot.degraded || slot.worker_running {
+                    if self.shared.is_relinquished(&key, Some(slot))
+                        || slot.degraded
+                        || slot.worker_running
+                    {
                         continue;
                     }
                     slot.generation = slot.generation.max(persisted_max).saturating_add(1);
@@ -701,7 +707,7 @@ impl MonitorWorkerPool {
             } else {
                 let persisted_max = self.shared.journal.max_generation_for_resource(resource_id);
                 let slot = state.slots.entry(key.clone()).or_default();
-                if slot.degraded || slot.relinquished {
+                if slot.degraded || self.shared.is_relinquished(&key, Some(slot)) {
                     Some((
                         if slot.degraded {
                             "slot_degraded"
@@ -783,7 +789,7 @@ impl MonitorWorkerPool {
             }
             let timer_callback = state.on_followups_changed.clone();
             let slot = state.slots.entry(key.clone()).or_default();
-            if slot.degraded || slot.relinquished {
+            if slot.degraded || self.shared.is_relinquished(&key, Some(slot)) {
                 let reason = if slot.degraded {
                     "slot_degraded"
                 } else {

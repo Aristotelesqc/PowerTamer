@@ -25,6 +25,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 mod connector;
+mod console;
 mod followups;
 mod lifecycle;
 mod shutdown;
