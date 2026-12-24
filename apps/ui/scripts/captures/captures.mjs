@@ -82,7 +82,7 @@ async function take(browser, base, request, shot, path) {
     const route = page.getByRole('navigation').first().locator(`[data-route-id="${shot.page}"]`);
     if (await route.count() === 0) throw new Error(`There is no page ${shot.page}`);
     await route.click();
-    await page.locator(`[data-route-id="${shot.page}"][aria-current="page"]`).waitFor({ state: 'attached' });
+    await page.locator(`[data-route-id="${shot.page}"][aria-current="page"]`).first().waitFor({ state: 'attached' });
     await page.setViewportSize({ width: shot.width, height: 850 });
     await page.evaluate((text) => { document.documentElement.style.fontSize = text === 100 ? '' : `${text}%`; }, shot.text);
     for (const text of request.click) await main.getByText(text, { exact: true }).first().click();
