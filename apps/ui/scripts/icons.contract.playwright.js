@@ -121,7 +121,7 @@ async (page, { artifactDir } = {}) => {
         await show(component, 'matrix');
         await judge('table', `${component}, ${theme}`);
         if (artifactDir) await page.screenshot({ path: `${artifactDir}/icons-${component}-${colorScheme}-${forcedColors}.png`, fullPage: true });
-        const controls = page.locator(`table button:has(${icon})`);
+        const controls = page.locator(`table button:has(${icon}):visible`);
         for (let index = 0; index < await controls.count(); index += 1) {
           await controls.nth(index).hover({ force: true });
           await judge('table', `${component}, ${theme}, pointer on control ${index + 1}`);
