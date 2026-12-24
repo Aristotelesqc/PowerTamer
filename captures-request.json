@@ -1,5 +1,8 @@
 {
   "pull_request": "500",
-  "state": "hdr",
-  "click": "Example 27"
+  "state": "default",
+  "schemes": "light",
+  "widths": "480,960",
+  "text": "100,200",
+  "languages": "fr"
 }
