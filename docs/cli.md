@@ -7,8 +7,8 @@ full path. The installer still stops the core with a window message, not with `p
 ([ADR 0035](adr/0035-command-line-client.md) §5). Then it waits up to 5 seconds for the installed
 `pwrtmr` to finish and ends the commands that still run in the same Windows session. If the file is
 still in use, it changes nothing, starts PowerTamer again if it had stopped it, and ends with code 2.
-If a program starts again during the copy, the installer also ends with code 2, but some files are
-already replaced and PowerTamer stays stopped: run the installer again.
+If a program starts again during the copy, the installer also ends with code 2, but some files may
+already be replaced and the installer does not start PowerTamer again: run the installer again.
 
 ## Commands
 

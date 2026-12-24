@@ -144,6 +144,13 @@ if (Get-Core) { throw 'The core still runs.' }
 Assert-Installed
 
 Write-Host '6. An install that meets a file in use during the copy fails, and the next one repairs it.'
+foreach ($path in $installed) {
+    $marked = [IO.File]::Open($path, 'Append')
+    $marked.WriteByte(0)
+    $marked.Close()
+}
+$window = Join-Path $app 'powertamer-ui.exe'
+$before = Get-Sha256 $window
 # With no core to stop, the installer does not look at this file before the copy.
 $held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
 try {
@@ -151,6 +158,8 @@ try {
 } finally {
     $held.Close()
 }
+# The window is copied first, so a new one shows that the copy had started.
+if ((Get-Sha256 $window) -ceq $before) { throw 'The install failed before the copy.' }
 Install 0
 Assert-Installed
 
