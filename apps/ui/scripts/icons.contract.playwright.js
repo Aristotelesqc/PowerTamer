@@ -103,7 +103,7 @@ async (page, { artifactDir } = {}) => {
       expect(compared.ratio === scale, `${where}: the picture has the display scale (${compared.ratio})`);
       const judged = compared.icons.filter(({ name }) => inUse(name, size));
       for (const { name, most, share } of judged) {
-        expect(most < 64 && share <= 0.02, `${name}, ${where}: same drawing (largest gap ${most} of 255, ${(share * 100).toFixed(1)} % of the ink)`);
+        expect(most <= 16 && share <= 0.02, `${name}, ${where}: same drawing (largest gap ${most} of 255, ${(share * 100).toFixed(1)} % of the ink)`);
       }
       const worst = judged.toSorted((a, b) => b.most - a.most)[0];
       notes.push(`${where}: largest gap ${worst.most} of 255 (${worst.name})`);
