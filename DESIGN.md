@@ -753,7 +753,7 @@ in a trailing control slot.
 
 ### Tray Menu
 
-- The owner chose that the tray menu matches the Windows 11 XAML menus (File Explorer, the taskbar): acrylic material, 8 epx corners, the XAML shadow and a crisp 1 epx translucent outline. The core draws it, outside the main window and its tokens, so these values live in [ADR 0024](docs/adr/0024-tray-menu-composition.md) and are not copied here.
+- The owner chose that the tray menu matches the Windows 11 XAML menus (File Explorer, the taskbar) in material, corners, shadow, outline and motion. The core draws it, outside the main window and its tokens, so the values live in [ADR 0024](docs/adr/0024-tray-menu-composition.md) and are not copied here. Not implemented yet (#206).
 
 ### InfoBar (`.pt-infobar`)
 

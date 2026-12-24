@@ -125,9 +125,9 @@ marks a change that is accepted but not yet in effect.
 
 ## Tray menu
 
-Accepted decision, not yet implemented (#206). It changes only how the menu is presented: items,
-order, labels, actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #171
-built them.
+Accepted decision, not yet implemented (#206). It changes only how the menu is presented: items
+(with those that later ADRs add, such as [ADR 0028](0028-in-app-mock-launcher.md)), order, labels,
+actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #171 built them.
 
 - The core renders the tray menu popup with Windows.UI.Composition in a
   `WS_EX_NOREDIRECTIONBITMAP` window with a desktop window target, `DWMWCP_DONOTROUND` and the host
@@ -138,28 +138,35 @@ built them.
   measurements on the implementing pull request and the owner's approval there.
   [ADR 0024 §1](0024-tray-menu-composition.md#1-composition-renderer)
 - The look matches the Windows 11 XAML `MenuFlyout`: WinUI acrylic over the host backdrop (no
-  noise), clipped 1 epx inside the menu; a solid fallback when transparency effects are off, on
-  Battery Saver and in a remote session, re-read while open; the WinUI directional shadow drawn
+  noise), clipped 1 epx inside the menu; a solid fallback (colors to confirm at
+  implementation) when transparency effects are off, on Battery Saver and in a remote session,
+  re-read while open; the WinUI directional shadow drawn
   without its caster, in transparent insets that do not count for position, hit testing,
   dismissal or UI Automation bounds; a translucent 1 epx `SurfaceStrokeColorFlyout` stroke over the
-  shadow and the desktop, never an opaque color derived from the menu surface; system colors only
-  in high contrast; the 250 ms slide from behind the taskbar, none when Windows animations are
+  shadow and the desktop, never an opaque color derived from the menu surface; in high contrast,
+  no backdrop and no shadow, system colors only and a solid `COLOR_WINDOWTEXT` stroke; the 250 ms slide from behind the taskbar, none when Windows animations are
   off. [ADR 0024 §2](0024-tray-menu-composition.md#2-look)
 - Rows are drawn with Direct2D on a Direct3D 11 device (WARP when no hardware device exists) and
-  DirectWrite, with #171's font, metrics, icon sources and WinUI brushes.
+  DirectWrite, with #171's font, metrics, icon sources and WinUI brushes. Focus and pressed states
+  follow the WinUI menu item, and the implementing pull request lists any divergence. The layout also
+  has to work from right to left
+  ([ADR 0043 §1](0043-any-script-and-lagging-translations.md#1-languages-in-scope), #491).
   [ADR 0024 §3](0024-tray-menu-composition.md#3-content)
 - The core tries composition, then #171's GDI and DWM renderer, then the classic
   `TrackPopupMenu` menu, with the same items. A renderer may fail only before an action is
   committed, after retiring its popup cleanly, and the core logs the failure stage. A device loss
-  while open dismisses the menu; the next opening starts from composition again. The ADR 0018 mock
-  tray uses the same renderer. [ADR 0024 §4](0024-tray-menu-composition.md#4-fallback-chain)
-- It adds only `windows` and `windows-core` features (including `Graphics_Effects` and
-  `Win32_System_WinRT_Graphics_Direct2D`), no other crate, named on the implementing pull request.
+  while open dismisses the menu; the next opening starts from composition again. Tests cover the
+  fallback order and at-most-once dispatch across all three.
+  [ADR 0024 §4](0024-tray-menu-composition.md#4-fallback-chain) The ADR 0018 mock tray uses the same
+  renderer. [ADR 0024](0024-tray-menu-composition.md#consequences)
+- It uses features of `windows` and `windows-core` (including `Graphics_Effects` and
+  `Win32_System_WinRT_Graphics_Direct2D`) and the `windows-numerics` companion already in the lock
+  file, no other crate. The implementing pull request names the added features.
   [ADR 0024 §5](0024-tray-menu-composition.md#5-dependencies)
 - The implementation is accepted only after the measurements and checks the ADR lists: 100
-  consecutive openings without failure or growth, the four contrast themes at 100, 150 and 200 %
-  and mixed DPI, transparency off, Battery Saver, Remote Desktop, WARP only, device loss, an
-  Explorer restart and Narrator, plus latency, memory and binary size against #171.
+  consecutive openings without failure or growth, the four contrast themes, 100, 150 and 200 %,
+  mixed DPI, transparency off, Battery Saver, Remote Desktop, WARP only, device loss, an
+  Explorer restart while the menu is open and Narrator across the slide, plus latency, memory and binary size against #171.
   [ADR 0024](0024-tray-menu-composition.md#claims-to-verify-at-implementation)
 
 ## Language and messages
