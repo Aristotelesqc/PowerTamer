@@ -1,7 +1,8 @@
 # ADR 0044: A source build is installed by the running core
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-24
+- Accepted: 2026-12-24
 - Partially supersedes: [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater)
   §3, for a source install only: the signature and signed channel manifest checks, the refusal on
   `local` builds, the comparison with the running version, and, only once a clean stop has failed,
@@ -235,12 +236,12 @@ that verifies against the signing keys. The way back is a source install of an o
 that knows this path, or the ordinary installer. The automatic return after a failed first start
 does not depend on this: it always applies.
 
-## Owner decisions this ADR asks for
+## Owner decisions
 
-Accepting the ADR accepts the recommended column. Each can be changed first. Section 5 is not in
-this list: it completes an accepted decision.
+The owner accepted this ADR as written on 2026-12-24, which accepts the middle column. Section 5 is
+not in this list: it completes an accepted decision.
 
-| # | Question | Recommended (written above) | Other choice |
+| # | Question | Decision (written above) | Other choice, not taken |
 |---|---|---|---|
 | 1 | The clean stop fails: may the script force the app to close? (§4) | Yes, with the installer's four steps | Stop there: a build with a broken stop can then be repaired only by the ordinary installer, without the automatic return |
 | 2 | One yes for building and replacing, or two? (§2) | One, which says that the app will be replaced | Two: the install waits for a second answer after the build |
@@ -266,7 +267,7 @@ this list: it completes an accepted decision.
 
 - #300 implements the script and this path, after #449, #353 and #354, the first slice of #297 and
   the installer stop of #342. The `install_stop` setting itself (#367) may come later. #451
-  implements §5. Nothing that depends on this ADR is coded before it is accepted.
+  implements §5.
 - The core contract gains one action, two internal requests (the check and the swap), the refusal
   `developer_mode_off` on it, and a readable result of the last source install. `pwrtmr` reaches
   them without new code (ADR 0035 §14).
@@ -277,5 +278,3 @@ this list: it completes an accepted decision.
   update left untouched, a supervisor never ended by step 4, and the revert of §5.
 - To check on a real PC before #300 is written: whether an agent's terminal reads and writes the
   real `AppData`, and how Smart App Control treats an unsigned local build.
-- **On acceptance:** dated notes in ADRs 0009, 0025, 0027, 0029, 0034, 0035, 0036 and 0038, the
-  index row, and the digest (status table and Updates section).

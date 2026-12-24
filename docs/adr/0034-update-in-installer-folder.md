@@ -51,6 +51,13 @@ core it ended, except when an automatic update took the lock, and at uninstall r
 `install_stop`). §2's `files[]` may name exactly one subfolder entry, `cli\pwrtmr.exe`, with the
 same archive checks, and §3's ZIP carries it at that relative path (decision 3D). Every other rule stands.*
 
+*Amended by [ADR 0044](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that)
+(2026-12-24), for a source install only: in §§1–3, the core also accepts a second kind of package, a
+folder of files built by `pt-build`, whose own manifest lists the files in place of the signed
+`files[]`, with the same path rules. The core copies it into its own folder under `updates\` and
+deletes it after any result. The install folder, its checks, `.prev`, `DisplayVersion` and the ZIP
+of a signed update do not change.*
+
 ## Decision
 
 ### 1. The install folder is the one the installer recorded

@@ -28,6 +28,18 @@ updater.
 `build-cache\` and preview packages may be subfolders of that folder; the swap never touches them
 and the installed program never loads code from them. Every other rule stands.*
 
+*Amended by [ADR 0044](0044-source-install-through-core.md#decision) (2026-12-24), for
+`-FromSource` over an installed core only. In §1, the core updater gates are no longer unchanged:
+the core itself installs the source package, on a person's request. In §5, that install is the
+replacement path; the commit must already be merged into `dev` or `main`, which also bars an edited
+tree and a composition; `developer_mode` must be on; a live `Remote-stream lease` or an open
+installed mock stops it. One approval, shown after sealing and before any candidate code runs, covers
+both the build (§4, Gate 1) and the replacement (§5), bound to the commit, the source digest, the
+recipe and the installed build. When the clean stop fails, the installer's ordered steps apply
+(ADR 0035 §5), which can end the core before its monitors are restored; the recovery records are
+kept. The two approvals of a preview, the first `-FromSource` install, the default signed mode and
+the `local` to signed transition do not change, and automatic updates stay off on `local`.*
+
 ## Context
 
 [ADR 0028](0028-in-app-mock-launcher.md) lets developers and the owner launch isolated
