@@ -47,6 +47,9 @@ def write_json(path, value):
 def resolve_cli(value):
     """Return the command that starts the native CLI, never a shell wrapper."""
     path = Path(shutil.which(value) or value).resolve()
+    if not os.path.dirname(value) and path.parent == Path.cwd().resolve():
+        # Windows looks in the current directory before PATH, and a checkout is not a trusted source.
+        raise ValueError(f"{value} was found in the current directory; supply --claude with its full path")
     if path.suffix.lower() in (".cmd", ".bat", ".ps1"):
         path = path.parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
     if not path.is_file():
@@ -157,7 +160,14 @@ def check_command(value):
 def stop_tree(process):
     """Stop the worker started here with the commands it started."""
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=30)
+        # taskkill has taken more than 10 seconds on a machine with many processes.
+        killed = subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=60
+        )
+        if killed.returncode != 0:
+            process.kill()
+            process.wait(timeout=30)
+            raise OSError("taskkill failed; commands started by the worker may still be running")
     else:
         for step in (signal.SIGTERM, signal.SIGKILL):
             try:

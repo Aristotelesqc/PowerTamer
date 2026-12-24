@@ -348,11 +348,27 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(self.record()["error"], "API Error: 401")
 
     def test_timeout_stops_the_worker_and_the_commands_it_started(self):
-        late = "import time, pathlib; time.sleep(3); pathlib.Path('src/late.txt').write_text('x')"
-        self.assertEqual(self.implement("--timeout", "1", plan={"sleep": 30, "child": late}), 1)
+        # The child beats for two minutes. How long stopping it takes does not matter, only that the
+        # beat has ended when the launcher returns.
+        beat = self.fake.parent / "beat"
+        child = (
+            "import pathlib, time\nfor count in range(2400):\n"
+            f"    pathlib.Path({str(beat)!r}).write_text(str(count))\n    time.sleep(0.05)"
+        )
+        self.assertEqual(self.implement("--timeout", "5", plan={"sleep": 120, "child": child}), 1)
         self.assertEqual(self.record()["status"], "timeout")
-        time.sleep(3)
-        self.assertFalse((self.repo / "src" / "late.txt").exists())
+        last = beat.read_text()
+        time.sleep(1)
+        self.assertEqual(beat.read_text(), last)
+
+    @unittest.skipUnless(os.name == "nt", "taskkill is the Windows path")
+    def test_a_failed_taskkill_is_reported(self):
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]) as process:
+            failed = subprocess.CompletedProcess([], 1)
+            with patch.object(run_claude.subprocess, "run", return_value=failed):
+                with self.assertRaisesRegex(OSError, "may still be running"):
+                    run_claude.stop_tree(process)
+            self.assertIsNotNone(process.poll())
 
     def test_a_failure_after_the_launch_is_recorded(self):
         with patch.object(run_claude, "judge", side_effect=OSError("git status failed")):
@@ -429,6 +445,24 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(self.invoke(), 1)
         self.assertEqual(self.calls(), [])
         self.assertFalse(self.out.exists())
+
+    def test_valid_json_that_is_not_an_object_is_no_result(self):
+        path = self.prompt.with_name("result.json")
+        for text in ('[{"type": "result"}]', '"result"', "3", "null"):
+            with self.subTest(text=text):
+                path.write_text(text, encoding="utf-8")
+                self.assertIsNone(run_claude.read_result(path))
+
+    def test_a_cli_found_in_the_current_directory_is_refused(self):
+        planted = self.fake.parent / ("claude.exe" if os.name == "nt" else "claude")
+        planted.touch()
+        planted.chmod(0o755)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.fake.parent)
+        with patch.dict(os.environ, {"PATH": str(self.fake.parent)}):
+            with self.assertRaisesRegex(ValueError, "current directory"):
+                run_claude.resolve_cli("claude")
+        self.assertEqual(run_claude.resolve_cli(str(planted)), [str(planted.resolve())])
 
     def test_wrappers_resolve_to_the_native_cli(self):
         folder = self.fake.parent

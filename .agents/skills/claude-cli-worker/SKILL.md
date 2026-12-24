@@ -70,12 +70,15 @@ python .agents/skills/claude-cli-worker/scripts/run_claude.py --repo ../PowerTam
   with your user's rights, so the target limit does not bind it. Allow only what the task needs.
 - **Limits:** 15 turns, 3 USD (the CLI's own estimate) and 900 seconds. Raise them for a task that
   needs it, not to rescue one that drifts. Run it in the background if your host stops long commands.
-- **Model:** `--model opus` by default; `sonnet` or a full ID also work. `run.json` records the ID
-  that answered.
+- **Model:** `--model opus` by default; `sonnet` or a full ID also work. An alias means the newest
+  model that the installed CLI knows, so an older CLI answers with an older model. `run.json`
+  records the ID that answered.
 - **Account:** the worker uses the OAuth account signed in on the machine, or the OAuth token in
   `CLAUDE_CODE_OAUTH_TOKEN` when that is set, and ignores API keys. If it stops for want of a
   sign-in, tell the owner, or let the CLI reach its sign-in and the network if your host's sandbox
   blocks them. Use `--auth api` only when the owner asks for API billing.
+- **Host sandbox:** it can also hide Python itself, for example one installed in the user profile
+  under Codex on Windows. Then ask your host to run this one command outside its sandbox.
 - `--dry-run` checks the arguments and prints the command. `--help` lists the rest.
 
 Exit code 0 means that the run finished with a report (`report.md` in the `--out` directory), HEAD
