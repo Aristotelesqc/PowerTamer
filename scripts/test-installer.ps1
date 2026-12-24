@@ -278,6 +278,8 @@ if ($last[0] -cnotlike '*core stopped by: clean quit (*' -or $last[1] -cnotlike 
 }
 Assert-Restarted $first
 $first = Get-Core
+# A read-only file does not count as one in use.
+Set-ItemProperty -LiteralPath $core -Name IsReadOnly -Value $true
 Install 0
 Assert-Installed
 Assert-Restarted $first
@@ -340,6 +342,18 @@ foreach ($answer in '1 status=error reason=os_error', '12 status=timeout reason=
     $first = Get-Core
 }
 Stop-Core
+# The same for a core that is starting and gets its window later.
+Copy-Item -LiteralPath $standIn -Destination $core -Force
+$late = Start-Program $core @('late')
+Start-Sleep -Seconds 2
+Set-Answers '1 status=error reason=os_error'
+Install 0
+$null = Get-Calls
+if (-not $late.HasExited -or $late.ExitCode -ne 0) { throw 'The installer did not let the starting core close.' }
+Assert-Installed
+Assert-Restarted $late
+Assert-Log 'WM_CLOSE'
+Stop-Core
 
 Write-Host '13. A core that is stuck is ended last, and the new one runs.'
 # The last one has no window yet.
@@ -373,6 +387,7 @@ Set-Answers '12 status=timeout stage=connecting'
 Install 0
 $null = Get-Calls
 if (-not $left.HasExited -or $left.ExitCode -ne 1) { throw 'The installer did not end the stuck question.' }
+if ((Get-Log)[-1] -cnotlike '*no core runs, programs ended: 1 (*') { throw "Not the expected end: $((Get-Log)[-1])" }
 if (Get-Core) { throw 'The installer started a core that did not run before.' }
 Assert-Installed
 

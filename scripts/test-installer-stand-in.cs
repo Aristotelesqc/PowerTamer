@@ -3,7 +3,8 @@
 // <seconds>      runs that long, then ends with code 7.
 // lock           holds update.lock as a running program does, and never ends.
 // hidden         the same, with the mutex of a core that has no window yet.
-// core           the same, with the window of a core that never answers.
+// late           the same, then gets its window after 8 seconds, and ends when asked to close it.
+// core           the same as lock, with the window of a core that never answers.
 // anything else  answers as pwrtmr: takes the next line of stand-in.txt beside this program, written
 //                "<exit code> <text>", or "real" to pass the call to the pwrtmr.exe of the folder
 //                above. The arguments are added to stand-in.log. Without the file, no core runs.
@@ -38,6 +39,25 @@ static class StandIn
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr DefWindowProcW(IntPtr window, uint message, IntPtr wide, IntPtr late);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct Message
+    {
+        public IntPtr window;
+        public uint message;
+        public IntPtr wide, late;
+        public uint time;
+        public int x, y;
+    }
+
+    [DllImport("user32.dll")]
+    static extern int GetMessageW(out Message message, IntPtr window, uint first, uint last);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr DispatchMessageW(ref Message message);
+
+    [DllImport("user32.dll")]
+    static extern bool IsWindow(IntPtr window);
+
     static readonly WindowProc Proc = DefWindowProcW;
 
     static int Main(string[] args)
@@ -49,20 +69,28 @@ static class StandIn
             Thread.Sleep(seconds * 1000);
             return 7;
         }
-        if (first == "lock" || first == "hidden" || first == "core")
+        if (first == "lock" || first == "hidden" || first == "late" || first == "core")
         {
             string data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             var held = new FileStream(Path.Combine(data, @"PowerTamer\updates\update.lock"),
                 FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
-            Mutex mutex = first == "hidden" ? new Mutex(false, @"Local\PowerTamer.Core") : null;
-            if (first == "core")
+            Mutex mutex = first == "hidden" || first == "late" ? new Mutex(false, @"Local\PowerTamer.Core") : null;
+            if (first == "late") Thread.Sleep(8000);
+            if (first == "late" || first == "core")
             {
                 var windowClass = new WindowClass { proc = Proc, name = "PowerTamerCoreWindow" };
                 RegisterClassW(ref windowClass);
-                if (CreateWindowExW(0, windowClass.name, "", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero,
-                    IntPtr.Zero, IntPtr.Zero) == IntPtr.Zero) return 1;
+                IntPtr window = CreateWindowExW(0, windowClass.name, "", 0, 0, 0, 0, 0, IntPtr.Zero,
+                    IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                if (window == IntPtr.Zero) return 1;
+                Message message;
+                while (first == "late" && GetMessageW(out message, IntPtr.Zero, 0, 0) > 0)
+                {
+                    DispatchMessageW(ref message);
+                    if (!IsWindow(window)) return 0;
+                }
             }
-            // Messages are never read, so WM_CLOSE changes nothing.
+            // From here, messages are never read, so WM_CLOSE changes nothing.
             Thread.Sleep(Timeout.Infinite);
             GC.KeepAlive(held);
             GC.KeepAlive(mutex);

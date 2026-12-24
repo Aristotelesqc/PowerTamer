@@ -11,9 +11,9 @@
 ;    gives these hooks no chance before the installer closes: at once in silent mode, else when the
 ;    person closes its window.
 ;
-; A refusal changes no file and ends with code 2. The uninstaller never ends a core by force: without
-; a next core, a monitor could stay off. The rest of ADR 0035 §§5 and 13 for the uninstaller is not
-; implemented yet: it comes with the restoration of monitors at uninstall (#56, #526).
+; A refusal changes no file and ends with code 2. The uninstaller refuses where ADR 0035 §5 has it end a
+; core by force: that is only safe once it can restore the monitors itself afterwards, which is not
+; written yet (#56, #358, #526).
 ; `logs\installer.log` keeps which step ended the core.
 
 !include LogicLib.nsh
@@ -269,8 +269,8 @@ Function ${UN}PtCoreRuns
   Exch $0
 FunctionEnd
 
-; Gives back 1 once no core is left: no core window in this session, and the process seen at the start
-; has ended.
+; Gives back 1 once no core is left: none runs in this session, and the process seen at the start has
+; ended.
 Function ${UN}PtCoreEnded
   Push $0
   Push $1
@@ -462,11 +462,11 @@ Function ${UN}PtStopCore
   ${If} $3 != ""
   ${AndIf} $PtCore P= 0
     ${If} $PtCoreSeen = 1
-      ; This core has no window to close or to watch.
-      StrCpy $0 0
+      ; pwrtmr already waited 30 s for this core, which still has no window to close.
       StrCpy $2 "end"
     ${ElseIf} $PtMayForce = 1
-      ; No core runs. pwrtmr asks through a powertamer.exe that it starts, and that one is stuck.
+      ; No core runs. pwrtmr asks through a powertamer.exe that it starts, and that one is stuck. This
+      ; also ends the settings window, which has no core to talk to.
       Push "programs"
       Call ${UN}PtScan
       Pop $1
@@ -476,14 +476,27 @@ Function ${UN}PtStopCore
   ${EndIf}
   ${If} $0 = 0
   ${AndIf} $2 != "end"
-    StrCpy $1 "WM_CLOSE"
-    System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
-    ${If} $0 P<> 0
-      System::Call 'user32::PostMessageW(p r0, i 0x10, p 0, p 0)'
+    ; A core that is starting gets its window a moment later. Once asked, it has 30 s.
+    ${If} $2 == "close"
+      StrCpy $1 "its own exit"
     ${EndIf}
-    Push 60
-    Call ${UN}PtWaitCore
-    Pop $0
+    ${For} $2 0 60
+      Push 0
+      Call ${UN}PtWaitCore
+      Pop $0
+      ${If} $0 = 1
+        ${ExitFor}
+      ${EndIf}
+      ${If} $1 != "WM_CLOSE"
+        System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r3'
+        ${If} $3 P<> 0
+          System::Call 'user32::PostMessageW(p r3, i 0x10, p 0, p 0)'
+          StrCpy $1 "WM_CLOSE"
+          StrCpy $2 0
+        ${EndIf}
+      ${EndIf}
+      Sleep 500
+    ${Next}
   ${EndIf}
   ${If} $0 = 0
     ${If} $PtMayForce = 0
@@ -705,10 +718,8 @@ FunctionEnd
   ; Runs when the installer window opens, so not in a silent install.
   Function PtOnOpen
     Push $0
-    System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
-    ${If} $0 P<> 0
-      StrCpy $PtCoreAtOpen 1
-    ${EndIf}
+    Call PtCoreRuns
+    Pop $PtCoreAtOpen
     ; Over another version, Tauri offers to uninstall first, or to replace. Select the second: a stuck
     ; core can be replaced but not uninstalled, and the next core restores what the last one left. For
     ; the same version, its second choice is to uninstall only, so leave the first.
@@ -727,7 +738,8 @@ FunctionEnd
   Call PtPrepare
   ${If} $PtCoreAtOpen = 1
   ${AndIf} $UninstallExitCode == 0
-    ; Tauri ran the uninstaller first, and it stopped the core. The variable is empty when it did not.
+    ; Tauri ran the uninstaller first, and that one stops the core without starting it again. The
+    ; variable is empty when it did not run.
     StrCpy $PtCoreStopped 1
   ${EndIf}
   ; A pwrtmr can still start between this check and the copy. A silent install would then skip its
