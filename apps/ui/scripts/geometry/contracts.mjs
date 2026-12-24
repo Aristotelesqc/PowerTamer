@@ -100,6 +100,16 @@ export const CONTRACTS = [
     // Deliberately broken fixtures: its reports fail on purpose, so they stay out of the consolidated report.
     selfTest: true, tags: ['harness'],
   },
+  {
+    name: 'component-languages', host: 'component-languages.contract.playwright.js', url: 'harness/lab.html?lang=en-XA',
+    anchors: ['curve-preview'],
+    options: { known: [{ component: 'MonitorLayout', check: 'mirroring', pattern: '^moves: [^(]*\\((?:(?:left|right) [^,)]+(?:, )?)+\\)$', issue: '#486' }] },
+    tags: ['languages', 'layout', 'harness'],
+  },
+  {
+    name: 'language-fixture', host: 'language-fixture.playwright.js', url: 'scripts/fixtures/languages.html',
+    selfTest: true, tags: ['languages', 'harness'],
+  },
 ];
 
 // `only` is a list of contract names, tags or anchors; empty selects everything.

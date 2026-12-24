@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createGeometryCore } from './core.mjs';
+import { createLanguageChecks } from './language-checks.mjs';
 import { createLanguages } from './languages.mjs';
 
 // Rebuilt from its source, as a run-code file does: the factory needs nothing around it.
@@ -9,7 +10,7 @@ const { declareLanguages, directionOf, PSEUDO_LANGUAGES } = Function(`return (${
 
 const language = (tag) => PSEUDO_LANGUAGES.find((entry) => entry.tag === tag);
 const samples = ['OK', 'Settings', 'Restore defaults', 'Choose the theme of this window.', 'Wait {seconds} s before <b>turning off</b>.',
-  '&Quit', 'Save &amp; close', ' at least ', 'Résumé de l’état', 'Wait %s now'];
+  '&Quit', 'Save &amp; close', ' at least ', 'Résumé de l’état', 'Wait %s now', 'Move %1$s to %2$s'];
 
 test('every pseudo-language is stable and keeps placeholders, markup, entities and access keys', () => {
   for (const { tag, transform } of PSEUDO_LANGUAGES) {
@@ -17,7 +18,7 @@ test('every pseudo-language is stable and keeps placeholders, markup, entities a
       const result = transform(text);
       assert.notEqual(result, text, `${tag}: ${text}`);
       assert.equal(transform(text), result, `${tag}: ${text} is stable`);
-      for (const kept of text.match(/<[^>]*>|\{[^}]*\}|&amp;|&Q|%s/g) ?? []) assert.ok(result.includes(kept), `${tag}: ${result} keeps ${kept}`);
+      for (const kept of text.match(/<[^>]*>|\{[^}]*\}|&amp;|&Q|%(?:\d\$)?s/g) ?? []) assert.ok(result.includes(kept), `${tag}: ${result} keeps ${kept}`);
       assert.equal(/^\s*/.exec(result)[0], /^\s*/.exec(text)[0], `${tag}: leading space`);
       assert.equal(/\s*$/.exec(result)[0], /\s*$/.exec(text)[0], `${tag}: trailing space`);
     }
@@ -131,8 +132,64 @@ test('focus-order follows the direction of the page', () => {
   assert.throws(() => status(ltr, 'up'), /direction must be ltr or rtl/);
 });
 
+test('the language checks name each defect of a region', async () => {
+  const checks = Function('core', `return (${createLanguageChecks})(core)`)(createGeometryCore());
+  const { transform, untranslated } = language('en-XA');
+  const region = { cut: [{ text: 'Save', in: 'p.label', px: 12 }], crossed: [{ text: 'a', with: 'b' }], texts: [
+    { in: 'h2', text: transform('Theme') }, { in: 'p', text: 'Restart now' }, { in: 'span', text: 'DELL U2720Q' }, { in: 'span', text: '45 %' },
+  ] };
+  const page = (value) => ({ evaluate: async (_read, options) => {
+    if (!options?.selector) return null; // the direction of the page, read then put back
+    return typeof value === 'function' ? value(options) : value;
+  } });
+  assert.deepEqual(await checks.textDefects(page([region]), { selector: 'td', untranslated, data: ['DELL U2720Q'] }),
+    ['not translated in p: Restart now', 'cut by p.label, 12 px out: Save', 'crossed: a / b']);
+  await assert.rejects(checks.textDefects(page([]), { selector: 'td', untranslated }), /no region matches td/);
+  await assert.rejects(checks.textDefects(page([{ ...region, texts: [] }]), { selector: 'td', untranslated }), /no text and no name/);
+
+  // A 100 px region: an icon that turns, a label that does not, and a drawing whose content must not move.
+  const at = (x, width) => ({ x, y: 0, width, height: 10 });
+  const layout = (icon, label, dot) => [{ rect: at(0, 100), members: [
+    { name: '0 icon', rect: at(icon, 10), region: null }, { name: '1 label', rect: at(label, 30), region: null },
+    { name: '2 dot', rect: at(dot, 5), region: at(40, 20) },
+  ] }];
+  const turn = (rtl) => page(({ direction }) => (direction === 'ltr' ? layout(0, 10, 42) : rtl));
+  assert.deepEqual(await checks.mirroringDefects(turn(layout(90, 60, 42)), { selector: 'td' }), []);
+  assert.deepEqual(await checks.mirroringDefects(turn(layout(90, 10, 53)), { selector: 'td' }),
+    ['does not turn: 1 label (right 60 instead of 10, left 10 instead of 60)', 'moves: 2 dot (right 2 instead of 13, left 13 instead of 2)']);
+  const turned = layout(90, 60, 42);
+  assert.deepEqual(await checks.mirroringDefects(turn([...turned, ...turned]), { selector: 'td' }),
+    ['1 regions from left to right, 2 from right to left']);
+  turned[0].members[1].name = '1 other';
+  assert.deepEqual(await checks.mirroringDefects(turn(turned), { selector: 'td' }), ['the two directions do not show the same elements']);
+  assert.deepEqual(await checks.mirroringDefects(page([{ rect: at(0, 100), members: [] }]), { selector: 'td' }), ['no element to compare']);
+});
+
+test('a known defect is accepted once, by its exact name, and only for what it describes', async () => {
+  const host = Function(`return (${readFileSync(new URL('../component-languages.contract.playwright.js', import.meta.url), 'utf8')})`)();
+  const page = {
+    url: () => 'http://localhost/lab.html', goto: async () => {}, setViewportSize: async () => {}, emulateMedia: async () => {},
+    evaluate: async () => [{ id: 'Card', matrix: true, props: {} }], locator: () => ({ waitFor: async () => {} }),
+  };
+  const run = async (known, moved) => {
+    const { status, failures } = await host(page, { known, geometry: {
+      languages: { PSEUDO_LANGUAGES }, languageChecks: { textDefects: async () => [], mirroringDefects: async () => moved },
+    } });
+    return [status, ...failures].join(' | ');
+  };
+  const entry = { component: 'Card', check: 'mirroring', pattern: '^moves: ', issue: '#1' };
+  const moved = ['moves: 1 dot (left 1 instead of 2)'];
+  assert.equal(await run([], []), 'pass');
+  assert.equal(await run([entry], moved), 'pass');
+  assert.match(await run([], moved), /^fail .*Card mirroring: moves/);
+  assert.match(await run([entry], [...moved, 'does not turn: 2 label']), /^fail .*does not turn/);
+  assert.match(await run([entry], []), /^fail .*#1 is fixed here/);
+  assert.match(await run([entry, { ...entry, component: 'Crad' }], moved), /^fail .*Crad mirroring: a known defect of #1, but nothing/);
+  assert.match(await run([entry, entry], moved), /^fail .*known twice/);
+});
+
 test('the generic part names no host, message format or shipped language', () => {
-  for (const file of ['languages.mjs', 'core.mjs', 'adapter.mjs']) {
+  for (const file of ['languages.mjs', 'language-checks.mjs', 'core.mjs', 'adapter.mjs']) {
     const code = readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.doesNotMatch(code, /\bimport\b|fluent|locales\/|powertamer|['"](?:en|fr)['"]/i, file);
   }
