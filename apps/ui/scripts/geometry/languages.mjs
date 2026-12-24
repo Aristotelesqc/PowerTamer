@@ -14,7 +14,7 @@
 export function createLanguages() {
   const LETTER = /\p{L}/u;
   // Markup, placeholders, entities and access keys keep their exact text.
-  const KEPT = /(<[^<>]*>|\{[^{}]*\}|&(?:#\w+|\w+);|&\p{L}|%[sd])/u;
+  const KEPT = /(<[^<>]*>|\{[^{}]*\}|&(?:#\w+|\w+);|&\p{L}|%(?:\d+\$)?[sd])/u;
   const ACCENTS = Object.fromEntries([...'aåbƀcçdðeéfƒgĝhĥiîjĵkķlļmɱnñoöpþqɋrŕsštţuûvṽwŵxẋyýzž'
     + 'AÅBƁCÇDÐEÉFƑGĜHĤIÎJĴKĶLĻMṀNÑOÖPÞQɊRŔSŠTŢUÛVṼWŴXẊYÝZŽ'].reduce((pairs, char, index, all) => (
     index % 2 ? pairs : [...pairs, [char, all[index + 1]]]),
@@ -84,7 +84,8 @@ export function createLanguages() {
   }
 
   /**
-   * `transform` turns a source text into the pseudo-language. `untranslated` lists the words of a
+   * `transform` turns a source text into the pseudo-language: the texts of a parsed message, not a
+   * source with nested braces. `untranslated` lists the words of a
    * visible text that did not go through it: written in code, or missing from the host's `data`. In
    * `en-XA` it also finds two messages glued together, by their brackets. A message around a value has
    * the value there; if that value is a message too, the host puts it between Unicode isolates

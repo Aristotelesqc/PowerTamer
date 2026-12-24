@@ -10,6 +10,7 @@ import { languages } from '../catalogs.mjs';
 import { createPlaywrightAdapter } from './adapter.mjs';
 import { composeRunCode } from './compose.mjs';
 import { createGeometryCore } from './core.mjs';
+import { createLanguages } from './languages.mjs';
 import { createOverlayController } from './overlay.mjs';
 
 const core = createGeometryCore();
@@ -144,6 +145,7 @@ test('every workbench message exists in every preview catalog', () => {
   const gallery = source('../../harness/Gallery.svelte');
   const used = new Set(gallery.match(/preview-harness-[a-z-]*[a-z]/g));
   for (const theme of ['system', 'light', 'dark']) used.add(`preview-harness-theme-${theme}`);
+  for (const { tag } of createLanguages().PSEUDO_LANGUAGES) used.add(`preview-harness-pseudo-${tag.toLowerCase()}`);
   assert.ok(used.size > 20);
   for (const locale of languages) {
     const catalog = readFileSync(new URL(`../../../../locales/${locale}/ui-preview.ftl`, import.meta.url), 'utf8');
