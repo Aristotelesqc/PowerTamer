@@ -106,9 +106,9 @@ async function take(browser, base, request, shot, path) {
 }
 
 export async function capture({ uiRoot, outDir, request }) {
-  const load = async (name) => import(pathToFileURL(createRequire(join(uiRoot, 'package.json')).resolve(name)).href);
-  const { chromium } = await load('playwright-core');
-  const { createServer } = await load('vite');
+  const load = createRequire(join(uiRoot, 'package.json'));
+  const { chromium } = load('playwright-core');
+  const { createServer } = load('vite');
   mkdirSync(outDir, { recursive: true });
   const server = await createServer({
     root: uiRoot, configFile: join(uiRoot, 'vite.config.ts'), logLevel: 'error', clearScreen: false,
