@@ -9,6 +9,7 @@ use super::{
     machine::{self, BuildRef, Phase, UpdaterState},
     manifest::{Channel, UpdateError, UpdateMode},
     net::{RELEASES, Transport},
+    schemas,
     semver::SemVer,
     stage,
     store::{self, PersistedState},
@@ -89,6 +90,8 @@ pub(crate) struct Worker {
     saved: PersistedState,
     offer: Option<Box<VerifiedManifest>>,
     blocked: Vec<machine::Gate>,
+    /// Why the last install was refused, while its build stays staged (ADR 0036 §2).
+    refusal: Option<UpdateError>,
 }
 
 impl Worker {
@@ -157,17 +160,21 @@ impl Worker {
                 Vec::new(),
             )
         } else {
-            let verify_inputs = stage::VerifyStagedInputs {
-                channel,
-                running: &running,
-                state: saved.channel(channel),
-                stable_base_floor: &floor,
-                supported_ceilings: (1, 1),
-                confirmed_channel_switch: false,
-                confirmed_downgrade: false,
-                trusted_keys,
-            };
-            match scan_staged_build(&data, verify_inputs, verify) {
+            // Data that cannot be read now only hides the staged build until the next check.
+            let staged = schemas::on_disk(&data).ok().and_then(|on_disk_schemas| {
+                let verify_inputs = stage::VerifyStagedInputs {
+                    channel,
+                    running: &running,
+                    state: saved.channel(channel),
+                    stable_base_floor: &floor,
+                    on_disk_schemas,
+                    confirmed_channel_switch: false,
+                    confirmed_downgrade: false,
+                    trusted_keys,
+                };
+                scan_staged_build(&data, verify_inputs, verify)
+            });
+            match staged {
                 Some(build) => (
                     UpdaterState::restored_staged(build, saved.last_checked_at_utc.clone()),
                     machine::blocked_by(resident.gates()),
@@ -189,6 +196,7 @@ impl Worker {
             saved,
             offer: None,
             blocked,
+            refusal: None,
         })
     }
 
@@ -203,8 +211,11 @@ impl Worker {
             label: b.label.clone(),
             channel: b.channel.clone(),
         });
-        self.state
-            .context(None, &installed, previous.as_ref(), &self.blocked)
+        let mut context = self
+            .state
+            .context(None, &installed, previous.as_ref(), &self.blocked);
+        context["refusal_code"] = json!(self.refusal.map(UpdateError::code));
+        context
     }
 
     /// Re-exposes a retained staged build after a failed replacement (ADR 0036 §1).
@@ -230,6 +241,7 @@ impl Worker {
         if !permits(mode, request, !TRUSTED_KEYS.is_empty()) {
             return Ok(());
         }
+        self.refusal = None;
         let lock = UpdateLock::open(&self.data);
         if request != Request::Install {
             let mut transport = match WinHttpTransport::new() {
@@ -302,6 +314,13 @@ impl Worker {
                 return Ok(());
             };
             let exe = std::env::current_exe().map_err(|_| UpdateError::FileError)?;
+            let on_disk_schemas = match schemas::on_disk(&self.data) {
+                Ok(on_disk_schemas) => on_disk_schemas,
+                Err(error) => {
+                    self.refusal = reported_refusal(policy, error);
+                    return Err(error);
+                }
+            };
             let id = format!("{}-{}", std::process::id(), SystemClock::new().now_utc_ms());
             self.resident
                 .install(
@@ -321,7 +340,7 @@ impl Worker {
                             running: &self.running,
                             state: self.saved.channel(self.channel),
                             stable_base_floor: &self.floor,
-                            supported_ceilings: (1, 1),
+                            on_disk_schemas,
                             confirmed_channel_switch: false,
                             confirmed_downgrade: false,
                             trusted_keys: TRUSTED_KEYS,
@@ -329,6 +348,7 @@ impl Worker {
                     },
                 )
                 .map_err(|r| {
+                    self.refusal = reported_refusal(policy, r.error);
                     self.blocked = r.blocked_by;
                     r.error
                 })?;
@@ -347,6 +367,7 @@ impl Worker {
             let _lease = lock.begin_mutation(&self.data)?;
             store::load(&path).map_err(|_| UpdateError::FileError)?
         };
+        let on_disk_schemas = schemas::on_disk(&self.data)?;
         let mut next = self.state.clone();
         let outcome = check::run_check(
             lock,
@@ -358,7 +379,7 @@ impl Worker {
                 running: &self.running,
                 state: before.channel(self.channel),
                 stable_base_floor: &self.floor,
-                supported_ceilings: (1, 1),
+                on_disk_schemas,
                 confirmed_channel_switch: false,
                 trusted_keys: keys,
             },
@@ -387,6 +408,12 @@ impl Worker {
         self.offer = verified;
         Ok(())
     }
+}
+
+/// The refusals worth showing: any answer to a confirmed install, and a mock that holds back an
+/// Automatic one, since only the user can close it. Other Automatic refusals answer no request.
+fn reported_refusal(policy: InstallPolicy, error: UpdateError) -> Option<UpdateError> {
+    (policy == InstallPolicy::UserConfirmed || error == UpdateError::MockRunning).then_some(error)
 }
 
 type Completion = (Worker, Option<UpdateError>);
@@ -478,6 +505,7 @@ impl Service {
             saved: PersistedState::default(),
             offer: None,
             blocked: Vec::new(),
+            refusal: None,
         };
         let view = worker.context();
         let (progress, events) = watch::channel(view.clone());
@@ -519,6 +547,7 @@ impl Service {
             return;
         };
         self.busy = true;
+        self.view["refusal_code"] = Value::Null;
         if request != Request::Install {
             self.view["phase"] = json!("checking");
             for k in ["progress", "error_code", "target"] {
@@ -587,6 +616,7 @@ mod tests {
             saved: PersistedState::default(),
             offer: None,
             blocked: vec![],
+            refusal: None,
         };
         let (mut transport, key) = check::tests::signed_fixture();
         worker.check(&lock, &mut transport, &[key]).unwrap();
@@ -600,6 +630,34 @@ mod tests {
         assert_eq!(saved, store::load(&store::state_path(&data)).unwrap());
         assert!(worker.offer.is_none());
         std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_refused_install_reports_its_reason_and_keeps_the_build() {
+        use UpdateError::{InProgress, MockRunning};
+        let (user, automatic) = (InstallPolicy::UserConfirmed, InstallPolicy::Automatic);
+        assert_eq!(reported_refusal(user, MockRunning), Some(MockRunning));
+        assert_eq!(reported_refusal(user, InProgress), Some(InProgress));
+        assert_eq!(reported_refusal(automatic, MockRunning), Some(MockRunning));
+        assert_eq!(reported_refusal(automatic, InProgress), None);
+
+        let data = temp_dir("refusal");
+        let mut service = Service::for_test_idle(data.clone());
+        assert!(service.view["refusal_code"].is_null());
+        let mut worker = service.worker.take().unwrap();
+        let build = BuildRef {
+            version: "0.3.0".into(),
+            label: "v0.3.0".into(),
+            channel: "stable".into(),
+        };
+        worker.state = UpdaterState::restored_staged(build, None);
+        worker.refusal = Some(MockRunning);
+        service.complete(worker, Some(MockRunning));
+        assert_eq!(service.view["phase"], "staged");
+        assert_eq!(service.view["refusal_code"], "update_mock_running");
+        assert!(service.view["error_code"].is_null());
+        assert_eq!(service.view["target"]["version"], "0.3.0");
+        let _ = fs::remove_dir_all(data);
     }
 
     #[test]

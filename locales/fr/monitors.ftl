@@ -25,6 +25,36 @@ monitors-resolution = Résolution du bureau
 monitors-dimensions = { $width } × { $height }
 monitors-refresh = Fréquence de rafraîchissement
 monitors-refresh-value = { $rate } Hz
+monitors-refresh-up-to = { $rate } Hz (l’écran prend en charge jusqu’à { $best } Hz)
+monitors-resolution-recommended = { $current } (l’écran recommande { $best })
+monitors-hdr = HDR
+monitors-hdr-on = Activé
+monitors-hdr-available = Disponible, désactivé
+monitors-hdr-off = Désactivé
+monitors-hdr-unsupported = Non pris en charge
+monitors-color-depth = Profondeur de couleur
+monitors-color-depth-value = { $count ->
+    [one] { $count } bit par canal
+   *[other] { $count } bits par canal
+}
+monitors-peak-brightness = Luminosité maximale
+monitors-peak-brightness-value = { $count ->
+    [one] { $count } nit
+   *[other] { $count } nits
+}
+monitors-connection = Connexion
+monitors-connection-vga = VGA
+monitors-connection-dvi = DVI
+monitors-connection-hdmi = HDMI
+monitors-connection-displayport = DisplayPort
+monitors-connection-internal = Écran intégré
+monitors-connection-miracast = Sans fil (Miracast)
+monitors-connection-indirect-wired = Adaptateur d’affichage USB ou autre
+monitors-connection-virtual = Écran virtuel
+monitors-connection-other = Autre
+monitors-manufactured = Date de fabrication
+monitors-manufactured-week = { $year }, semaine { $week }
+monitors-model-year = Année du modèle
 monitors-model = Modèle EDID
 monitors-output = Sortie Windows
 monitors-ambiguous = Sorties sans correspondance avec un seul écran : { $outputs }

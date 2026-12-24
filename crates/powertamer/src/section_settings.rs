@@ -691,6 +691,7 @@ mod tests {
             "target",
             "progress",
             "error_code",
+            "refusal_code",
             "last_checked_at_utc",
             "can_leave_dev",
             "leave_dev_reason",

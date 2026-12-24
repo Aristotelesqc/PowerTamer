@@ -10,7 +10,7 @@ use crate::journal::store::{
 use std::io::{self, Write as _};
 use std::path::Path;
 
-const SCHEMA_VERSION: u64 = 1;
+pub(crate) const SCHEMA_VERSION: u64 = 1;
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
 #[cfg(test)]

@@ -91,7 +91,7 @@
   {#snippet icon()}<span class="pt-card-glyph">&#xE946;</span>{/snippet}
   <dl class="signals">
     {#each signals as { key, value } (key)}
-      <div><dt>{t(key)}</dt><dd>{value}</dd></div>
+      <div><dt>{t(key)}</dt><dd><bdi>{value}</bdi></dd></div>
     {/each}
     <div>
       <dt>{t('status-verified-settings')}</dt>

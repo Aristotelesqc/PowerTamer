@@ -16,4 +16,5 @@ tray-mock-launch-exploratory = Open &exploratory mock
 tray-mock-status-launch-failed = Simulated instance failed to start
 tray-mock-status-launch-timeout = Simulated instance timed out while starting
 tray-mock-status-launch-unverified = Simulated instance could not be verified
+tray-mock-status-launch-updating = Simulated instance not started: an update is being installed
 tray-mock-status-breakaway-limited = Simulated instance will close when PowerTamer exits

@@ -135,6 +135,34 @@ mod tests {
     }
 
     #[test]
+    fn a_sealed_source_copy_takes_a_whole_identity_or_none() {
+        let input = |value: &str| Some(value.to_owned());
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(
+            GitIdentity::from_source_inputs([None, None, None]),
+            Ok(None)
+        );
+        assert_eq!(
+            GitIdentity::from_source_inputs([input(commit), input("1234567890"), input("42")]),
+            Ok(GitIdentity::from_git(COMMIT, Some("42"), false))
+        );
+        for inputs in [
+            [input(commit), None, None],
+            [input(commit), input("1234567890"), None],
+            [None, input("1234567890"), input("42")],
+            [input(""), input("1234567890"), input("42")],
+            [input("0123456"), input("1234567890"), input("42")],
+            [input(commit), input("today"), input("42")],
+            [input(commit), input("1234567890"), input("")],
+        ] {
+            assert!(
+                GitIdentity::from_source_inputs(inputs.clone()).is_err(),
+                "{inputs:?}"
+            );
+        }
+    }
+
+    #[test]
     fn release_requires_a_matching_tag_and_complete_clean_git_metadata() {
         let clean = GitIdentity::from_git(COMMIT, Some("42"), false).unwrap();
         let dirty = GitIdentity::from_git(COMMIT, Some("42"), true).unwrap();

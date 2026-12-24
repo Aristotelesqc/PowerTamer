@@ -440,8 +440,9 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 ### Font Stacks
 
-- **Text optical family** (`caption`, `body`, `body-strong`): `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
-- **Display optical family** (`subtitle`, `title`): `"Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
+- **Text optical family** (`caption`, `body`, `body-strong`): `"Segoe UI Variable Text", "Segoe UI"`, the script font, `system-ui, sans-serif`
+- **Display optical family** (`subtitle`, `title`): `"Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI"`, the script font, `system-ui, sans-serif`
+- **Script font** (`--font-script`): the Windows interface font of a script that Segoe UI does not have, chosen by the page's language: Microsoft YaHei UI (Simplified Chinese), Microsoft JhengHei UI (Traditional Chinese), Yu Gothic UI (Japanese), Malgun Gothic (Korean), Leelawadee UI (Thai, Lao, Khmer), Nirmala UI (Indic scripts). It comes after Segoe UI, so Latin names, numbers and units look the same in every language; punctuation that Segoe UI also has (“ ” … —) comes from it too. All ship with Windows 11. Where a font has no semibold, its bold is used.
 - **Shell symbols** (`--font-symbol`): locally installed `"Segoe Fluent Icons", "Segoe MDL2 Assets"`. Both Windows fonts map the shell's glyphs at the same code points.
 
 ### Type Ramp
@@ -473,7 +474,7 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 ### Comparing monitors
 
-Keep the diagram and the selected monitor's summary together. Draw the monitors with the [monitor layout](#monitor-layout-pt-monitor-layout) in a single recessed canvas, as in Windows Settings > Display: generous room on every side, a stage whose height (`--monitors-diagram-block-size`, `clamp(8rem, 34cqi, 15rem)` of the canvas width) depends on the window, never on the chosen drawing, so that switching drawings never moves what follows. Panels narrower than `6rem` show their name in caption text so that model names stay whole, and the commands along the canvas's bottom edge. Identify stays visible there at the end. A collapsed "Customize diagram" disclosure at the start unfolds below the commands, inside the same frame, with the expander's motion, and offers physical dimensions or pixel resolution as two radio choices, each explained with a concrete example. Animate the change of drawing with the shared slow motion token unless reduced motion is requested. Offer a placement reference only when it affects the drawing. The Windows display settings shortcut sits outside the diagram. Preserve focus, scroll position during pointer selection and the selected monitor and expanded details across navigation within the window.
+Keep the diagram and the selected monitor's summary together. Draw the monitors with the [monitor layout](#monitor-layout-pt-monitor-layout) in a single recessed canvas, as in Windows Settings > Display: generous room on every side, a stage whose height (`--monitors-diagram-block-size`, `clamp(8rem, 34cqi, 15rem)` of the canvas width) depends on the window, never on the chosen drawing, so that switching drawings never moves what follows. Panels narrower than `6rem` show their name in caption text so that model names stay whole, and the commands along the canvas's bottom edge. Identify stays visible there at the end. A collapsed "Customize diagram" disclosure at the start unfolds below the commands, inside the same frame, with the expander's motion, and offers physical dimensions or pixel resolution as two radio choices, each explained with a concrete example. Animate the change of drawing with the shared slow motion token unless reduced motion is requested. Offer a placement reference only when it affects the drawing. The selected monitor's summary adds "HDR" only while it is on. Its details list what is known about this monitor: a value Windows fills in by default is left out, and a better resolution or refresh rate is named beside the current one only when it is not in use. The Windows display settings shortcut sits outside the diagram. Preserve focus, scroll position during pointer selection and the selected monitor and expanded details across navigation within the window.
 
 ### Shell Geometry and Container Adaptation
 
@@ -750,6 +751,10 @@ in a trailing control slot.
 ### MenuFlyout (`.pt-menu`)
 
 - A native auto popover anchors to its trigger, `0.25rem` (`--space-1`) away on the block axis, and can flip to fit. It uses `--surface-picker-solid`, `--stroke-flyout`, `--shadow-flyout` and the overlay radius, as WinUI's MenuFlyout casts a ThemeShadow. Items use the narrow `MenuFlyoutItemThemePaddingNarrow` in `MenuFlyout_themeresources.xaml` (`11,4,11,5`), with wrapping labels, a checkmark slot for checkable groups and internal keyboard focus outlines.
+
+### Tray Menu
+
+- The owner chose that the tray menu matches the Windows 11 XAML menus (File Explorer, the taskbar) in material, corners, shadow, outline and motion. The core draws it, outside the main window and its tokens, so the values live in [ADR 0024](docs/adr/0024-tray-menu-composition.md) and are not copied here. Not implemented yet (#206).
 
 ### InfoBar (`.pt-infobar`)
 

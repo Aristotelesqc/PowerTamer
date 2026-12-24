@@ -60,7 +60,9 @@ export function settleRun(contract, { result, error, pageErrors = [] }) {
   } else {
     run.status = result?.status ?? result?.selfTest ?? 'fail';
     run.invariants = result?.summary?.length ?? 0;
-    if (run.status !== 'pass') run.summary = (result?.summary ?? []).filter((line) => !line.startsWith('PASS')).slice(0, 20);
+    // A run that passes still shows the defects its host accepts for now, each with its issue.
+    const shown = (result?.summary ?? []).filter((line) => (run.status === 'pass' ? line.startsWith('KNOWN') : !line.startsWith('PASS')));
+    if (run.status !== 'pass' || shown.length) run.summary = shown.slice(0, 20);
     reports = result?.reports ?? [];
   }
   if (pageErrors.length) {

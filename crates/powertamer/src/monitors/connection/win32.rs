@@ -1,18 +1,21 @@
 //! Event-scoped CCD discovery and optional EDID serial corroboration.
 
 use super::{ConnectionQuery, DisplayTarget, EdidSerial};
+use crate::monitors::facts::ColorReading;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     DICS_FLAG_GLOBAL, DIREG_DEV, HDEVINFO, SP_DEVICE_INTERFACE_DATA, SP_DEVINFO_DATA,
     SPINT_REMOVED, SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList,
-    SetupDiGetDeviceInterfaceDetailW, SetupDiOpenDevRegKey, SetupDiOpenDeviceInterfaceW,
+    SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceInterfaceDetailW, SetupDiOpenDevRegKey,
+    SetupDiOpenDeviceInterfaceW,
 };
 use windows_sys::Win32::Devices::Display::{
     DISPLAYCONFIG_ADAPTER_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME,
-    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
-    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo,
     GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
@@ -195,6 +198,82 @@ fn display_target(
     })
 }
 
+/// `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2` (Windows 11 24H2), which `windows-sys` does not have.
+#[repr(C)]
+#[derive(Default)]
+struct AdvancedColorInfo2 {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    flags: u32,
+    color_encoding: i32,
+    bits_per_color_channel: u32,
+    active_color_mode: i32,
+}
+
+const DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2: i32 = 15;
+
+/// Advanced colour state of the active target behind each monitor interface. Same threading rule
+/// as [`query_display_targets`].
+pub fn query_color_states() -> Vec<(String, ColorReading)> {
+    let paths = query_active_paths(
+        active_display_buffer_sizes,
+        read_active_display_paths,
+        || std::thread::sleep(Duration::from_millis(50)),
+    );
+    paths
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|path| Some((monitor_path(path)?, color_state(path)?)))
+        .collect()
+}
+
+fn target_header<T>(path: &DISPLAYCONFIG_PATH_INFO, kind: i32) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
+    DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        r#type: kind,
+        size: size_of::<T>() as u32,
+        adapterId: path.targetInfo.adapterId,
+        id: path.targetInfo.id,
+    }
+}
+
+fn monitor_path(path: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
+    let mut name = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: target_header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(
+            path,
+            DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+        ),
+        ..Default::default()
+    };
+    // SAFETY: The header is the first field of a live packet, with its type and size set.
+    let status = unsafe { DisplayConfigGetDeviceInfo(&raw mut name.header) } as u32;
+    (status == ERROR_SUCCESS)
+        .then(|| wide_string(&name.monitorDevicePath).ok())
+        .flatten()
+        .filter(|path| !path.is_empty())
+}
+
+fn color_state(path: &DISPLAYCONFIG_PATH_INFO) -> Option<ColorReading> {
+    let mut info = AdvancedColorInfo2 {
+        header: target_header::<AdvancedColorInfo2>(path, DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2),
+        ..Default::default()
+    };
+    // SAFETY: As above. An older Windows refuses the type and leaves the packet alone.
+    let status = unsafe { DisplayConfigGetDeviceInfo(&raw mut info.header) } as u32;
+    if status == ERROR_SUCCESS {
+        return ColorReading::from_info_2(info.flags, info.active_color_mode);
+    }
+    let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
+        header: target_header::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(
+            path,
+            DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+        ),
+        ..Default::default()
+    };
+    // SAFETY: As above.
+    let status = unsafe { DisplayConfigGetDeviceInfo(&raw mut info.header) } as u32;
+    // SAFETY: The union's integer view is valid for every bit pattern.
+    (status == ERROR_SUCCESS).then(|| ColorReading::from_info(unsafe { info.Anonymous.value }))
+}
+
 fn wide_string(buffer: &[u16]) -> Result<String, u32> {
     let end = buffer
         .iter()
@@ -232,7 +311,24 @@ pub fn cached_edid(resource_id: &str) -> Option<Vec<u8>> {
     read_edid(&path)
 }
 
-fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
+/// The device instance ID of a monitor interface, as PnP and WMI name the device.
+pub fn device_instance_id(resource_id: &str) -> Option<String> {
+    let path: Vec<u16> = resource_id.encode_utf16().chain(Some(0)).collect();
+    let (set, device) = open_monitor_device(&path)?;
+    // MAX_DEVICE_ID_LEN, with its terminator.
+    let mut id = [0u16; 200];
+    // SAFETY: The device belongs to the live set, and the length is the buffer's.
+    let read = unsafe {
+        SetupDiGetDeviceInstanceIdW(set.0, &device, id.as_mut_ptr(), id.len() as u32, null_mut())
+    };
+    (read != 0)
+        .then(|| wide_string(&id).ok())
+        .flatten()
+        .filter(|id| !id.is_empty())
+}
+
+/// Opens the present device behind a nul-terminated monitor interface path.
+fn open_monitor_device(path: &[u16]) -> Option<(DeviceInfoSet, SP_DEVINFO_DATA)> {
     // SAFETY: A null class GUID and parent are permitted for a set used to open a known interface.
     let set = unsafe { SetupDiCreateDeviceInfoList(null(), null_mut()) };
     if set == INVALID_HANDLE_VALUE as HDEVINFO {
@@ -243,8 +339,7 @@ fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
         cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
         ..Default::default()
     };
-    // SAFETY: The path came from CCD and wide_string verified its terminator. The set and output
-    // structure are valid.
+    // SAFETY: The caller's path is nul-terminated. The set and output structure are valid.
     let opened = unsafe { SetupDiOpenDeviceInterfaceW(set.0, path.as_ptr(), 0, &mut interface) };
     if opened == 0 || interface.Flags & SPINT_REMOVED != 0 {
         return None;
@@ -269,6 +364,11 @@ fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
     if detail == 0 && unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER {
         return None;
     }
+    Some((set, device))
+}
+
+fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
+    let (set, device) = open_monitor_device(path)?;
     // SAFETY: device describes the monitor associated with the interface in this set.
     let key = unsafe {
         SetupDiOpenDevRegKey(

@@ -56,6 +56,16 @@
 `require_clean` request exits only on a clean outcome); a request during Phase 2 is held until the
 supervisor's ACK or recovery; `installer_stop` stays refused with `update_in_progress`.*
 
+*Amended by [ADR 0044](0044-source-install-through-core.md#4-when-the-clean-stop-fails-the-steps-of-decision-5c)
+(2026-12-24): in §3, the internal channel of `powertamer.exe` gains two requests that only a source
+install uses: a read-only check that answers even while a core hangs, and a swap that takes
+`staging.lock`, then `update.lock` exclusively instead of shared, and leads to a core start through
+the supervisor. In §5, the ordered stop also serves `install.ps1 -FromSource` over an installed
+core, with the limits of ADR 0044 §4: unlike the installer, it ends at a live `Remote-stream lease`
+or an open installed mock when the core answers, and never ends a running supervisor. `install_stop`
+(§13) applies to it as to the installer. The updater itself still never uses `WM_CLOSE` or
+termination.*
+
 ## Context
 
 The owner wants a complete, documented command line that can replace most actions of the
