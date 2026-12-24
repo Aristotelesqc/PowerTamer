@@ -94,7 +94,8 @@ class PublishTest(unittest.TestCase):
             self.publish(directory)
 
     def test_a_request_adds_no_markup_to_the_manifest(self):
-        self.assertEqual(m.view({"click": "[a](b)\n`c` <d>"}), "click  a (b)  c  &lt;d&gt;")
+        self.assertEqual(m.view({"click": "[a](b)\n`c` <d>"}), "click &#91;a&#93;(b) &#96;c&#96; &#60;d&#62;")
+        self.assertEqual(m.view({"click": "Réglages d’écran"}), "click Réglages d&#8217;écran")
 
     def test_refuses_a_commit_that_is_not_one(self):
         arguments = [str(self.captures(FIRST)), str(self.checkout), "--pull-request", "500", "--run-url", "x"]

@@ -1,7 +1,6 @@
 {
-  "pull_request": "500",
-  "state": "sdr",
-  "click": "Example 24",
-  "languages": "en,fr",
-  "widths": "520,960"
+  "pull_request": "503",
+  "state": "rtl",
+  "pages": "status,monitors,keepAwake,general",
+  "languages": "ar-XB"
 }

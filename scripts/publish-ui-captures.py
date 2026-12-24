@@ -16,7 +16,6 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
-import html
 import json
 import re
 import shutil
@@ -68,7 +67,9 @@ def view(request: dict) -> str:
     parts = [f"{name} {request[name]}" for name in VIEW_INPUTS if request.get(name)]
     if request.get("expand") in (False, "false"):
         parts.append("expanders as they are")
-    return re.sub(r"[^\w .,:()&#;/-]", " ", html.escape("; ".join(parts)).replace("|", "&#124;"))
+    text = "".join(char if char.isprintable() else " " for char in "; ".join(parts))
+    # A character reference shows the character and never starts markup or a link.
+    return re.sub(r"[^\w ,;()-]|_", lambda found: f"&#{ord(found[0])};", text)
 
 
 def manifest(pull_request: int, commit: str, runs: list[dict]) -> str:
@@ -88,7 +89,7 @@ def manifest(pull_request: int, commit: str, runs: list[dict]) -> str:
         shot = FILE_RE.fullmatch(name).groupdict()
         lines.append(
             f"| [{name}]({name}) | {shot['page']} | {shot['state']} | {shot['language']} | {shot['scheme']} "
-            f"| {shot['width']} px | {shot['text'] or '100'} % | {run.get('view', '')} | [{run['browser']}]({run['url']}) |"
+            f"| {shot['width']} px | {shot['text'] or '100'} % | {run.get('view', 'not recorded')} | [{run['browser']}]({run['url']}) |"
         )
     return "\n".join([*lines, ""])
 
