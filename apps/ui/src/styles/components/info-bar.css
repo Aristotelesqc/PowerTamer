@@ -58,6 +58,9 @@
 .pt-infobar-title {
   /* With the space after it, the 12 px gap WinUI leaves between an InfoBar's title and message. */
   margin-inline-end: var(--space-2);
+  /* Title and message are two texts: from right to left, an English pair would become one run,
+     with the gap outside it. */
+  unicode-bidi: isolate;
   font-weight: var(--weight-semibold);
 }
 

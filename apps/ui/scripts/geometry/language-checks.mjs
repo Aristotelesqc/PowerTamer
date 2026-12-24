@@ -174,7 +174,7 @@ export function createLanguageChecks(core) {
           rect: box, region: region && rectOf(region),
         });
         // Where the text sits in its box: a wide paragraph can turn while its text does not.
-        if (region) continue;
+        if (region || element.localName === 'svg') continue;
         // Line by line: a full first line would hide a short last one that stays on its side.
         const range = document.createRange();
         const rects = textsOf(element).flatMap((node) => {
