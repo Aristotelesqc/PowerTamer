@@ -6,7 +6,7 @@
   §4 (the yield of new Off actions to display-required and presentation inhibitors), for two
   triggers only: the pre-timeout Off at lock, and the Off sent when Windows reports its displays
   off; [ADR 0039](0039-per-instance-monitor-management.md) §4 ("the yields"), for display requests
-  at the pre-timeout Off at lock only. Every other yield stays
+  and presentations, at the pre-timeout Off at lock only. Every other yield stays
 - Extends: [ADR 0039](0039-per-instance-monitor-management.md) §2 (one more setting per monitor), §3
   (this ADR gives the inhibitor rules in force for the two triggers above) and §6 (the same
   setting in the interface and in `pwrtmr`)
@@ -38,12 +38,13 @@ distinguishing the lock. On 2026-12-06 the owner decided the opposite for the lo
 
 Three points stayed open there: the order between the triggers when a request appears late (point 2),
 a fresh check just before the command (point 3), and reading a monitor before turning it back on
-(point 4). This ADR proposes an answer to point 2 and, for the setting below, to point 3. They become
-decisions only when the owner accepts it.
+(point 4). This ADR proposes an answer to point 2 and, for the setting below, to point 3. The test
+before the setting is offered, counting an unknown state as a request, and the check every 60 seconds
+are proposals too. They become decisions only when the owner accepts them.
 
 For the monitors that it manages today (opted in and listed in the model table), the code already
-turns them off at lock without looking at requests, and logs nothing about them. No ADR says it, so
-work that follows ADR 0011 for #464 would undo it.
+turns them off at lock without looking at requests, and does not record them at that moment. No ADR
+says it, so work that follows ADR 0011 for #464 would undo it.
 
 On 2026-12-24 the owner added a setting: the monitor still turns off by default, and the user can
 choose, monitor by monitor, to leave it on for as long as a request lasts.
@@ -66,7 +67,8 @@ locked.
 
 The user can choose, for each monitor, that the pre-timeout Off respects display requests. The
 setting is **off by default** and follows the rules of the other choices of ADR 0039 §2: it is bound
-to the instance and its connection, it is saved, and no build turns it on.
+to the instance and its connection, it is saved, and no build turns it on. It does not cover
+presentations: Windows hides that state while the session is locked.
 
 With the setting on, the core reads the state when the Off is due, just before it sends the command,
 and checks the lock state and the current settings again at that moment:
@@ -79,7 +81,9 @@ Windows sends no event when a request ends. While an Off is held back, the core 
 every 60 seconds, with one timer for all monitors and the current settings each time. The timer exists
 only while the session is locked and Windows reports the displays on. Unlock, displays off, suspend,
 or a lock-screen timeout that becomes Never ends it; a change of power source does not restart the
-wait. A check without an Off is not an attempt under the limit of one Off per lock.
+wait. It also ends when no Off is held back any more. If the displays come back on during the same
+lock, the pre-timeout Off is scheduled as usual and the setting applies to it, within the limit of one
+Off per lock. A check without an Off is not an attempt under the limit of one Off per lock.
 
 The setting only holds back PowerTamer's own Off. It does not keep the monitor on: Windows can still
 turn the displays off, and the monitor's chosen mode then applies as ADR 0039 says. A request that
@@ -161,8 +165,8 @@ Until then `dev` keeps the model table (ADR 0039 §7) and its present behavior.
   unlock (#525).
 - Some applications release their request when the session locks. The Off is then sent even if the
   sound goes on.
-- PowerTamer's own keep-awake, or a display hold of ADR 0011 §4 once it ships, makes the state unknown
-  to the core today (`UnknownWhileOursActive` in `crates/powertamer/src/keep_awake.rs`). The setting
+- PowerTamer's own keep-awake makes the state unknown to the core today (`UnknownWhileOursActive` in
+  `crates/powertamer/src/keep_awake.rs`), and a display hold of ADR 0011 §4 would do the same. The setting
   would then never let the Off go, which is why the condition of §2 covers keep-awake.
 - With the default, a request may also stop Windows from turning its displays off. Nothing then tells
   the core that the user is back before the unlock, so the time during which the mouse does not wake
@@ -186,7 +190,8 @@ Until then `dev` keeps the model table (ADR 0039 §7) and its present behavior.
 
 - [ADR 0011](0011-monitor-capabilities.md) §4 and [ADR 0039](0039-per-instance-monitor-management.md)
   §§2, 3, 4 and 6: dated notes that name this ADR.
-- `docs/spec.md`, Monitors: the default at lock and the setting.
+- `docs/spec.md`, Monitors: the default at lock, the setting, and its check every 60 seconds as the one
+  exception to "Events, no polling".
 - `docs/adr/README.md` and `docs/adr/DECISIONS.md`: from proposed to accepted.
-- Issues: #464 (default and log), #536 (the setting and its test), #465 and #466 (the setting in the
+- Issues: #17 (its decision points to this ADR), #464 (default and log), #536 (the setting and its test), #465 and #466 (the setting in the
   page and in `pwrtmr`), #80 (its rule on requests, for the lock), #109 (the capture).

@@ -859,4 +859,5 @@ Not in force until accepted.
   back its own Off while a request is seen or the state is unknown; Windows can still turn the
   displays off. The Off that follows Windows' own display-off is not checked against requests. Every
   other new Off still yields to them, and every other veto stays. The owner reopens the default if
-  the capture of #109 contradicts it (#17, #464, #536).
+  the capture of #109 contradicts it. Once accepted, it takes effect with #464; the setting has its
+  own issue, #536 (#17).
