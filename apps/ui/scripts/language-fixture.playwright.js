@@ -24,14 +24,18 @@ async (page, { geometry } = {}) => {
     expect(`${tag} sound`, await defects('sound'));
     expect(`${tag} undeclared data`, await languageChecks.textDefects(page, { selector: region('sound'), untranslated }), /not translated.*DELL/);
     expect(`${tag} hard-coded`, await defects('hard-coded'), /not translated.*Restart now/);
+    expect(`${tag} inline`, await defects('inline'));
+    expect(`${tag} hard-coded inline`, await defects('hard-coded-inline'), /^not translated in p: now$/);
     expect(`${tag} hard-coded name`, await defects('hard-coded-name'), /not translated in button aria-label: Close/);
     if (tag !== 'en-XA') continue;
     expect(`${tag} cut`, await defects('cut'), /^cut by p\.one-line/);
     expect(`${tag} squeezed`, await defects('squeezed'), /^cut by p\.squeezed/);
     expect(`${tag} spilled`, await defects('spilled'), /^cut by span\.button/);
     expect(`${tag} scrolled`, await defects('scrolled'));
+    expect(`${tag} scrolled cut`, await defects('scrolled-cut'), /^cut by p\.one-line/);
     expect(`${tag} crossed`, await defects('crossed'), /^crossed/);
     expect(`${tag} glued`, await defects('glued'), /not translated/);
+    expect(`${tag} glued elements`, await defects('glued-elements'), /not translated in p/);
   }
 
   await open('he');
@@ -40,7 +44,9 @@ async (page, { geometry } = {}) => {
   const mirroring = (name) => languageChecks.mirroringDefects(page, { selector: region(name), physical: '[data-physical]' });
   expect('mirroring sound', await mirroring('sound'));
   expect('mirroring unmirrored', await mirroring('unmirrored'), /^does not turn: 0 p\.indented/);
-  expect('mirroring left-aligned', await mirroring('left-aligned'), /^does not turn: 1 text of p/);
+  expect('mirroring left-aligned', await mirroring('left-aligned'), /^does not turn: 1 text of p, line 1/);
+  expect('mirroring last line', await mirroring('last-line'), /^does not turn: \d+ text of p, line [2-9]/);
+  if (await page.evaluate(() => document.documentElement.dir) !== 'ltr') failures.push('mirroring leaves the page in another direction');
   expect('mirroring curve', await mirroring('curve'));
   expect('mirroring turning curve', await mirroring('turning-curve'), /^moves: 0 rect/);
   expect('mirroring drawing', await mirroring('drawing'));

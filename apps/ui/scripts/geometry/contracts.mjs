@@ -65,6 +65,10 @@ export const CONTRACTS = [
     name: 'select-card-fr', host: 'select-card.contract.playwright.js', url: `${SETTINGS}&system=fr`,
     options: { locales: ['fr'], variant: 'system-fr' }, tags: ['select', 'general', 'tiers'], anchors: ['settings-card'],
   },
+  {
+    name: 'window-language', host: 'window-language.contract.playwright.js', url: `${SETTINGS}&system=fr_CA`,
+    tags: ['languages', 'general'],
+  },
   { name: 'radio-expander', host: 'radio-expander.contract.playwright.js', url: SETTINGS, tags: ['radio', 'expander', 'tiers'] },
   { name: 'number-input', host: 'number-input.contract.playwright.js', url: SETTINGS, tags: ['number-input', 'expander', 'tiers'] },
   { name: 'tab-order', host: 'tab-order.contract.playwright.js', url: SETTINGS, tags: ['focus', 'general', 'keep-awake', 'tiers', 'status'] },
@@ -99,7 +103,7 @@ export const CONTRACTS = [
   {
     name: 'component-languages', host: 'component-languages.contract.playwright.js', url: 'harness/lab.html?lang=en-XA',
     anchors: ['curve-preview'],
-    options: { known: [{ component: 'MonitorLayout', check: 'mirroring', pattern: '^moves: ', issue: '#486' }] },
+    options: { known: [{ component: 'MonitorLayout', check: 'mirroring', pattern: '^moves: [^(]*\\((?:(?:left|right) [^,)]+(?:, )?)+\\)$', issue: '#486' }] },
     tags: ['languages', 'layout', 'harness'],
   },
   {

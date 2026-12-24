@@ -15,7 +15,7 @@ export function createLanguageChecks(core) {
       return element.localName + (element.id ? `#${element.id}` : '') + (slot ? `[${slot}]` : [...element.classList].slice(0, 1).map((name) => `.${name}`).join(''));
     };
     return [...document.querySelectorAll(selector)].map((root) => {
-      const texts = new Map(); // element -> the text written directly in it
+      const texts = []; // the text of each box, in the order the reader sees it
       const names = [];
       const lines = [];
       const cut = new Map();
@@ -26,11 +26,34 @@ export function createLanguageChecks(core) {
           if (value) names.push({ in: `${nameOf(element)} ${name}`, text: value });
         }
       }
+      // A sentence can hold inline elements, so a box is read whole. Another box, an image or a line
+      // break inside it leaves a mark: what is on each side is not one text.
+      const MARK = '\ufffc';
+      const readBox = (box) => {
+        const run = { in: nameOf(box), text: '' };
+        texts.push(run);
+        const readInline = (parent) => {
+          const visible = parent.checkVisibility(VISIBLE);
+          for (const node of parent.childNodes) {
+            if (node.nodeType === Node.TEXT_NODE && visible) run.text += node.data;
+            if (node.nodeType !== Node.ELEMENT_NODE) continue;
+            const { display } = getComputedStyle(node);
+            if (display === 'none') continue;
+            const inline = ['inline', 'contents'].includes(display) && !node.matches('br, img, svg, input, select, textarea, video, canvas, iframe');
+            if (inline) readInline(node);
+            else {
+              run.text += MARK;
+              readBox(node);
+            }
+          }
+        };
+        readInline(box);
+      };
+      readBox(root);
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const element = node.parentElement;
         if (!element.checkVisibility(VISIBLE)) continue;
-        texts.set(element, `${texts.get(element) ?? ''}${node.data}`);
         if (!node.data.trim()) continue;
         const frames = [];
         let hidden = false;
@@ -63,14 +86,17 @@ export function createLanguageChecks(core) {
         range.selectNodeContents(node);
         for (const line of range.getClientRects()) {
           if (line.width < 1 || line.height < 1) continue;
-          if (port && (line.top >= port.bottom - 1 || line.bottom <= port.top + 1)) continue;
-          lines.push({
-            element, text: node.data.trim(), left: line.left, right: line.right,
-            top: Math.max(line.top, port?.top ?? -Infinity), bottom: Math.min(line.bottom, port?.bottom ?? Infinity),
-          });
+          // Scrolled out of view, a line crosses nothing, but its box can still cut its end.
+          const away = port && (line.top >= port.bottom - 1 || line.bottom <= port.top + 1);
+          if (!away) {
+            lines.push({
+              element, text: node.data.trim(), left: line.left, right: line.right,
+              top: Math.max(line.top, port?.top ?? -Infinity), bottom: Math.min(line.bottom, port?.bottom ?? Infinity),
+            });
+          }
           for (const frame of frames) {
             const inline = frame.inline ? Math.max(frame.left - line.left, line.right - frame.right) : 0;
-            const block = frame.block ? Math.max(frame.top - line.top, line.bottom - frame.bottom) : 0;
+            const block = frame.block && !away ? Math.max(frame.top - line.top, line.bottom - frame.bottom) : 0;
             // A line box holds more than the ink: a quarter of it can go before a letter does.
             if (inline > 1 || block > line.height / 4) {
               cut.set(node, { text: node.data.trim(), in: frame.name, px: Math.round(Math.max(inline, block)) });
@@ -89,7 +115,7 @@ export function createLanguageChecks(core) {
         }
       });
       return {
-        texts: [...[...texts].map(([element, text]) => ({ in: nameOf(element), text: text.trim() })).filter(({ text }) => text), ...names],
+        texts: [...texts.map(({ in: place, text }) => ({ in: place, text: text.trim() })).filter(({ text }) => text.replaceAll(MARK, '').trim()), ...names],
         cut: [...cut.values()], crossed,
       };
     });
@@ -112,6 +138,7 @@ export function createLanguageChecks(core) {
   }
 
   async function readLayoutInPage({ selector, physical, direction }) {
+    const before = document.documentElement.getAttribute('dir');
     document.documentElement.dir = direction;
     const frame = () => new Promise((resolve) => { requestAnimationFrame(resolve); });
     await frame();
@@ -122,7 +149,7 @@ export function createLanguageChecks(core) {
       const { x, y, width, height } = element.getBoundingClientRect();
       return { x, y, width, height };
     };
-    return [...document.querySelectorAll(selector)].map((root) => {
+    const regions = [...document.querySelectorAll(selector)].map((root) => {
       const members = [];
       for (const element of root.querySelectorAll('*')) {
         const { display } = getComputedStyle(element);
@@ -141,12 +168,26 @@ export function createLanguageChecks(core) {
         });
         // Where the text sits in its box: a wide paragraph can turn while its text does not.
         if (region || ![...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.data.trim())) continue;
+        // Line by line: a full first line would hide a short last one that stays on its side.
         const range = document.createRange();
         range.selectNodeContents(element);
-        members.push({ name: `${members.length} text of ${element.localName}`, rect: rectOf(range), region: null });
+        const rows = [];
+        for (const { left, right, top, bottom } of [...range.getClientRects()].filter(({ width, height }) => width && height).sort((a, b) => a.top - b.top)) {
+          const row = rows.at(-1);
+          if (row && top < (row.top + row.bottom) / 2) {
+            Object.assign(row, { left: Math.min(row.left, left), right: Math.max(row.right, right), bottom: Math.max(row.bottom, bottom) });
+          } else rows.push({ left, right, top, bottom });
+        }
+        rows.forEach(({ left, right, top, bottom }, index) => members.push({
+          name: `${members.length} text of ${element.localName}, line ${index + 1}`,
+          rect: { x: left, y: top, width: right - left, height: bottom - top }, region: null,
+        }));
       }
       return { rect: rectOf(root), members };
     });
+    if (before === null) document.documentElement.removeAttribute('dir');
+    else document.documentElement.dir = before;
+    return regions;
   }
 
   /**
@@ -161,9 +202,12 @@ export function createLanguageChecks(core) {
     ];
     if (!ltr.length) throw new Error(`no region matches ${selector}`);
     const snapshot = (state, container, { name, rect }) => ({ state, subjects: { container: { rect: container }, [name]: { rect } } });
+    if (ltr.length !== rtl.length) return [`${ltr.length} regions from left to right, ${rtl.length} from right to left`];
     return ltr.flatMap((region, index) => {
       const turned = rtl[index];
-      if (turned?.members.length !== region.members.length) return ['the two directions do not show the same elements'];
+      if (!region.members.length) return ['no element to compare'];
+      const names = ({ members }) => members.map(({ name }) => name).join();
+      if (names(turned) !== names(region)) return ['the two directions do not show the same elements'];
       return region.members.flatMap((member, place) => {
         const after = turned.members[place];
         const kind = member.region ? 'stable-inset' : 'mirrored';
