@@ -38,8 +38,9 @@ Code paths without a folder start at `crates/powertamer/src/`; an issue body giv
   up, not in bulk. So a correction is here only when the text contradicts an accepted ADR, when a rule
   is missing from the issue that must carry it, or when it refers to an ADR wrongly. Nothing is rewritten in full,
   except #21. The other thin issues are listed at the end and left alone.
-- The updater is not covered, except the uninstall rules of #56. Its plan is on #354, approved by the
-  owner on 2026-12-24 at 11:03 UTC. It already added its scope to #56, #297, #300, #342, #352, #353, #355 and #450, and opened #513 to #516.
+- The updater is not covered, except the uninstall rules of #56. Its plan is on #354. On 2026-12-24 at
+  11:03 UTC the owner approved starting it; the ADR it needs (#517) and every merge still wait for the
+  owner. It already added its scope to #56, #297, #300, #342, #352, #353, #355 and #450, and opened #513 to #516.
 - Priorities are the owner's. No label below sets one. Suggestions are in their own table.
 
 ## Two items first
@@ -238,7 +239,7 @@ When another Windows session holds the console, PowerTamer stops changing monito
 
 ## Scope
 
-- Fill `passive_yielded` from the console test that the tray already uses (own session against console session, `workers/pool.rs:62-67`). Not from the tray's wider read-only state, which also covers a stream lease and a relinquished monitor (ADR 0006 §3).
+- Fill `passive_yielded` from the console test that the tray already uses (own session against console session, `crates/powertamer/src/workers/pool.rs:62-67`). Not from the tray's wider read-only state, which also covers a stream lease and a relinquished monitor (ADR 0006 §3).
 - The Status page already has the message in English and French. It only waits for this value.
 
 ## Acceptance
@@ -447,7 +448,7 @@ None. Refs #149, #150.
 - **Why:** The body leaves the installer's own uninstall for "Later". That was right when only a ZIP existed. `setup.exe` is in use now, and ADR 0035 §5 decides what its uninstaller does. Today it stops the app and never checks that the monitors are back on.
 - **ADR:** ADR 0035 §5 ("At uninstall, once the core has ended …"); ADR 0005 §6 (three outcomes); ADR 0016 §§4, 6.
 - **Evidence:** `apps/ui/src-tauri/installer-hooks.nsh`, `NSIS_HOOK_PREUNINSTALL`: no restore, and the sign-in task stays behind.
-- **Uncertain:** ADR 0035 names #342 and #367 for this. One home is enough, and #56 is the uninstall issue. The updater plan, approved on 2026-12-24, already lists these rules in a comment here; this puts them in the body.
+- **Uncertain:** ADR 0035 names #342 and #367 for this. One home is enough, and #56 is the uninstall issue. The updater plan (#354, PR 7) already lists these rules in a comment here; this puts them in the body.
 
 Current:
 
@@ -1041,7 +1042,7 @@ Add after this text:
 Added:
 
 ~~~~markdown
-- The core and the settings window never run elevated. Started elevated outside a fixed role, the process exits before it opens a tray, a window or the pipe, or writes anything, and logs why (test). How the user is told is proposed with the slice, because an elevated process may not show a window. See [ADR 0007], **1. Roles and lifetime**.
+- The core and the settings window never run elevated. Started elevated outside a fixed role, the process exits before it opens a tray, a window or the pipe, or changes a setting, the journal or a monitor, and logs why (test). How the user is told is proposed with the slice, because an elevated process may not show a window. See [ADR 0007], **1. Roles and lifetime**.
 ~~~~
 
 ### #13
@@ -1427,7 +1428,7 @@ needs one only if the answer is yes. D5 waits for the next ADR on its subject.
 |---|---|---|---|
 | D1 | At lock, does the monitor turn off even when a video or a call asks to keep the screen on? | ADR 0011 §4 says to respect such requests. The owner decided the opposite for the lock on 2026-12-06, in #17 only, pending evidence in #109. The code follows the owner. ADR 0039 §3 leaves room ("the inhibitor rules in force for the Off trigger"). | Write the owner's decision in an ADR **before #464**. Otherwise whoever builds #464 from the ADRs does the opposite. |
 | D2 | May SVG icons be written inline in the components? | ADR 0017 §3 and ADR 0002 ask for one shared `.pt-icon` rule. The components use inline SVGs, and `DESIGN.md:638` names two files that do not exist. | Accept the current practice in a short ADR, and correct `DESIGN.md` with it. |
-| D3 | How does `pwrtmr undo` find the stream lease that `do` opened? | Releasing a lease needs its token (ADR 0006 §2). #346 says that an ADR decides where `pwrtmr` keeps it. None does. | Find it through the core's lease list, by an owner label that must match exactly one lease, so that `pwrtmr` writes no file. That needs an exception in the ADR: today only the tray and the window may release a lease without its token. The other option is a token file for the user. Decide it with #75. |
+| D3 | How does `pwrtmr undo` find the stream lease that `do` opened? | Releasing a lease needs its token (ADR 0006 §2). #346 says that an ADR decides where `pwrtmr` keeps it. None does. | Find it through the core's lease list, by an owner label that must match exactly one lease, so that `pwrtmr` writes no file. That needs an exception in the ADR: today only the tray and the window may release a lease without its token. The other option, a token file for the user, needs an exception too: ADR 0035 §2 says that `pwrtmr` never writes a file. Decide it with #75. |
 | D4 | Should "only the session on screen drives the lights" be a setting? | ADR 0032 §11 leaves the question open. | No. Two sessions would send opposite profiles to the same OpenRGB. |
 | D5 | Two small texts that no longer match accepted code | ADR 0010 does not allow `_` in message names, and 27 names have one (4 of them in the exploration catalog). ADR 0004 §2 and its §3 table differ on Remote Desktop with someone at the PC; the code follows §2. | Correct each text in the next ADR on the same subject. Not worth an ADR alone. |
 
