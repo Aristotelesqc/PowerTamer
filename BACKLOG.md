@@ -13,11 +13,11 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 5 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 6 |
 | [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 43 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 2 |
-| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 187 |
+| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 186 |
 | unclassified | 0 |
 
 ## Priority
@@ -277,6 +277,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#523](https://github.com/Aristotelesqc/PowerTamer/issues/523) Monitor protection stays off after a Remote Desktop connection or a user switch | review | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | [#545](https://github.com/Aristotelesqc/PowerTamer/pull/545) | bug |
 | [#526](https://github.com/Aristotelesqc/PowerTamer/issues/526) Restore and uninstall report "verified" after the monitor journal was unreadable | review | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | [#546](https://github.com/Aristotelesqc/PowerTamer/pull/546) | bug |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
+| [#539](https://github.com/Aristotelesqc/PowerTamer/issues/539) Flaky Windows test: closing the window UI expects an unchanged foreground window | review | — | — | [#549](https://github.com/Aristotelesqc/PowerTamer/pull/549) | bug |
 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) Core process | in-progress | p0 | — | — | — |
 | [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14) Tray icon and native menu | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -417,7 +418,6 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#515](https://github.com/Aristotelesqc/PowerTamer/issues/515) Mock launcher in the settings window (ADR 0028) | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
 | [#516](https://github.com/Aristotelesqc/PowerTamer/issues/516) Build identity: finish what ADR 0009 describes | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | — |
 | [#536](https://github.com/Aristotelesqc/PowerTamer/issues/536) Monitors: setting to hold back the Off at lock while an application asks to keep the screen on | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | enhancement |
-| [#539](https://github.com/Aristotelesqc/PowerTamer/issues/539) Flaky Windows test: closing the window UI expects an unchanged foreground window | backlog | — | — | [#549](https://github.com/Aristotelesqc/PowerTamer/pull/549) | bug |
 | [#543](https://github.com/Aristotelesqc/PowerTamer/issues/543) Tell the user when the monitor journal was set aside as unreadable | backlog | — | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | enhancement |
 | [#547](https://github.com/Aristotelesqc/PowerTamer/issues/547) Flaky Windows test: the core start-up test gives the config lock 500 ms | backlog | — | — | — | bug |
 
@@ -738,4 +738,3 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#466](https://github.com/Aristotelesqc/PowerTamer/issues/466): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#467](https://github.com/Aristotelesqc/PowerTamer/issues/467): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#537](https://github.com/Aristotelesqc/PowerTamer/issues/537): status:backlog but an open pull request names it.
-- [#539](https://github.com/Aristotelesqc/PowerTamer/issues/539): status:backlog but an open pull request names it.
