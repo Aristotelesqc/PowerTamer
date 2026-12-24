@@ -44,7 +44,7 @@ marks a change that is accepted but not yet in effect.
 | [0013](0013-collection-layer.md) Collection layer | accepted | Amended by 0008, 0014, 0015 (alignment notes in Context); extended by 0037 (§1 CPU frequency, parking, topology, memory and vendor-neutral GPU sources; §2 signal selection, accepted rate, hardware description) |
 | [0014](0014-profiles.md) Profiles | accepted | Extended by 0015 (registers the `fans` profile type under §§1–5) |
 | [0015](0015-fans.md) Fans and sensors | accepted | — |
-| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | Partially superseded by 0030 (§§1–4, scoped interactive exception for user-confirmed, position-only Windows layout edits only); partially superseded by 0032 (§§1, 2, 4, OpenRGB profile loads only: base-profile restore target, unconfirmable loads, debt kept across session end and update; machine-scope gate replaced by console-only); partially superseded by 0044 (§4 update: drain, and deferral on monitor restoration or a monitor command in flight, once the clean stop of a source install has failed) |
+| [0016](0016-persistent-mutations.md) Persistent mutations | accepted | Partially superseded by 0030 (§§1–4, scoped interactive exception for user-confirmed, position-only Windows layout edits only); partially superseded by 0032 (§§1, 2, 4, OpenRGB profile loads only: base-profile restore target, unconfirmable loads, debt kept across session end and update; machine-scope gate replaced by console-only); partially superseded by 0044 (§4 update: drain and deferral, for a failed monitor restoration or a monitor command in flight only, once the clean stop of a source install has failed) |
 | [0017](0017-icon-sources.md) Icon sources | accepted | — |
 | [0018](0018-isolated-mock-instance.md) Isolated mock instance | accepted | Amended by 0022 (§§1–5, mock profile, identity and exclusion); extended by 0028 (§§2–3, core-owned in-app mock launcher in developer mode); extended by 0029 (§§1–6, Preview Manager, identity-derived comparison tags, full-digest handshake verification, and `bin\` / `update.lock` separation) |
 | [0019](0019-monitor-loss-at-return.md) Monitor loss at return | accepted | — |
@@ -738,9 +738,10 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   `resolved_by_active_path` record does not.
   [ADR 0009 §3](0009-releases-channels-updater.md#safe-windows-binary-swap-and-startup-rollback-adr-0004-adr-0005),
   [ADR 0019 §3](0019-monitor-loss-at-return.md#3-apply-the-updater-gate)
-- Before any swap (except a source install whose clean stop has failed, ADR 0044 §4, below), both
-  writers are fenced and every PowerTamer journal drains, under ADR 0009's
-  locks and schema ceilings; an owed OpenRGB restore is handed to the successor instead
+- Before any swap, both writers are fenced and every PowerTamer journal drains, under ADR 0009's
+  locks and schema ceilings (after a forced stop, a source install gives up only the wait for the
+  stopped core's monitor restoration and monitor commands, ADR 0044 §4, below); an owed OpenRGB
+  restore is handed to the successor instead
   ([ADR 0032 §6](0032-openrgb-lighting-rules.md#6-lifecycle)). An explicit restart is a separate path: it may hand off quiescent
   recovery records only if the successor and rollback build can read them through a compatible
   authorized recovery path, and it defers on live or uncertain calls, journal faults or
@@ -869,8 +870,8 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   [ADR 0044 §3](0044-source-install-through-core.md#3-developer-mode-a-live-stream-and-an-open-mock)
 - When its clean stop fails, the script follows the installer's ordered stop, after a read-only
   check that stops nothing and ends the script if it fails (a core that is not running is started
-  first; if it cannot start, the script goes on from `WM_CLOSE` when a process is there, otherwise
-  straight to the swap): plain quit only after `restoration_not_clean` or a monitor command still
+  only after that check; if it cannot start or never answers, the script goes on from `WM_CLOSE`
+  when a process is there, otherwise straight to the swap): plain quit only after `restoration_not_clean` or a monitor command still
   running after 30 s (any other refusal ends the script); `WM_CLOSE` when the core never answers;
   termination, only when a stop that has begun is not over 30 s later, when the core outlives the
   plain quit or `WM_CLOSE`, or when a program still holds `update.lock` 5 s after the core ended,

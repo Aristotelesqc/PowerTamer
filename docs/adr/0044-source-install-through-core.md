@@ -8,7 +8,7 @@
   `local` builds, the comparison with the running version, and, only once a clean stop has failed,
   the refusals and safety gates that §4 below lists; and, for that last case only,
   [ADR 0016](0016-persistent-mutations.md#4-ownership-and-lifecycle-recovery) §4 "Update", which
-  restates the drain and the same two refusals
+  restates the same two refusals, in its drain and in its deferral
 - Amends: [ADR 0025](0025-update-modes-pinning-downgrade.md) §3 (one more waiver for a revert that
   starts from a source build) and §4 (who starts the core again after a forced stop),
   [ADR 0029](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
