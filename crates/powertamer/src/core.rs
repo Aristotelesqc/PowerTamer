@@ -1821,6 +1821,24 @@ pub fn run(
             .unwrap_or_else(|p| p.into_inner())
             .is_some()
             || is_update_verify);
+    // Best effort: the entry only informs Windows' list of installed apps (ADR 0034 §4). A build on
+    // trial leaves it to its supervisor.
+    if installed_default
+        && !is_update_verify
+        && let Err(err) = crate::updater::install_env::refresh_display_version(
+            crate::build_info::channel(),
+            crate::build_info::semver(),
+            &crate::updater::install_env::HkcuUninstallRegistry,
+        )
+    {
+        logger.warn(
+            "display_version_write_failed",
+            &[(
+                "os_code",
+                FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(0))),
+            )],
+        );
+    }
     let update_draining = Arc::new(std::sync::atomic::AtomicBool::new(false));
     keep_awake_apply
         .set_handoff_state(Arc::clone(&update_lease_slot), Arc::clone(&update_draining));

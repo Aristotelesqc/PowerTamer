@@ -7,6 +7,7 @@ use super::machine::{BuildRef, CheckOutcome, UpdaterState};
 use super::manifest::{self, Channel, Manifest, State, UpdateError};
 use super::net::{self, HttpsUrl, NetError, Policy, Transport};
 use super::semver::SemVer;
+use std::time::Duration;
 
 /// A manifest is a few kilobytes; anything near this size is not one of ours.
 pub(crate) const MANIFEST_MAX_BYTES: u64 = 256 * 1024;
@@ -51,8 +52,8 @@ pub(crate) struct CheckInputs<'a> {
     /// The channel's persisted high-water marks.
     pub(crate) state: &'a State,
     pub(crate) stable_base_floor: &'a SemVer,
-    /// The config and journal schema versions this build reads.
-    pub(crate) supported_ceilings: (u32, u32),
+    /// The config and journal schema versions of the data on disk ([`super::schemas::on_disk`]).
+    pub(crate) on_disk_schemas: (u32, u32),
     /// An explicit, user-confirmed `Dev -> Stable` switch (ADR 0025 §3).
     pub(crate) confirmed_channel_switch: bool,
     pub(crate) trusted_keys: &'a [&'a str],
@@ -75,6 +76,14 @@ pub(crate) enum Found {
     Available(Box<VerifiedManifest>),
 }
 
+/// How long to wait before each new attempt when a manifest and its signature do not match. The
+/// `dev` pair is replaced as two separate files, so a check can fall between the two (ADR 0009 §2).
+const PAIR_RETRY_DELAYS: [Duration; 2] = if cfg!(test) {
+    [Duration::ZERO; 2]
+} else {
+    [Duration::from_secs(1), Duration::from_secs(3)]
+};
+
 /// Fetches and verifies the channel's manifest, then decides whether it offers an upgrade.
 pub(crate) fn check(
     transport: &mut dyn Transport,
@@ -85,6 +94,41 @@ pub(crate) fn check(
     if inputs.trusted_keys.is_empty() {
         return Err(UpdateError::SignatureInvalid);
     }
+    let mut delays = PAIR_RETRY_DELAYS.iter();
+    let verified = loop {
+        match fetch_pair(transport, policy, inputs) {
+            Err(UpdateError::SignatureInvalid) => match delays.next() {
+                Some(delay) => std::thread::sleep(*delay),
+                None => return Err(UpdateError::SignatureInvalid),
+            },
+            result => break result?,
+        }
+    };
+    // The archive must come from this repository's releases too, so a signed manifest cannot
+    // point the download anywhere else.
+    if !HttpsUrl::parse(&verified.manifest.archive.url).is_some_and(|url| policy.is_origin(&url)) {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    let decision = manifest::decide(
+        &verified.manifest,
+        inputs.running,
+        inputs.state,
+        inputs.stable_base_floor,
+        inputs.on_disk_schemas,
+        inputs.confirmed_channel_switch,
+    )?;
+    Ok(match decision {
+        manifest::Decision::UpToDate => Found::UpToDate,
+        manifest::Decision::Available => Found::Available(Box::new(verified)),
+    })
+}
+
+/// Fetches a manifest and its signature, and verifies one against the other.
+fn fetch_pair(
+    transport: &mut dyn Transport,
+    policy: &Policy,
+    inputs: CheckInputs<'_>,
+) -> Result<VerifiedManifest, UpdateError> {
     let (manifest_url, _) = manifest_urls(inputs.channel);
     let (manifest_bytes, resolved) =
         net::fetch(transport, policy, manifest_url, MANIFEST_MAX_BYTES)
@@ -102,26 +146,10 @@ pub(crate) fn check(
         inputs.trusted_keys,
         inputs.channel,
     )?;
-    // The archive must come from this repository's releases too, so a signed manifest cannot
-    // point the download anywhere else.
-    if !HttpsUrl::parse(&manifest.archive.url).is_some_and(|url| policy.is_origin(&url)) {
-        return Err(UpdateError::ArchiveInvalid);
-    }
-    let decision = manifest::decide(
-        &manifest,
-        inputs.running,
-        inputs.state,
-        inputs.stable_base_floor,
-        inputs.supported_ceilings,
-        inputs.confirmed_channel_switch,
-    )?;
-    Ok(match decision {
-        manifest::Decision::UpToDate => Found::UpToDate,
-        manifest::Decision::Available => Found::Available(Box::new(VerifiedManifest {
-            manifest,
-            raw_json: manifest_bytes,
-            signature: signature.to_owned(),
-        })),
+    Ok(VerifiedManifest {
+        manifest,
+        raw_json: manifest_bytes,
+        signature: signature.to_owned(),
     })
 }
 
@@ -257,7 +285,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
                 running: &running,
                 state,
                 stable_base_floor: &floor,
-                supported_ceilings: (1, 1),
+                on_disk_schemas: (1, 1),
                 confirmed_channel_switch: false,
                 trusted_keys: keys,
             },
@@ -392,6 +420,64 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         );
     }
 
+    /// Serves the signature of the previous manifest for the first requests, as a check that falls
+    /// between the two uploads of a new `dev` build sees it.
+    struct Replacing {
+        old: Scripted,
+        new: Scripted,
+        old_signatures: usize,
+        requests: usize,
+    }
+
+    impl Transport for Replacing {
+        fn get(
+            &mut self,
+            url: &HttpsUrl,
+            limit: u64,
+            sink: &mut net::Sink<'_>,
+        ) -> Result<net::Reply, NetError> {
+            self.requests += 1;
+            if url.path().ends_with(".minisig") && self.old_signatures > 0 {
+                self.old_signatures -= 1;
+                return self.old.get(url, limit, sink);
+            }
+            self.new.get(url, limit, sink)
+        }
+    }
+
+    #[test]
+    fn a_pair_caught_between_two_uploads_is_fetched_again_a_few_times() {
+        let running = SemVer::parse("0.3.0-dev.6").unwrap();
+        let floor = SemVer::parse("0.1.0").unwrap();
+        let state = State::default();
+        let run = |old_signatures| {
+            let mut transport = Replacing {
+                old: serve(Channel::Dev, DEV, STABLE_SIG),
+                new: serve(Channel::Dev, DEV, DEV_SIG),
+                old_signatures,
+                requests: 0,
+            };
+            let found = check(
+                &mut transport,
+                &RELEASES,
+                CheckInputs {
+                    channel: Channel::Dev,
+                    running: &running,
+                    state: &state,
+                    stable_base_floor: &floor,
+                    on_disk_schemas: (1, 1),
+                    confirmed_channel_switch: false,
+                    trusted_keys: &[KEY],
+                },
+            );
+            (found.map(|_| ()), transport.requests)
+        };
+        assert_eq!(run(0), (Ok(()), 2));
+        assert_eq!(run(2), (Ok(()), 6));
+        // A mismatch that lasts is refused, after a bounded number of attempts.
+        assert_eq!(run(9), (Err(UpdateError::SignatureInvalid), 6));
+    }
+
     #[test]
     fn an_archive_outside_the_repository_releases_is_refused() {
         let mut transport = serve(Channel::Stable, FOREIGN, FOREIGN_SIG);
@@ -486,7 +572,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
             running,
             state,
             stable_base_floor: running,
-            supported_ceilings: (1, 1),
+            on_disk_schemas: (1, 1),
             confirmed_channel_switch: false,
             trusted_keys: keys,
         }

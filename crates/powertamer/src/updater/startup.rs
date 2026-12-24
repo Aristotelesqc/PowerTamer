@@ -226,6 +226,10 @@ mod tests {
             Ok(self.0.as_ref().map(|dir| format!("\"{}\"", dir.display())))
         }
 
+        fn read_display_version(&self) -> io::Result<Option<String>> {
+            panic!("a mock never reads the displayed version")
+        }
+
         fn write_display_version(&self, _display_version: &str) -> io::Result<()> {
             panic!("a mock never writes the uninstall entry")
         }
