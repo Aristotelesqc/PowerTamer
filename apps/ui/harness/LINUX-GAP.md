@@ -1,12 +1,14 @@
 # What a Linux run is worth
 
 Windows is the reference for this interface, and Linux has no Segoe UI. This report compares the same contracts of the
-same commit on GitHub's `windows-latest` and `ubuntu-latest` runners, in the same version of Chrome
+same commit on GitHub's `windows-latest` and `ubuntu-latest` runners, in Chrome 159.0.8154
 ([#457](https://github.com/Aristotelesqc/PowerTamer/issues/457)). It covers geometry in a browser on simulated data.
 It says nothing about how a page looks, or about the native window.
 
-Measured on 2026-12-24 at commit `282aa6e` ([run and logs](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51489156693)).
-[The run before it](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51487085014), at `90072fb`, gave the same figures.
+Measured on 2026-12-24 at commit `53f314b` ([run and logs](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51492460893)).
+Two runs before it, at [`90072fb`](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51487085014) and
+[`282aa6e`](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51489156693), gave the same figures. Every element
+measured on Windows was also measured on Linux.
 
 ## Result
 
@@ -30,11 +32,12 @@ how to do it on your machine.
 | General | 218 of 224 | widths, up to 0.83 px |
 | Component showcase | 94 of 94 | none |
 
-- **A line can still wrap elsewhere.** It happens on the Lighting page: in English with text at 200 %, one card is one
+- **Other pages and scenarios differ a little more.** Over every contract of the application, widths differ by up to 2.3 px.
+- **A line can still wrap elsewhere.** It happens only on the Lighting page: in English with text at 200 %, one card is one
   line (32 px) taller on Linux, and at a width of 600 px another one is 16 px taller. Every check passes on both systems,
   since the layout absorbs the line.
 - **RenderRail's own interface is not covered.** The workbench asks for `system-ui`, which Chrome on Linux still draws with
-  DejaVu Sans. Its contracts agree, and half of the elements they measure have another width, by up to 10.2 px.
+  DejaVu Sans. Its contracts agree, but in `harness-workbench` half of the elements have another width, by up to 10.2 px.
 - **Icons are not the real ones.** Linux has no Segoe Fluent Icons, so it draws characters of another font in their place.
 
 ## With the fallback font
@@ -44,9 +47,9 @@ contracts give another verdict, all on the exploratory Cooling page in French, 4
 
 | Contract | What differs |
 | --- | --- |
-| `cooling-v2` | the page overflows by 21 px |
-| `hardware-spaces` | the page overflows by 21 px |
-| `exploration-scenarios` | the page overflows by 21 px, and the scenario list moves by 32 px when the scenario changes |
+| `cooling-v2` | the window overflows by 21 px and the page's content by 36 px |
+| `hardware-spaces` | the window overflows by 21 px and the page's content by 36 px |
+| `exploration-scenarios` | the window overflows by 21 px, and the scenario list moves by 32 px when the scenario changes |
 
 They carry the `windows-fonts` tag in [`contracts.mjs`](../scripts/geometry/contracts.mjs). Without Selawik, their result
 on Linux is `ADVISORY`: neither a pass nor a failure.

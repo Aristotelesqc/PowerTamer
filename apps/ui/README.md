@@ -330,7 +330,7 @@ browser run: geometry only, never visual evidence. The native window still runs 
 
 Windows is the reference: `ci.yml` runs every contract there on each pull request, and that run judges. Linux gives a
 first answer to someone who has no Windows machine (#457). It is the same Chrome engine with other fonts, so
-[`harness/LINUX-GAP.md`](harness/LINUX-GAP.md) says what its answer is worth, contract by contract. A contract takes as
+[`harness/LINUX-GAP.md`](harness/LINUX-GAP.md) says what its answer is worth, and for which kind of check. A contract takes as
 long on both systems: ask for the few you need with `--only`, since a full run takes about eleven minutes.
 
 A contract whose result depends on the Windows fonts carries the `windows-fonts` tag in `contracts.mjs`. On another

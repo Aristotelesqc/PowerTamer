@@ -66,7 +66,8 @@ const ofContract = (run, name) => run.reports.filter(({ contract }) => contract 
 const verdict = (run) => (run ? run.status : 'not run');
 
 // One entry per contract: `agrees` when both hosts give the same verdict and every check the
-// same status, and neither contract threw, since it then stopped measuring. A shift that differs inside a check that passes on both is counted, not judged.
+// same status, and neither contract threw, since it then stopped measuring. A shift that
+// differs inside a check that passes on both is counted, not judged.
 export function gap(reference, host) {
   const names = [...new Set([...reference.runs, ...host.runs].map(({ name }) => name))];
   return names.map((name) => {
