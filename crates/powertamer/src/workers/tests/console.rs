@@ -46,6 +46,54 @@ fn writes_to(h: &Harness, resource_id: &str) -> usize {
         .count()
 }
 
+/// One managed monitor and one permit, over the given journal folder and clock.
+fn pool_with(
+    name: &str,
+    fs: Arc<dyn crate::journal::store::JournalFs>,
+    clock: Arc<dyn crate::clock::Clock>,
+) -> (
+    Arc<MonitorWorkerPool>,
+    Arc<JournalWriter>,
+    Arc<FakeDdcBackend>,
+    Arc<Logger>,
+    PathBuf,
+) {
+    let log_dir = std::env::temp_dir().join(format!(
+        "powertamer-workers-test-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&log_dir);
+    let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+    let journal = Arc::new(JournalWriter::open(
+        FakeGate::new().try_acquire().expect("acquire gate"),
+        PathBuf::from("journal"),
+        Some(1),
+        fs,
+        clock.clone(),
+        &logger,
+    ));
+    let ddc = Arc::new(FakeDdcBackend::new());
+    ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+    let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+        monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+        ambiguous: Vec::new(),
+    }));
+    let pool = MonitorWorkerPool::with_options(
+        auth_console(1),
+        journal.clone(),
+        ddc.clone(),
+        discovery,
+        clock,
+        logger.clone(),
+        1,
+        QUIRKS_TABLE,
+        0,
+    );
+    let _ = pool.refresh_discovery_only();
+    opt_in(&pool, MON_A);
+    (Arc::new(pool), journal, ddc, logger, log_dir)
+}
+
 #[test]
 fn protection_returns_with_the_console_for_a_monitor_already_handled_in_this_run() {
     let h = one_monitor("console_back");
@@ -119,6 +167,67 @@ fn an_off_that_ends_after_the_return_stays_blocked_while_it_runs_and_by_its_reco
     assert_eq!(h.journal.entries().len(), 1);
 }
 
+/// Runs `hook` once, when a worker next dates a record.
+struct HookClock {
+    inner: FakeClock,
+    hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl crate::clock::Clock for HookClock {
+    fn now_utc_ms(&self) -> u64 {
+        self.inner.now_utc_ms()
+    }
+
+    fn now_monotonic_ms(&self) -> u64 {
+        self.inner.now_monotonic_ms()
+    }
+
+    fn sleep_ms(&self, ms: u64) {
+        self.inner.sleep_ms(ms);
+    }
+
+    fn now_utc_rfc3339(&self) -> String {
+        if std::thread::current().name() == Some("powertamer-ddc") {
+            let hook = self.hook.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        self.inner.now_utc_rfc3339()
+    }
+}
+
+#[test]
+fn a_restore_that_loses_the_console_before_its_intent_leaves_the_record_alone() {
+    let clock = Arc::new(HookClock {
+        inner: FakeClock::new(1_709_210_096_789),
+        hook: Mutex::new(None),
+    });
+    let fs = Arc::new(FakeJournalFs::new());
+    let (pool, journal, ddc, logger, log_dir) =
+        pool_with("console_loss_before_intent", fs.clone(), clock.clone());
+    pool.request_off_managed(OffTrigger::LockDeadline);
+    pool.wait_idle_for_test();
+
+    // The intent is dated after the last check and before it is saved.
+    let saves = fs.ops().len();
+    let weak = Arc::downgrade(&pool);
+    *clock.hook.lock().unwrap() = Some(Box::new(move || {
+        weak.upgrade().unwrap().update_auth(LOST);
+    }));
+    pool.request_restore_owned(false);
+    pool.wait_idle_for_test();
+
+    assert!(clock.hook.lock().unwrap().is_none());
+    assert_eq!(ddc.write_count(), 1);
+    assert_eq!(journal.entries()[0].phase, EntryPhase::Relinquished);
+    // Only the loss was saved: the intent never replaced it, not even for a moment.
+    assert_eq!(fs.ops().len(), saves + 1);
+    drop(pool);
+    drop(logger);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
 #[test]
 fn an_outcome_saved_after_the_loss_does_not_revive_the_record() {
     let h = one_monitor("console_outcome_after_loss");
@@ -189,42 +298,10 @@ fn an_off_that_failed_with_the_monitor_on_leaves_no_record_and_no_block() {
 
 #[test]
 fn an_off_refused_before_its_first_command_leaves_no_record() {
-    let log_dir = std::env::temp_dir().join(format!(
-        "powertamer-workers-test-console_never_sent-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&log_dir);
-    let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
     let fs = Arc::new(BlockingJournalFs::new());
     let clock = Arc::new(FakeClock::new(1_709_210_096_789));
-    let gate = FakeGate::new();
-    let journal = Arc::new(JournalWriter::open(
-        gate.try_acquire().expect("acquire gate"),
-        PathBuf::from("journal"),
-        Some(1),
-        fs.clone(),
-        clock.clone(),
-        &logger,
-    ));
-    let ddc = Arc::new(FakeDdcBackend::new());
-    ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
-    let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
-        monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
-        ambiguous: Vec::new(),
-    }));
-    let pool = MonitorWorkerPool::with_options(
-        auth_console(1),
-        journal.clone(),
-        ddc.clone(),
-        discovery,
-        clock.clone(),
-        logger.clone(),
-        1,
-        QUIRKS_TABLE,
-        0,
-    );
-    let _ = pool.refresh_discovery_only();
-    opt_in(&pool, MON_A);
+    let (pool, journal, ddc, logger, log_dir) =
+        pool_with("console_never_sent", fs.clone(), clock.clone());
 
     // Hold the only permit from the moment the intent is being saved, so that the console is lost
     // between the saved intent and the command.

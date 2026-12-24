@@ -1464,18 +1464,29 @@ fn execute_restore_command(
                     ..prior.clone()
                 })
                 .collect();
-            if shared
+            // The console may have been lost since the check above. A record already marked
+            // `relinquished` must not authorize a write again (ADR 0005 §1).
+            let saved = shared
                 .journal
-                .persist_intents(&intents, &shared.logger)
-                .is_err()
-            {
+                .persist_intents_if(&intents, &shared.logger, |current| {
+                    !current.iter().any(|entry| {
+                        entry.phase == EntryPhase::Relinquished
+                            && intents.iter().any(|i| i.record_id == entry.record_id)
+                    })
+                });
+            if saved != Ok(true) {
+                let reason = if saved.is_err() {
+                    "intent_persist_failed"
+                } else {
+                    "relinquished"
+                };
                 for entry in &prior_entries {
                     shared.logger.warn(
                         "ddc_restore_skipped",
                         &[
                             ("record_id", FieldValue::Str(&entry.record_id)),
                             ("resource_hash", FieldValue::Str(&rhash)),
-                            ("reason", FieldValue::Str("intent_persist_failed")),
+                            ("reason", FieldValue::Str(reason)),
                         ],
                     );
                 }
