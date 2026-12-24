@@ -444,7 +444,7 @@ impl JournalWriter {
         }
 
         // Remove any leftover orphan .tmp file for this session.
-        if let Ok(Some(_)) = fs.read_to_string(&tmp_path) {
+        if matches!(read_journal(&*fs, &tmp_path), Ok(Some(_))) {
             match fs.remove_file_if_exists(&tmp_path) {
                 Ok(()) => logger.warn("orphan_temp_removed", &[]),
                 Err(err) => {
@@ -947,6 +947,7 @@ pub mod test_support {
         fail_all_writes: bool,
         fail_quarantine: bool,
         fail_reads: bool,
+        fail_session_list: bool,
         fail_set_aside_list: bool,
         fail_removals: bool,
         ops: Vec<String>,
@@ -1031,6 +1032,14 @@ pub mod test_support {
                 .fail_reads = fail;
         }
 
+        /// Forces listing the session journals to fail, as in a folder that cannot be listed.
+        pub fn set_fail_session_list(&self, fail: bool) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .fail_session_list = fail;
+        }
+
         /// Forces listing the files set aside to fail.
         pub fn set_fail_set_aside_list(&self, fail: bool) {
             self.state
@@ -1079,6 +1088,9 @@ pub mod test_support {
 
         fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>> {
             let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.fail_session_list {
+                return Err(io::Error::from_raw_os_error(5));
+            }
             let mut out = Vec::new();
             for path in state.files.keys() {
                 if path.parent() == Some(dir)
@@ -1294,6 +1306,20 @@ mod tests {
                 .iter()
                 .any(|p| p.to_string_lossy().contains(".corrupt-20240229T123456Z"))
         );
+        assert!(!fs.all_paths().contains(&jdir.join("session-1.json.tmp")));
+
+        // A leftover that is not text goes too.
+        fs.seed_bytes(&jdir.join("session-1.json.tmp"), b"{\xff");
+        let (_g, lease) = fake_lease();
+        let again = JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        );
+        assert!(!again.is_degraded());
         assert!(!fs.all_paths().contains(&jdir.join("session-1.json.tmp")));
 
         // Unsupported version is also quarantined cleanly.

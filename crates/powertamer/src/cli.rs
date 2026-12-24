@@ -2008,6 +2008,12 @@ mod tests {
             offline
         };
         for (offline, restore_line, forget_line) in [
+            // The folder itself: listing the other sessions' journals fails first.
+            (
+                failing(SET_ASIDE_1, |fs| fs.set_fail_session_list(true)),
+                "status=incomplete reason=journal_migration_degraded",
+                "status=failed reason=journal_migration_degraded",
+            ),
             (
                 failing(SET_ASIDE_1, |fs| fs.set_fail_set_aside_list(true)),
                 "journal_set_aside error=list_failed os_error=5",

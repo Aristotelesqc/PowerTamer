@@ -252,7 +252,8 @@ If task removal failed, retry `powertamer --autostart off`, then rerun uninstall
 
 A `journal_set_aside` line means that a [recovery journal could not be read](#mutation-journal), so
 a monitor that PowerTamer turned off may still be off. Check that every monitor is on, and use its
-power button if it is not. Then run `powertamer --forget all` and rerun uninstall.
+power button if it is not. Then run `powertamer --forget all` and rerun uninstall. If forget prints
+`set_aside_kept` with a number above 0, sign out the other open Windows sessions and run it again.
 
 ### Main window connection
 
@@ -349,7 +350,9 @@ output to `Out-Host` so the shell waits for the release executable.
   identity is missing, recovery is incomplete and keeps the record even if Windows lists a
   same-model device. A journal set aside, from any session and any earlier run, also makes the
   recovery incomplete: the output has a line `journal_set_aside count=<n>`, or
-  `journal_set_aside error=list_failed` if the folder cannot be listed.
+  `journal_set_aside error=list_failed` if they cannot be listed. If the journal folder itself cannot
+  be read, the output is `status=incomplete` with the reason `journal_degraded` or
+  `journal_migration_degraded`.
 - `--forget <record_id|all>`: offline command (requires stopped core and `monitor.lock`) that
   discards permanently unrecoverable journal records. `all` also deletes the journals set aside for
   this session, for an unknown one and for those that Windows confirms are gone. It prints how many

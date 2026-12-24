@@ -160,6 +160,8 @@ jobs:
           is on, and use its power button if it is not. Then discard that
           journal and run the uninstall command again.
             & $exe --forget all | Out-Host
+          If that prints set_aside_kept with a number above 0, sign out the
+          other open Windows sessions and run it again.
 
           After exit 0, remove only powertamer.exe, LICENSE and README.txt
           from the location where you extracted this ZIP. Use the printed

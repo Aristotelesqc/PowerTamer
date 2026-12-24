@@ -1,7 +1,6 @@
 //! Dead-session lineage migration and ADR 0005 startup/resume reconciliation planner.
 
 use crate::events::DisplayState;
-use crate::journal::codec::parse_journal;
 use crate::journal::model::{Confidence, EntryPhase, JournalEntry, resource_hash};
 use crate::journal::store::{
     JournalWriter, SessionFileEntry, quarantine_path_for, read_journal, temp_path_for,
