@@ -146,9 +146,13 @@
     // The shell layout rule below decides when the menu folds. When the menu comes back, after a
     // change of the window or of the text size, the top bar loses its box: close the drawer.
     const folded = new ResizeObserver(() => {
-      if (topBar.checkVisibility() || !(drawer.open || drawerOpen || menuFocused)) return;
+      if (topBar.checkVisibility()) {
+        menuFocused = document.activeElement === menuButton;
+        return;
+      }
+      if (drawer.open || drawerOpen || menuFocused) void closeDrawer();
+      // When the focus leaves the hidden button, its blur sets the flag again.
       menuFocused = false;
-      void closeDrawer();
     });
     folded.observe(topBar);
     void client.refresh();
@@ -516,8 +520,9 @@
   }
 
   /* The menu and the page grow with the text, so the menu folds sooner with larger text: under 760 px
-     of window at 100 %, 1520 px at 200 %. The container leaves out the 15 px of the scrollbar. */
-  @container shell-space (inline-size < calc(47.5rem - 15px)) {
+     of window at 100 %, 1520 px at 200 %. The container leaves out the scrollbar, usually 15 px and up
+     to 15.5 px once rounded to the pixels of the screen. */
+  @container shell-space (inline-size < calc(47.5rem - 15.5px)) {
     .shell {
       grid-template-columns: minmax(0, 1fr);
     }
