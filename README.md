@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-500/07a3ac0/chrome](pr-500/07a3ac0/chrome/) - Chrome captures from CI, not the real window. [Details](pr-500/07a3ac0/chrome/MANIFEST.md).
+
 - [pr-500/e5a94fb/chrome](pr-500/e5a94fb/chrome/) - Chrome captures from CI, not the real window. [Details](pr-500/e5a94fb/chrome/MANIFEST.md).
 
 - [Lighting #307 at f497d26](pr-307/f497d26/MANIFEST.md) with a pending restore outside the console session, French dark and English light.
