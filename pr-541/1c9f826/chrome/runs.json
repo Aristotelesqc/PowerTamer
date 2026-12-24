@@ -13,5 +13,14 @@
       "chrome-after-general-en-light-960.png",
       "chrome-after-general-en-dark-960.png"
     ]
+  },
+  {
+    "url": "https://github.com/Aristotelesqc/PowerTamer/actions/runs/51654605276",
+    "browser": "159.0.8154.59",
+    "view": "profile exploratory",
+    "files": [
+      "chrome-after-cooling-en-light-960.png",
+      "chrome-after-cooling-en-dark-960.png"
+    ]
   }
 ]
