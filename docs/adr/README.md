@@ -54,6 +54,10 @@ a rule, read its source sections here.
 | 0042 | [`pwrtmr hardware` and signal selection on `watch`](0042-pwrtmr-hardware-and-signals.md) | accepted | 2026-12-22 | [ADR 0035](0035-command-line-client.md), [ADR 0037](0037-processor-graphics-observation.md), [ADR 0040](0040-telemetry-subscriptions.md), [ADR 0003](0003-interface-language.md), [ADR 0010](0010-message-catalogs.md) | extends [ADR 0035](0035-command-line-client.md#8-command-grammar-output-and-exit-codes) §8 (`hardware` command; `--signals`, `--interval`, `--per-core` on `watch`) | #473, #345, #340, #397, #239 |
 | 0043 | [Any script and direction, and translations that may lag behind English](0043-any-script-and-lagging-translations.md) | accepted | 2026-12-22 | extends [ADR 0003](0003-interface-language.md#runtime) and [ADR 0010](0010-message-catalogs.md#decision) (language matching); builds on [ADR 0002](0002-css-architecture.md), [ADR 0009](0009-releases-channels-updater.md) | in part: [ADR 0003](0003-interface-language.md#languages-and-catalogs) (scope limited to left-to-right languages; missing messages of languages other than English and French) and [ADR 0010](0010-message-catalogs.md#decision) (the same missing keys; Win32 isolation, for right-to-left languages only) | #485, #33, #483, #484, #486–#491, #493 |
 
+## Under review
+
+- [ADR 0045: At lock, the pre-timeout Off ignores display requests by default, with a setting per monitor](0045-display-requests-at-lock.md) (proposed, 2026-12-24, #17)
+
 ## Writing a new ADR
 
 Follow the [sources of truth](../../AGENTS.md#sources-of-truth) and
