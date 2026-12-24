@@ -1,0 +1,4 @@
+interface:
+  display_name: 'Claude CLI worker'
+  short_description: 'Delegate scoped work to Claude through Claude Code'
+  default_prompt: 'Use $claude-cli-worker to delegate this task to Claude and verify the result.'
