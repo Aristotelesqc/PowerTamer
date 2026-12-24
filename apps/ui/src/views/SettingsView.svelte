@@ -119,6 +119,7 @@
   let drawerOpen = $state(false);
   let topBar: HTMLElement;
   let menuButton = $state<HTMLButtonElement>();
+  let menuFocused = false;
   let heading: HTMLHeadingElement;
   let main: HTMLElement;
   const drawerId = $props.id();
@@ -145,9 +146,9 @@
     // The shell layout rule below decides when the menu folds. When the menu comes back, after a
     // change of the window or of the text size, the top bar loses its box: close the drawer.
     const folded = new ResizeObserver(() => {
-      if (!topBar.checkVisibility() && (drawer.open || drawerOpen || document.activeElement === menuButton)) {
-        void closeDrawer();
-      }
+      if (topBar.checkVisibility() || !(drawer.open || drawerOpen || menuFocused)) return;
+      menuFocused = false;
+      void closeDrawer();
     });
     folded.observe(topBar);
     void client.refresh();
@@ -278,6 +279,12 @@
     main.querySelector<HTMLElement>(`[data-setting="${CSS.escape(field)}"]`)?.focus();
   }
 
+  function leaveMenuButton(): void {
+    // The browser takes the focus from a button that disappears before the page can see the new
+    // layout: remember that the button had it.
+    menuFocused = document.activeElement === menuButton || !menuButton?.checkVisibility();
+  }
+
   function openDrawer(): void {
     if (drawer.open || !menuButton?.checkVisibility()) return;
     menuButton.focus();
@@ -306,7 +313,8 @@
     </div>
     <div class="top-bar" bind:this={topBar}>
       <button class="pt-hamburger" type="button" bind:this={menuButton} aria-label={t('ui-menu')}
-        aria-expanded={drawerOpen} aria-controls={drawerId} aria-haspopup="dialog" onclick={openDrawer}>
+        aria-expanded={drawerOpen} aria-controls={drawerId} aria-haspopup="dialog" onclick={openDrawer}
+        onfocus={() => { menuFocused = true; }} onblur={leaveMenuButton}>
         {@render hamburger()}
       </button>
     </div>
