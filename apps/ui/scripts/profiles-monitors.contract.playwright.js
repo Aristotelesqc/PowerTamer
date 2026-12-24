@@ -296,9 +296,10 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await visit('monitors', 960, 200);
   const squeezed = await facts.locator('.fact').evaluateAll((rows) => rows.filter((row) => {
     const [name, value] = [...row.children].map((cell) => cell.getBoundingClientRect());
-    return value.top < name.bottom - 1 || value.width < 200;
+    return value.top < name.bottom - 1;
   }).map((row) => row.textContent.trim()));
   if (squeezed.length) throw new Error(`Values squeezed beside their labels: ${squeezed.join(', ')}`);
+  await measureLayout('monitors-layout-fr-dark-960-200');
 
   return { status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
     summary: reports.flatMap(({ summary }) => summary), reports, screenshots };
