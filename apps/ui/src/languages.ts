@@ -12,18 +12,26 @@ export function orderLanguages(tags: Iterable<string>): string[] {
   return [...tags].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
 }
 
-/** The catalog of a language tag: the same tag, else the same language and script. */
-export function matchLanguage(tag: string, available: readonly string[]): string | undefined {
+/** A language tag as `Intl` writes it, or `undefined` for a text that is not one. */
+export function canonicalTag(tag: string): string | undefined {
   try {
-    const wanted = new Intl.Locale(tag.replaceAll('_', '-'));
-    const { language, script } = wanted.maximize();
-    return available.find((candidate) => candidate === wanted.baseName) ?? available.find((candidate) => {
-      const likely = new Intl.Locale(candidate).maximize();
-      return likely.language === language && likely.script === script;
-    });
+    return new Intl.Locale(tag.replaceAll('_', '-')).toString();
   } catch {
     return undefined;
   }
+}
+
+/** The catalog of a language tag: the same tag, else the first one with the same language and script. */
+export function matchLanguage(tag: string, available: Iterable<string>): string | undefined {
+  const canonical = canonicalTag(tag);
+  if (canonical === undefined) return undefined;
+  const wanted = new Intl.Locale(canonical);
+  const { language, script } = wanted.maximize();
+  const ordered = orderLanguages(available);
+  return ordered.find((candidate) => candidate === wanted.baseName) ?? ordered.find((candidate) => {
+    const likely = new Intl.Locale(candidate).maximize();
+    return likely.language === language && likely.script === script;
+  });
 }
 
 /** The name of a language in that language, with the capital that a list entry takes. */
