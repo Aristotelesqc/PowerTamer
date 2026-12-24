@@ -326,6 +326,53 @@ A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails 
 browser run: geometry only, never visual evidence. The native window still runs through
 `Capture-MockWindow.ps1 -GeometryTest`.
 
+### Contracts on Linux
+
+Windows is the reference: `ci.yml` runs every contract there on each pull request, and that run judges. Linux gives a
+first answer to someone who has no Windows machine (#457). It is the same Chrome engine with other fonts, so
+[`harness/LINUX-GAP.md`](harness/LINUX-GAP.md) says what its answer is worth, contract by contract. A contract takes as
+long on both systems: ask for the few you need with `--only`, since a full run takes about eleven minutes.
+
+A contract whose result depends on the Windows fonts carries the `windows-fonts` tag in `contracts.mjs`. On another
+system, unless Selawik drew its page (below), the runner prints it as `ADVISORY` with what it measured: neither a pass
+nor a failure, and it does not change the exit code. An uncaught page error still fails it. `run-summary.json` names the
+system and, for each contract, the fonts that drew its page.
+
+**With Chrome or Chromium on your Linux machine or sandbox**, from the repository root, with the dependencies installed:
+
+```sh
+export "$(node apps/ui/scripts/geometry/host-fonts.mjs selawik)"   # once per shell; needs unzip
+PT_CHROME=/usr/bin/chromium pnpm --dir apps/ui run test:geometry -- --only tiers   # without PT_CHROME: the installed Chrome
+```
+
+The first line downloads [Selawik](https://github.com/microsoft/Selawik), Microsoft's open-source stand-in for Segoe UI
+(SIL Open Font License), into `target/host-fonts/`, checks its SHA-256 and prints a `FONTCONFIG_FILE` that only the
+programs of that shell read. It installs nothing on the system, and the application never contains it.
+
+To open the workbench itself, run `pnpm --dir apps/ui run dev` and open `http://localhost:1420/harness/` in that browser,
+or use the published [browser preview](https://aristotelesqc.github.io/PowerTamer/harness/).
+
+**Without a browser**, as in many cloud agent sandboxes, ask GitHub Actions. The `RenderRail hosts` workflow runs on any
+branch of this repository that contains it:
+
+```sh
+gh workflow run renderrail-hosts.yml --ref <branch> -f only='tiers select-card'   # Linux only; empty runs every contract
+gh workflow run renderrail-hosts.yml --ref <branch> -f compare=true               # Windows, Linux and the gap report
+gh api -X POST repos/{owner}/{repo}/actions/workflows/renderrail-hosts.yml/dispatches -f ref=<branch> -f 'inputs[only]=tiers'   # the same, REST only
+```
+
+The log of each `Contracts` job holds the results, and the log and summary of `Compare with Windows` hold the gap. The
+reports are artifacts of the run. For images of a page, see #509: these runs publish none.
+
+`host-gap.mjs` compares any runs of the same revision, the reference first, when you have their output folders:
+
+```sh
+node apps/ui/scripts/geometry/host-gap.mjs windows=target/windows linux=target/linux --out gap.md
+```
+
+What is specific to this project (the reference, the tag, the fonts and the pages the report sums up) is in
+[`harness/hosts.mjs`](harness/hosts.mjs).
+
 ## Scenario catalogue
 
 [`src/scenario-catalogue.ts`](src/scenario-catalogue.ts) defines each scenario's ID, adapter,

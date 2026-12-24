@@ -12,7 +12,7 @@ import { textElements } from './used-fonts.mjs';
 
 // Other hosts than the reference (#457): what they may decide, their fonts and their gap.
 
-const hosts = { reference: 'windows', advisoryTag: 'windows-fonts' };
+const hosts = { reference: 'windows', advisoryTag: 'windows-fonts', fonts: { stand: { family: 'Stand-in' } } };
 
 test('one name per operating system, from a browser or from Node', () => {
   const { platformName } = createPlaywrightAdapter(null);
@@ -27,15 +27,17 @@ test('one name per operating system, from a browser or from Node', () => {
 test('a contract that depends on the reference fonts only advises on another host', () => {
   const tagged = { tags: ['layout', 'windows-fonts'] };
   assert.equal(isAdvisory({ status: 'fail' }, tagged, 'linux', hosts), true);
-  assert.equal(isAdvisory({ status: 'pass' }, tagged, 'linux', hosts), true, 'its pass is not a pass either');
+  assert.equal(isAdvisory({ status: 'pass', fonts: ['Other'] }, tagged, 'linux', hosts), true, 'its pass is not a pass either');
+  assert.equal(isAdvisory({ status: 'fail', fonts: null }, tagged, 'linux', hosts), true, 'an unknown font is not a stand-in');
+  assert.equal(isAdvisory({ status: 'fail', fonts: ['Other', 'Stand-in'] }, tagged, 'linux', hosts), false, 'a stand-in font gives a verdict');
   assert.equal(isAdvisory({ status: 'fail' }, tagged, 'windows', hosts), false);
   assert.equal(isAdvisory({ status: 'fail' }, { tags: ['layout'] }, 'linux', hosts), false);
   assert.equal(isAdvisory({ status: 'fail', pageErrors: ['boom'] }, tagged, 'linux', hosts), false, 'a page error is a defect anywhere');
 });
 
 test('an advisory result is never printed as a pass and never fails the run', () => {
-  const run = { name: 'demo', status: 'pass', advisory: true, invariants: 3, seconds: 1 };
-  assert.equal(runLine(run, 'linux', hosts), 'ADVISORY demo (3 checks, 1s): pass on linux, judged on windows');
+  const run = { name: 'demo', status: 'pass', advisory: true, invariants: 3, seconds: 1, fonts: ['Other'] };
+  assert.equal(runLine(run, 'linux', hosts), 'ADVISORY demo (3 checks, 1s): pass on linux with Other, judged on windows');
   assert.equal(runLine({ ...run, advisory: undefined }, 'windows', hosts), 'PASS demo (3 checks, 1s)');
   assert.equal(succeeded([{ status: 'pass' }, { status: 'fail', advisory: true }]), true);
   assert.equal(succeeded([{ status: 'unavailable' }]), false);
@@ -94,7 +96,7 @@ test('the gap separates a verdict that differs from an element of another size',
     [{ name: 'kept', status: 'pass' }, { name: 'lost', status: 'fail', summary: ['FAIL too low'] }, { name: 'silent', status: 'fail', error: 'timed out' }]);
   const [kept, lost, silent] = gap(windows, linux);
   assert.equal(kept.agrees, true, 'a text that is wider breaks nothing');
-  assert.deepEqual(kept.boxes, { paired: 2, unpaired: 0, width: { differ: 1, max: 4.4 }, height: { differ: 0, max: 0 }, same: 1 });
+  assert.deepEqual(kept.boxes, { paired: 2, unpaired: 0, width: { differ: 1, max: 4.4 }, height: { differ: 0, max: 0 }, same: 1, reflowed: [] });
   assert.equal(lost.agrees, false);
   assert.deepEqual(lost.failure.host, ['FAIL too low']);
   assert.equal(lost.boxes.height.max, 20);
@@ -104,6 +106,8 @@ test('the gap separates a verdict that differs from an element of another size',
   const text = formatGap(windows, [linux], { Two: '^page-two' });
   assert.match(text, /\| linux \| linux \| 1 \| linux font \| 1 of 3 \| 2 of 4 \(50 %\) \|/);
   assert.match(text, /- linux: timed out/);
+  assert.match(text, /- page-two \/ default \/ a: 40, then 20 px/);
+  assert.match(text, /- windows font: kept, lost, silent/);
 });
 
 test('an element measured on one host only is counted apart', () => {

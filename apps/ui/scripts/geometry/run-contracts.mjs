@@ -14,9 +14,10 @@
 // invariant. Browser results measure geometry only: they are never visual
 // evidence of the Windows app (see apps/ui/README.md).
 //
-// It runs on any system Chrome runs on. The reference is named in harness/hosts.mjs: on another
-// system, a contract tagged as depending on the reference's fonts is ADVISORY (#457). Its result
-// is shown and never decides the exit code, unless its page raised an uncaught error.
+// It runs on any system Chrome runs on. The reference is named in harness/hosts.mjs. On another
+// system, a contract tagged as depending on the reference's fonts is ADVISORY (#457) unless its
+// page was drawn with a measured stand-in for them (host-fonts.mjs): its result is shown and
+// never decides the exit code, unless its page raised an uncaught error.
 //
 // Chrome: `PT_CHROME=<path>` selects an executable; otherwise the installed Chrome
 // (`channel: 'chrome'`, present on GitHub's runners) is used.
@@ -72,18 +73,20 @@ export function settleRun(contract, { result, error, pageErrors = [] }) {
   return { run, reports: contract.selfTest ? [] : reports };
 }
 
-// Whether a run only advises: its contract depends on the reference host's fonts and this is
-// another host. An uncaught page error is a defect on any host, so it keeps its verdict.
+// Whether a run only advises: its contract depends on the reference host's fonts, and this is
+// another host that drew the page without a stand-in for them (or could not say what it used).
+// An uncaught page error is a defect on any host, so it keeps its verdict.
 export function isAdvisory(run, { tags = [] }, platform, hosts = HOSTS) {
-  return platform !== hosts.reference && tags.includes(hosts.advisoryTag) && !run.pageErrors;
+  if (platform === hosts.reference || !tags.includes(hosts.advisoryTag) || run.pageErrors) return false;
+  return !Object.values(hosts.fonts).some(({ family }) => run.fonts?.includes(family));
 }
 
 export const succeeded = (runs) => runs.every(({ status, advisory }) => advisory || status === 'pass');
 
-export function runLine({ status, advisory, name, invariants, seconds }, platform, hosts = HOSTS) {
+export function runLine({ status, advisory, name, invariants, seconds, fonts }, platform, hosts = HOSTS) {
   const measured = `${name} (${invariants} checks, ${seconds}s)`;
   if (!advisory) return `${status === 'pass' ? 'PASS' : 'FAIL'} ${measured}`;
-  return `ADVISORY ${measured}: ${status} on ${platform}, judged on ${hosts.reference}`;
+  return `ADVISORY ${measured}: ${status} on ${platform} with ${fonts?.[0] ?? 'an unknown font'}, judged on ${hosts.reference}`;
 }
 
 // One failing entry when two reports of the run share a scenario and invariant, since

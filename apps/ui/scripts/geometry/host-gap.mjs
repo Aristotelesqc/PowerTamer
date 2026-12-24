@@ -38,7 +38,7 @@ export function boxesOf(reports) {
 export function compareBoxes(reference, host) {
   const a = boxesOf(reference);
   const b = boxesOf(host);
-  const result = { paired: 0, unpaired: 0, width: { differ: 0, max: 0 }, height: { differ: 0, max: 0 }, same: 0 };
+  const result = { paired: 0, unpaired: 0, width: { differ: 0, max: 0 }, height: { differ: 0, max: 0 }, same: 0, reflowed: [] };
   for (const [key, one] of a) {
     const two = b.get(key);
     if (!two) {
@@ -53,6 +53,7 @@ export function compareBoxes(reference, host) {
       same = false;
       result[side].differ += 1;
       result[side].max = Math.max(result[side].max, gap);
+      if (side === 'height') result.reflowed.push({ element: JSON.parse(key).join(' / '), reference: one.height, host: two.height });
     }
     if (same) result.same += 1;
   }
@@ -104,6 +105,24 @@ const share = ({ same, paired }) => (paired ? `${same} of ${paired} (${Math.floo
 const side = ({ differ, max }) => (differ ? `${differ}, up to ${max} px` : '0');
 const table = (head, rows) => [head, head.map(() => '---'), ...rows].map((row) => `| ${row.map(cell).join(' | ')} |`).join('\n');
 
+const px = (value) => Math.round(value * 100) / 100;
+
+// The elements whose height changed most, which is where to look for a text that wraps elsewhere.
+function reflows({ reflowed }, limit = 12) {
+  const worst = [...reflowed].sort((a, b) => Math.abs(b.host - b.reference) - Math.abs(a.host - a.reference));
+  return worst.slice(0, limit).map(({ element, reference, host }) => `- ${cell(element)}: ${px(reference)}, then ${px(host)} px`)
+    .concat(worst.length > limit ? [`- and ${worst.length - limit} more`] : []);
+}
+
+// The contracts by the fonts that drew their pages.
+function fontLines(run) {
+  const groups = new Map();
+  for (const { name, fonts } of run.runs) {
+    if (fonts) groups.set(fonts.join(', '), [...(groups.get(fonts.join(', ')) ?? []), name]);
+  }
+  return [...groups].map(([fonts, names]) => `- ${cell(fonts) || 'no text'}: ${names.join(', ')}`);
+}
+
 const fontsOf = (run) => {
   const fonts = new Set(run.runs.flatMap((one) => one.fonts ?? []));
   return fonts.size ? [...fonts].join(', ') : 'unknown';
@@ -119,6 +138,7 @@ export function formatGap(reference, hosts, pages) {
         `${Math.round(run.runs.reduce((total, { seconds }) => total + seconds, 0))} s`];
     })),
   ];
+  for (const run of [reference, ...hosts]) lines.push('', `Fonts drawn on ${run.name}, the most used first:`, '', ...fontLines(run));
   for (const host of hosts) {
     const rows = gap(reference, host);
     lines.push('', `### ${host.name} against ${reference.name}`, '',
@@ -128,6 +148,8 @@ export function formatGap(reference, hosts, pages) {
       table(['Contract', 'Agrees', reference.name, host.name, 'Checks', 'Checks that differ', 'Same size', 'Other width', 'Other height'], rows
         .map(({ name, agrees, reference: left, host: right, checks, differences, boxes }) => [
           name, agrees ? 'yes' : '**no**', left, right, checks, differences.length, share(boxes), side(boxes.width), side(boxes.height)])));
+    const moved = reflows(compareBoxes(reference.reports, host.reports));
+    if (moved.length) lines.push('', 'Largest differences of height:', '', ...moved);
     for (const { name, agrees, differences, failure } of rows) {
       if (agrees) continue;
       lines.push('', `**${name}**`, '');

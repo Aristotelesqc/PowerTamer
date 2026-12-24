@@ -6,11 +6,12 @@ export const HOSTS = {
   // The system whose results are evidence. Another system answers sooner and never judges.
   reference: 'windows',
 
-  // The tag, in `contracts.mjs`, of a contract whose result depends on the reference's fonts.
-  // Elsewhere its result is advisory: shown, and neither a pass nor a failure.
+  // The tag, in `contracts.mjs`, of a contract whose result depends on the reference's fonts
+  // (LINUX-GAP.md). Elsewhere, without one of the fonts below, its result is advisory: shown,
+  // and neither a pass nor a failure.
   advisoryTag: 'windows-fonts',
 
-  // Fonts that can stand in for the reference's on another host. They are downloaded for a run,
+  // Fonts measured to stand in for the reference's on another host (LINUX-GAP.md). They are downloaded for a run,
   // into its output folder, and never reach the application or this repository.
   fonts: {
     selawik: {
@@ -18,8 +19,9 @@ export const HOSTS = {
       url: 'https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip',
       sha256: '3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423',
       family: 'Selawik',
-      // The families `src/styles/tokens.css` and `harness/tokens.css` ask for.
-      replaces: ['Segoe UI Variable Text', 'Segoe UI Variable Display', 'Segoe UI', 'system-ui'],
+      // The families `src/styles/tokens.css` asks for, and `sans`, which headless Chrome on Linux
+      // uses for the `system-ui` of `harness/tokens.css`.
+      replaces: ['Segoe UI Variable Text', 'Segoe UI Variable Display', 'Segoe UI', 'system-ui', 'sans'],
     },
   },
 
