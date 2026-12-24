@@ -11,6 +11,8 @@ the checks that passed and failed.
 
 ## Runs
 
+- [pr-503/9d6e833/chrome](pr-503/9d6e833/chrome/) - Chrome captures from CI, not the real window. [Details](pr-503/9d6e833/chrome/MANIFEST.md).
+
 - [pr-500/a2bf982/chrome](pr-500/a2bf982/chrome/) - Chrome captures from CI, not the real window. [Details](pr-500/a2bf982/chrome/MANIFEST.md).
 
 - [pr-503/0476cd8/chrome](pr-503/0476cd8/chrome/) - Chrome captures from CI, not the real window. [Details](pr-503/0476cd8/chrome/MANIFEST.md).
