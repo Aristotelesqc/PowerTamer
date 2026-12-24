@@ -84,7 +84,7 @@ Two executables; only the first one runs all the time. It also has optional elev
 
 | Executable | Runs | Role |
 |---|---|---|
-| `powertamer` (core) | Always, as the user | State, rules, tiers, keep-awake, DDC/CI, plan switching. Owns the `Shell_NotifyIcon` tray icon and draws its context menu in a short-lived Win32 window. Uses the classic Windows menu if the custom popup fails |
+| `powertamer` (core) | Always, as the user | State, rules, tiers, keep-awake, DDC/CI, plan switching. Owns the `Shell_NotifyIcon` tray icon and draws its context menu with Windows.UI.Composition in a short-lived Win32 window; falls back to the GDI renderer and then to the classic Windows menu ([ADR 0024](adr/0024-tray-menu-composition.md), composition not implemented yet, #206) |
 | `powertamer-ui` | Only while the main window is open | Tauri 2 + WebView2, Svelte 5, plain CSS ([ADR 0001](adr/0001-ui-stack.md)). Holds no logic: its Rust side is the only client of the core's named pipe and exposes Tauri commands and a telemetry channel to the page. Closing the window ends the process; it has no tray icon of its own. A development-only mock may run beside the real core in a conformance profile (integrated features, verified against the shared fixtures) or an exploratory profile (unpromoted experiments in a local-only adapter), never in `stable` ([ADR 0018](adr/0018-isolated-mock-instance.md), [ADR 0022](adr/0022-mock-profiles.md)) |
 | `powertamer` (elevated roles) | On demand, optional | Admin-only actions for any module that needs them (writing plan values for the CPU module, GPU limits, fan handback). The same executable, installed as a protected copy under Program Files and started in a fixed writer or fan-recovery role by on-demand scheduled tasks with highest privileges: UAC at enrollment and for protected updates, none for ordinary starts. Security model in [ADR 0007](adr/0007-elevated-helper.md) (#47) |
 
@@ -181,14 +181,22 @@ than `SetThreadExecutionState`, so `powercfg /requests` shows why the PC stays u
   separate `probe_consent` and qualification/crash-marker guards (writes of new VCP codes remain
   out of scope until `#296` is separately decided).
 - Events, no polling: `WTSRegisterSessionNotification` (lock/unlock) and
-  `RegisterPowerSettingNotification(GUID_CONSOLE_DISPLAY_STATE)` (displays off/on).
+  `RegisterPowerSettingNotification(GUID_CONSOLE_DISPLAY_STATE)` (displays off/on). One exception,
+  once #536 ships: the 60-second check of the setting below, only while it holds back an Off.
+- Once #464 ships, the pre-timeout Off at lock, where the user enabled it for a monitor, is sent even
+  when an application asks to keep the displays on or a presentation runs. A per-monitor setting
+  (#536), off by default and offered only once a test on Windows passes, holds back that Off while a
+  display request is seen or the state is unknown; it does not cover presentations. The Off sent when
+  Windows reports its displays off does not check either again; every other new Off still yields to
+  both ([ADR 0045](adr/0045-display-requests-at-lock.md#decision)).
 - Waking at the lock screen is a per-monitor option, not a global behaviour: for example when a
   Windows Hello webcam is plugged into the monitor's USB hub, which has no power while the monitor
   is off over DDC. If nobody unlocks, turn it off again before the lock-screen timeout.
 - ADR 0011 and ADR 0039 (accepted, not yet implemented, #459) call for discovering advertised
-  DDC/CI capabilities and transport at runtime and keeping observations and consent separate. The design detects loops
-  when outputs go dark, including after display reconfiguration. Pre-timeout Off requires a verified
-  per-monitor wake path to protect users during the gap before Windows turns all displays off.
+  DDC/CI capabilities and transport at runtime and keeping observations and consent separate. The
+  design detects loops when outputs go dark, including after display reconfiguration. To protect
+  users during the gap before Windows turns all displays off, the pre-timeout Off needs a verified
+  per-monitor wake path, or the user's explicit choice to enable it without one (ADR 0039 §4).
 - Every power change is an owned, journaled mutation ([ADR 0005](adr/0005-mutation-journal.md),
   #36). DDC writes never block the message loop. ADR 0011 specifies that learned evidence must
   never gate authorized recovery.

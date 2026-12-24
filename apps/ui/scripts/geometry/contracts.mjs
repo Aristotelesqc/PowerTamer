@@ -65,6 +65,10 @@ export const CONTRACTS = [
     name: 'select-card-fr', host: 'select-card.contract.playwright.js', url: `${SETTINGS}&system=fr`,
     options: { locales: ['fr'], variant: 'system-fr' }, tags: ['select', 'general', 'tiers'], anchors: ['settings-card'],
   },
+  {
+    name: 'window-language', host: 'window-language.contract.playwright.js', url: `${SETTINGS}&system=fr_CA`,
+    tags: ['languages', 'general'],
+  },
   { name: 'radio-expander', host: 'radio-expander.contract.playwright.js', url: SETTINGS, tags: ['radio', 'expander', 'tiers'] },
   { name: 'number-input', host: 'number-input.contract.playwright.js', url: SETTINGS, tags: ['number-input', 'expander', 'tiers'] },
   { name: 'tab-order', host: 'tab-order.contract.playwright.js', url: SETTINGS, tags: ['focus', 'general', 'keep-awake', 'tiers', 'status'] },
@@ -95,6 +99,23 @@ export const CONTRACTS = [
     name: 'geometry-fixture', host: 'geometry-fixture.playwright.js', url: 'scripts/fixtures/geometry.html',
     // Deliberately broken fixtures: its reports fail on purpose, so they stay out of the consolidated report.
     selfTest: true, tags: ['harness'],
+  },
+  {
+    name: 'right-to-left-pages', host: 'right-to-left-pages.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory&system=ar-XB`, tags: ['languages', 'exploration', 'layout', 'cooling'],
+  },
+  {
+    name: 'component-languages', host: 'component-languages.contract.playwright.js', url: 'harness/lab.html?lang=en-XA',
+    anchors: ['curve-preview'],
+    options: { known: [] }, tags: ['languages', 'layout', 'harness'],
+  },
+  {
+    name: 'script-fonts', host: 'script-fonts.contract.playwright.js', url: 'harness/primitives.html?lang=en',
+    tags: ['languages'],
+  },
+  {
+    name: 'language-fixture', host: 'language-fixture.playwright.js', url: 'scripts/fixtures/languages.html',
+    selfTest: true, tags: ['languages', 'harness'],
   },
 ];
 

@@ -15,7 +15,7 @@
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
-  import { formatNumber, formatPlainNumber, t } from '../i18n.svelte';
+  import { amount, formatList, formatPlainNumber, t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
   import { betterResolution, higherRefresh, type Connection, type Hdr } from './monitor-facts';
   import {
@@ -78,8 +78,6 @@
   // Known facts only.
   const dimensions = (width: number, height: number) =>
     t('monitors-dimensions', { width: formatPlainNumber(width), height: formatPlainNumber(height) });
-  // The number chooses the plural form, and its regional text is what the message shows (ADR 0010).
-  const counted = (count: number) => ({ count, number: formatNumber(count) });
   const diagonal = (item: Monitor) => item.physical_size_mm
     ? Math.round(Math.hypot(item.physical_size_mm.width, item.physical_size_mm.height) / 25.4) : 0;
   const summaryOf = (item: Monitor) => {
@@ -126,9 +124,9 @@
       [t('monitors-refresh'), refreshOf(item)],
       [t('monitors-hdr'), facts?.hdr ? t(hdrKeys[facts.hdr]) : ''],
       [t('monitors-color-depth'), facts?.bits_per_color
-        ? t('monitors-color-depth-value', counted(facts.bits_per_color)) : ''],
+        ? t('monitors-color-depth-value', { count: amount(facts.bits_per_color) }) : ''],
       [t('monitors-peak-brightness'), facts?.peak_nits
-        ? t('monitors-peak-brightness-value', counted(facts.peak_nits)) : ''],
+        ? t('monitors-peak-brightness-value', { count: amount(facts.peak_nits) }) : ''],
       [t('monitors-orientation'), mode ? t(orientationKeys[mode.rotation]) : ''],
       [t('monitors-position'), mode ? t('monitors-position-value', { x: formatPlainNumber(mode.x), y: formatPlainNumber(mode.y) }) : ''],
       [t('monitors-connection'), facts?.connection ? t(connectionKeys[facts.connection]) : ''],
@@ -237,14 +235,14 @@
   {#if isTauri() && !simulated}
     <div class="windows-settings">
       <Button variant="subtle" onclick={() => void openDisplaySettings()}>
-        <span>{t('monitors-windows-settings')} <span aria-hidden="true">↗</span></span>
+        <span>{t('monitors-windows-settings')} <span class="outward" aria-hidden="true">↗</span></span>
       </Button>
     </div>
   {/if}
 {/if}
 {#if discovery.state === 'observed' && discovery.ambiguous.length > 0}
   <InfoBar title={t('monitors-ambiguous', {
-    outputs: discovery.ambiguous.map(({ display_name }) => display_name.replace(/^\\\\\.\\/, '')).join(', '),
+    outputs: formatList(discovery.ambiguous.map(({ display_name }) => display_name.replace(/^\\\\\.\\/, ''))),
   })}
     message={t('monitors-ambiguous-message')} />
 {/if}
@@ -267,6 +265,14 @@
 
   .windows-settings {
     margin-block-start: var(--space-3);
+  }
+
+  .outward {
+    display: inline-block;
+
+    &:dir(rtl) {
+      scale: -1 1;
+    }
   }
 
   .monitor-header {

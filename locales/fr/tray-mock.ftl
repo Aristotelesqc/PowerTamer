@@ -16,4 +16,5 @@ tray-mock-launch-exploratory = Ouvrir le &mock exploratoire
 tray-mock-status-launch-failed = Échec du démarrage de l’instance simulée
 tray-mock-status-launch-timeout = Délai dépassé lors du démarrage de l’instance simulée
 tray-mock-status-launch-unverified = Impossible de vérifier l’instance simulée
+tray-mock-status-launch-updating = Instance simulée non démarrée : une mise à jour est en cours d’installation
 tray-mock-status-breakaway-limited = L’instance simulée se fermera à l’arrêt de PowerTamer

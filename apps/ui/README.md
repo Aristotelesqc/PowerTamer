@@ -127,6 +127,34 @@ playwright-cli -s=settings-pages run-code --filename=apps/ui/scripts/settings-pa
 playwright-cli -s=settings-pages close
 ```
 
+## Captures from CI
+
+The `UI captures` workflow (#509) takes captures of the settings pages of a pull request in Chrome on
+`windows-latest`, for reviewers who cannot run them. It runs only on request, for a branch of this
+repository:
+
+```powershell
+gh workflow run ui-captures.yml -f pull_request=500 -f state=hdr -f 'click=Example 27'
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `pages` | `monitors` | Route IDs: `status`, `tiers`, `keepAwake`, `monitors`, `general`... |
+| `languages` | `en,fr` | Any language of the browser fixture, and its pseudo-languages where the branch has them |
+| `schemes`, `widths`, `text` | `light,dark`, `960`, `100` | Every combination gives one image, 40 at most |
+| `state` | `default` | One word for the file names. Required with `click`, `profile`, `scenario` or `expand=false` |
+| `click` | none | Texts to click first, in order, separated by <code>&#124;</code>. They are matched as displayed, so ask for one language at a time when they are translated. |
+| `expand` | `true` | Unfolds the expanders |
+| `profile`, `scenario` | none | `exploratory` for the pages of the preview, and a scenario of `src/scenario-catalogue.ts` whose adapter is `browser` |
+
+The images go to `pr-<number>/<commit>/chrome/` on `ui-screenshots`, with a manifest. They show the browser
+fixture with simulated data in Chrome. They help a visual review and do not replace the native captures that
+[AGENTS.md](AGENTS.md#visual-review-evidence) asks for.
+
+The first job runs the code of the pull request and can only read. The second one checks the files, scans them
+for machine-specific data and writes to `ui-screenshots`. A pull request that changes the workflow or its scripts
+runs both and publishes nothing.
+
 ## Live window check
 
 `scripts/live-window.playwright.js` drives the real debug window against the mock core over the
@@ -224,6 +252,7 @@ through `-GeometryTest`, against the native mock window:
 |---|---|---|
 | `toggle-switch.contract.playwright.js` (#199) | Switch, On/Off label box and switch inset in its card stay put across Off, busy, On and Off on Keep-awake and Status; EN, FR, 960 and 600 px, 100 % and 200 % text | `settings-pages.html?simulated=true` with `{"fixtureHooks":true}` to hold the write and measure the busy state |
 | `select-card.contract.playwright.js` (#200) | Card, heading, control slot and select bounds and the select's inset stay put across every option that keeps the window language (General language, Tiers away); same matrix | `settings-pages.html?simulated=true` (EN) and `?simulated=true&system=fr` with `{"locales":["fr"]}` |
+| `window-language.contract.playwright.js` | The window opens in the language of its Windows tag, an underscore included, and formats numbers with its region; a pseudo-language of RenderRail does not reach the English texts of a page in French | `settings-pages.html?simulated=true&system=fr_CA` |
 | `radio-expander.contract.playwright.js` | Tiers: selecting any preset leaves the RadioGroup, each option row and each radio input in place; the Custom-limits expander keeps its header and chevron in place across preset changes and across collapse/expand (the header losing one stroke of height when expanded is a declared exception); same matrix | `settings-pages.html?simulated=true` |
 | `number-input.contract.playwright.js` | Tiers custom limits: an invalid draft (out of range, not a number) moves and resizes nothing: not the header, any input or its cell; frames stay at least 32 px tall. The error line, header note and summary reserve their space (DESIGN.md rule 13) | `settings-pages.html?simulated=true` |
 | `dialog-nav.contract.playwright.js` | Navigation drawer (600 px): menu button at least 40 x 40, drawer inside the viewport, items 36 px tall, left-aligned, not overlapping. "Restore defaults" dialog at every width and text scale: inside the viewport, no overflow, buttons at least 32 px tall, not overlapping, same top edge | `settings-pages.html?simulated=true` |
@@ -236,6 +265,9 @@ through `-GeometryTest`, against the native mock window:
 | `harness-workbench.contract.playwright.js` (#323) | RenderRail workbench: hiding either panel, switching the tools theme and each overlay layer (grid, bounds, measure, all) leave the viewport size, the toolbar and the inspected application's navigation, page, heading and first card in place, at a fixed width and at the fill size. Layers are independent, all-off removes the overlay, the tools theme never reaches the preview, toolbar controls are named, and Escape leaves inspect mode from the chrome and from the preview. Saves review screenshots next to the report, including the French lab in its state matrix and its interactive view | `harness/index.html?lang=en` |
 | `harness-inspection.contract.playwright.js` (#324) | RenderRail inspection: turning inspect on, clicking a card in a list of settings cards, copying the context and turning inspect off leave the viewport and the application's navigation, page, heading and cards in place. The facts name the clicked card (component, version, its place among the visible cards, its title, its bounds, the contracts that locate it); an element outside every anchor reports none; "Copied" does not resize its button; the copied context has the documented shape and no machine data; Open in lab shows the same component and version, takes focus there, and the lab context has no command. Saves review screenshots | `harness/index.html?lang=en` |
 | `harness-showcase.contract.playwright.js` (#456) | RenderRail showcase: every lab entry opens on its state matrix (or, for a modal dialog, on the interactive view with the matrix switch disabled); every state is drawn in light and dark, no cell overlaps another, no component overflows its cell or the lab page, the dark column renders dark, and the guide names the components shown with no unresolved text. Picking an entry from the list goes back to its matrix, and switching between the matrix and the interactive view leaves the viewport and the toolbar in place. Saves review screenshots | `harness/index.html?lang=en` |
+| `right-to-left-pages.contract.playwright.js` (#486) | Each page of the exploratory window opens from right to left without overflow; the axis of the curve editor keeps its numbers outside the plot, and the arrow of a closed section points to its title | `settings-pages.html?simulated=true&profile=exploratory&system=ar-XB` |
+| `component-languages.contract.playwright.js` (#483) | Every catalogued component with text at 200 %, in each pseudo-language: no text is cut, crossed by another or left in English; in English, the layout from right to left is the reflection of the other one, and the monitor drawing keeps its sides. Known defects are listed with their issue in `contracts.mjs`: they are reported, and the run fails once one is fixed and still listed |
+| `script-fonts.contract.playwright.js` (#488) | The font that draws the text of each language is the Windows interface font of its script, and Latin letters beside it stay in Segoe UI. A font that the computer does not have is reported as unavailable |
 
 ### Invariant catalogue
 
@@ -251,17 +283,46 @@ in the snapshot).
 | `stable-inset` | Subject keeps its distance to each container edge across states |
 | `no-overflow` | No scrollable overflow beyond the client box |
 | `contained` | Subject stays inside the container's border box |
+| `mirrored` | With the same text, a right-to-left layout is the reflection, inside the container, of the first state (left to right). A drawing of physical space uses `stable-inset` instead |
 | `aligned` | Members share an edge or centre line (`edge`: left, right, top, bottom, center-x, center-y) |
 | `no-overlap` | No two members intersect (reports the overlap depth) |
 | `on-grid` | Insets from the container's padding box (or `from: 'border'`) are multiples of `grid` (4 px per DESIGN.md) |
 | `min-size` | Subject or every member is at least `width` and/or `height` (hit targets, collapsed controls) |
-| `focus-order` | Each stop of a measured Tab sequence is at or below the previous one, and to its right on the same row. `adapter.tabSequence(page, { start, scope })` records the sequence; pass it to `adapter.run({ sequences: { name: fn } })` and name it in `sequence` |
+| `focus-order` | Each stop of a measured Tab sequence is at or below the previous one, and after it on the same row (to its right, or to its left with `direction: 'rtl'`, one direction for all the states of a run). `adapter.tabSequence(page, { start, scope })` records the sequence; pass it to `adapter.run({ sequences: { name: fn } })` and name it in `sequence` |
 
 `settings-layout.contract.playwright.js` applies them to every settings page: cards share their left
 and right edges and never overlap, controls on the heading's row share their right edge, card
 headings sit on the 4 px grid, and Selects are at least 32 px tall. Cards whose control wraps under
 the heading are left out of the right-edge check (WinUI wraps by design). Browser fixture:
 `settings-pages.html?simulated=true`; native: `-GeometryTest` as above.
+
+### Languages and pseudo-languages
+
+`createLanguages` in `geometry/languages.mjs` (#483) holds what any host needs to check a language it does not have yet. A
+host declares its source language and its languages with `declareLanguages`; the direction comes from
+the script. The harness adds three pseudo-languages, each a function on the source text:
+
+| Tag | Shows |
+|---|---|
+| `en-XA` | Accented text between brackets, at least 40 % longer and twice as long for one or two words: cut or overflowing text |
+| `ar-XB` | The same letters from right to left |
+| `ja-XC` | Han, kana and Hangul without spaces: font fallback, line breaks and line height |
+
+`untranslated(text, data)` lists the words of a visible text that did not go through the
+pseudo-language: text written in code, or glued to a message. In `en-XA` it also finds two messages
+glued together. Names that come from the system are the host's `data`. The host formats numbers,
+dates and plurals with its source language; a formatted date or unit is `data` too. An access key
+stays a Latin letter in `ja-XC`. No pseudo-language is offered to users.
+
+`createLanguageChecks` in `geometry/language-checks.mjs` checks the regions of a page. `textDefects` finds text
+that is cut, crossed by another text or not translated, accessible names included. `mirroringDefects`
+compares the layouts of the same text in both directions: every element must be at the mirrored place,
+and what a drawing of physical space holds must keep its own. They see neither the text inside a native
+`select`, nor the direction of an icon, nor a character that no font has.
+
+PowerTamer declares its languages in `harness/languages.ts`: its catalogs, and the pseudo-languages made
+from the English one when a message is displayed. The workbench offers them for each view; `lab.html` and
+`primitives.html` take `?lang=<tag>`, and `settings-pages.html` takes `?system=<tag>`.
 
 ### Reading reports: digest and comparison
 
@@ -398,15 +459,15 @@ the RenderRail workbench (#323): a full-width toolbar of two fixed rows, a navig
 in its own frame, and a tools panel. It adds:
 
 - a component list that jumps to each section of the primitive preview (`harness/primitives.html`, the same preview as `/?preview=primitives`);
-- a lab ("Lab" view): every component in `src/components` (#456). Each lab entry opens on its **state matrix**: its named states side by side, in light and dark, in the toolbar's language and text size; a switch moves to the **interactive** view, where you toggle its properties and use it (a modal dialog has no matrix and opens in the interactive view). The **guide** beside it gives each component's purpose, when to use it, its accessibility, its versions (the shipped one marked) and what it is built from. The catalogue is `harness/component-catalogue.ts` (guide text in `ui-preview.ftl` as `preview-catalogue-<id>-*`), the lab entries and their states are `harness/lab-components.ts`, and `LabItem.svelte` renders them; `component-catalogue.test.mjs` fails when a component has no entry;
+- a lab ("Lab" view): every component in `src/components` (#456). Each lab entry opens on its **state matrix**: its named states side by side, in light and dark, in the preview's language and text size; a switch moves to the **interactive** view, where you toggle its properties and use it (a modal dialog has no matrix and opens in the interactive view). The **guide** beside it gives each component's purpose, when to use it, its accessibility, its versions (the shipped one marked) and what it is built from. The catalogue is `harness/component-catalogue.ts` (guide text in `ui-preview.ftl` as `preview-catalogue-<id>-*`), the lab entries and their states are `harness/lab-components.ts`, and `LabItem.svelte` renders them; `component-catalogue.test.mjs` fails when a component has no entry;
 - an "Application" view: the real settings pages on the simulated core (`scripts/fixtures/settings-pages.html`) in a named scenario you pick from a list. The fixture's address follows the open page (`?page=`), so an inspection records and reproduces that page; exploratory pages stay out of the address because they open only in an admitted session;
-- preview settings: language, preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
+- preview settings: language (the catalogs, then the pseudo-languages), preview theme (system, light, dark), viewport width (fill by default, or 320 to 1280 px)
   and height (600 to 1000 px, or fill) and text size (100, 150, 200 %), applied to the real components. The
   viewport always has an explicit size: the fill size is computed as if both panels were open, so showing
   or hiding a panel never resizes the render;
 - independent overlay layers: grid, container bounds and measure (hold Alt over the preview to measure an
   element). With every layer off the overlay leaves the inspected document;
-- a tools theme (system, light, dark) for the workbench only: it never changes the preview's theme;
+- a tools language and a tools theme (system, light, dark) for the workbench only: they never change the preview's;
 - an inspector (#324): switch on "Inspect element" and click an element in the preview. The tools panel
   shows where it was captured, its component (the nearest `data-ui-component` anchor, or none), version,
   which instance it is among the rendered components of the same kind with its name, the components

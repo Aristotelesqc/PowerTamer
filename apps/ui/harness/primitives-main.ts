@@ -4,15 +4,14 @@
 // Development only, like main.ts; built only by the RenderRail browser preview.
 import '../src/styles/index.css';
 import { mount } from 'svelte';
-import { setLocale } from '../src/i18n.svelte';
 import { applyTheme, cachedTheme } from '../src/theme';
 import PrimitivePreview from '../src/views/PrimitivePreview.svelte';
+import { catalogOf, languageOf, showLanguage } from './languages';
 
 if (!import.meta.env.DEV && !__PT_RENDERRAIL_SITE__) throw new Error('The primitive preview is development only');
 const target = document.getElementById('app');
 if (!target) throw new Error('Missing #app mount target');
-const locale = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'fr';
-document.documentElement.lang = locale;
+const language = languageOf(new URLSearchParams(location.search).get('lang'));
 await applyTheme(cachedTheme());
-setLocale(locale);
-mount(PrimitivePreview, { target, props: { locale } });
+showLanguage(language);
+mount(PrimitivePreview, { target, props: { locale: catalogOf(language), lang: language.tag } });

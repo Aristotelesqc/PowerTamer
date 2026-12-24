@@ -6,8 +6,6 @@ pub(crate) use powertamer_contracts::language::Catalog;
 use powertamer_contracts::language::CatalogFiles;
 #[cfg(windows)]
 pub use powertamer_contracts::language::windows_ui_language;
-#[cfg(any(windows, test))]
-use unic_langid::LanguageIdentifier;
 
 const CLI_HELP: &str = "cli-help";
 const CLI: CatalogFiles = catalog_files!("cli.ftl");
@@ -30,7 +28,7 @@ impl LocalePreference {
         Self(
             saved
                 .filter(|&tag| tag != "system")
-                .filter(|tag| tag.parse::<LanguageIdentifier>().is_ok())
+                .filter(|tag| Catalog::is_tag(tag))
                 .map(|tag| Catalog::or_english(Some(tag))),
         )
     }
@@ -560,6 +558,7 @@ mod tests {
             "tray-mock-status-launch-failed",
             "tray-mock-status-launch-timeout",
             "tray-mock-status-launch-unverified",
+            "tray-mock-status-launch-updating",
             "tray-mock-status-breakaway-limited",
         ];
 

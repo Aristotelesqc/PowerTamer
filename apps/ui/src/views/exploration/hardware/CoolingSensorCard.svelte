@@ -3,7 +3,7 @@
   import PopupMenu from '../../../components/PopupMenu.svelte';
   import Select from '../../../components/Select.svelte';
   import type { Reading } from '../../../exploration/scenarios';
-  import { formatNumber, t } from '../../../i18n.svelte';
+  import { amount, formatNumber, t } from '../../../i18n.svelte';
   import { celsius, readingText } from '../measurements';
   import CoolingIcons from './CoolingIcons.svelte';
   import {
@@ -119,7 +119,7 @@
     <span class="card-icon" aria-hidden="true">
       <CoolingIcons name={sensor.kind === 'time-avg' ? 'sensor-avg' : 'sensor-mix'} />
     </span>
-    <h3 class="card-title" title={displayName}>{displayName}</h3>
+    <h3 class="card-title" title={displayName}><bdi>{displayName}</bdi></h3>
     <div class="card-menu">
       <PopupMenu
         label={t('cooling-sensor-actions', { name: displayName })}
@@ -262,7 +262,7 @@
         class="core-strip"
         viewBox="0 0 160 32"
         role="img"
-        aria-label={t('cooling-aggregate-cores-label', { name: displayName, count: formatNumber(CORE_COUNT) })}
+        aria-label={t('cooling-aggregate-cores-label', { name: displayName, count: amount(CORE_COUNT) })}
       >
         {#each cores ?? [] as core, i (i)}
           {@const height = Math.max(1, ((clamp(core, 20, 100) - 20) / 80) * 30)}
@@ -280,7 +280,7 @@
     <ul class="member-list" aria-label={t('cooling-sensor-sources-list', { name: displayName })}>
       {#each memberInfos as member (member.id)}
         <li class="member-item">
-          <span class="member-name" title={member.name}>{member.name}</span>
+          <span class="member-name" dir="auto" title={member.name}>{member.name}</span>
           <span class="member-value u-tabular">
             {readingText(member.reading, (val) => celsius(Math.round(val * 10) / 10))}
           </span>
@@ -440,8 +440,11 @@
     line-height: var(--leading-caption);
   }
 
+  /* The name is cut at its own end (dir="auto") and stays at the start of the row. */
   .member-name {
+    justify-self: start;
     min-inline-size: 0;
+    max-inline-size: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

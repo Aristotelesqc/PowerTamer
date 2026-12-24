@@ -75,12 +75,32 @@ pub(crate) fn allow_any_foreground() {
 
 /// Focuses an already-open sibling `powertamer-ui.exe` window matching `target`, verifying its image path.
 pub(crate) fn try_focus_existing_window(target: &PipeTarget, expected_ui_exe: &Path) -> bool {
-    let Some(prop_name) = window_prop_name(target, windows_pipe::session_id()) else {
+    let Some((window, pid)) = window_prop_name(target, windows_pipe::session_id())
+        .and_then(|prop_name| find_window(&prop_name, expected_ui_exe))
+    else {
         return false;
     };
-    let Ok(expected_canonical) = expected_ui_exe.canonicalize() else {
-        return false;
-    };
+    // SAFETY: `window` is a visible top-level window verified by `enum_proc`.
+    unsafe {
+        AllowSetForegroundWindow(pid);
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+    }
+    true
+}
+
+/// Whether a window of `expected_ui_exe` is open for `target`, whichever process opened it.
+#[cfg(powertamer_mock)]
+pub(crate) fn window_is_open(target: &PipeTarget, expected_ui_exe: &Path) -> bool {
+    window_prop_name(target, windows_pipe::session_id())
+        .is_some_and(|prop_name| find_window(&prop_name, expected_ui_exe).is_some())
+}
+
+/// The visible window marked with `prop_name` that belongs to `expected_ui_exe`, and its process.
+fn find_window(prop_name: &[u16], expected_ui_exe: &Path) -> Option<(HWND, u32)> {
+    let expected_canonical = expected_ui_exe.canonicalize().ok()?;
     let mut search = SearchState {
         prop_name: prop_name.as_ptr(),
         expected_canonical: &expected_canonical,
@@ -89,20 +109,7 @@ pub(crate) fn try_focus_existing_window(target: &PipeTarget, expected_ui_exe: &P
     };
     // SAFETY: `enum_proc` reads `SearchState` synchronously during `EnumWindows`.
     unsafe { EnumWindows(Some(enum_proc), (&raw mut search) as LPARAM) };
-    if search.found.is_null() {
-        return false;
-    }
-    // SAFETY: `search.found` is a visible top-level window verified by `enum_proc`.
-    unsafe {
-        if search.found_pid != 0 {
-            AllowSetForegroundWindow(search.found_pid);
-        }
-        if IsIconic(search.found) != 0 {
-            ShowWindow(search.found, SW_RESTORE);
-        }
-        SetForegroundWindow(search.found);
-    }
-    true
+    (!search.found.is_null()).then_some((search.found, search.found_pid))
 }
 
 struct SearchState<'a> {
@@ -354,6 +361,14 @@ fn check_instance_mutex(mutex_name: &[u16]) -> MutexPresence {
     }
 }
 
+/// Whether a UI process for `target` holds its instance mutex, which it creates once it has its
+/// `update.lock` lease. A mutex this process may not open exists all the same.
+#[cfg(powertamer_mock)]
+pub(crate) fn ui_instance_exists(target: &PipeTarget) -> bool {
+    instance_mutex_name(target, windows_pipe::session_id())
+        .is_some_and(|name| !matches!(check_instance_mutex(&name), MutexPresence::Absent))
+}
+
 #[cfg_attr(test, allow(clippy::too_many_arguments))]
 fn close_ui_for_target(
     prop_name: &[u16],
@@ -575,6 +590,47 @@ mod tests {
 
     fn wide_nul(text: &str) -> Vec<u16> {
         OsStr::new(text).encode_wide().chain([0]).collect()
+    }
+
+    #[test]
+    fn a_marked_window_is_found_only_for_its_own_executable() {
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, RemovePropW, SetPropW, WS_POPUP, WS_VISIBLE,
+        };
+        let prop_name = wide_nul(&format!("PowerTamer.Test.UI.Find.{}", std::process::id()));
+        let class_name = wide_nul("Static");
+        let this_exe = std::env::current_exe().unwrap();
+        assert!(find_window(&prop_name, &this_exe).is_none());
+        // SAFETY: The names are nul-terminated; `Static` is a system class.
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                class_name.as_ptr(),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                1,
+                1,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        // SAFETY: `window` belongs to this thread and `prop_name` outlives the property.
+        unsafe { SetPropW(window, prop_name.as_ptr(), 1usize as HANDLE) };
+        let found = find_window(&prop_name, &this_exe);
+        let elsewhere = find_window(&prop_name, Path::new(r"C:\Windows\explorer.exe"));
+        // SAFETY: As above.
+        unsafe {
+            RemovePropW(window, prop_name.as_ptr());
+            DestroyWindow(window);
+        }
+        assert_eq!(found, Some((window, std::process::id())));
+        assert!(elsewhere.is_none());
     }
 
     #[test]

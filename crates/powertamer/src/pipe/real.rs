@@ -25,6 +25,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 
 pub(crate) use config::Config;
+#[cfg(test)]
+pub(crate) use config::SECTION_SCHEMA_VERSION;
 
 type Window = Arc<dyn SectionWindow>;
 

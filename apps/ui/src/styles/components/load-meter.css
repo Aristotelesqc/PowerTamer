@@ -6,6 +6,8 @@
 }
 
 .pt-load-meter-track {
+  /* A gauge fills from the left in every language. */
+  direction: ltr;
   grid-column: 1 / -1;
   inline-size: 100%;
   block-size: var(--space-1);

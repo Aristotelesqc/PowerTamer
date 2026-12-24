@@ -440,8 +440,9 @@ Use **Segoe UI Variable** optical families. Never set `font-size` on `html` or `
 
 ### Font Stacks
 
-- **Text optical family** (`caption`, `body`, `body-strong`): `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
-- **Display optical family** (`subtitle`, `title`): `"Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`
+- **Text optical family** (`caption`, `body`, `body-strong`): `"Segoe UI Variable Text", "Segoe UI"`, the script font, `system-ui, sans-serif`
+- **Display optical family** (`subtitle`, `title`): `"Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI"`, the script font, `system-ui, sans-serif`
+- **Script font** (`--font-script`): the Windows interface font of a script that Segoe UI does not have, chosen by the page's language: Microsoft YaHei UI (Simplified Chinese), Microsoft JhengHei UI (Traditional Chinese), Yu Gothic UI (Japanese), Malgun Gothic (Korean), Leelawadee UI (Thai, Lao, Khmer), Nirmala UI (Indic scripts). It comes after Segoe UI, so Latin names, numbers and units look the same in every language; punctuation that Segoe UI also has (“ ” … —) comes from it too. All ship with Windows 11. Where a font has no semibold, its bold is used.
 - **Shell symbols** (`--font-symbol`): locally installed `"Segoe Fluent Icons", "Segoe MDL2 Assets"`. Both Windows fonts map the shell's glyphs at the same code points.
 
 ### Type Ramp
@@ -750,6 +751,10 @@ in a trailing control slot.
 ### MenuFlyout (`.pt-menu`)
 
 - A native auto popover anchors to its trigger, `0.25rem` (`--space-1`) away on the block axis, and can flip to fit. It uses `--surface-picker-solid`, `--stroke-flyout`, `--shadow-flyout` and the overlay radius, as WinUI's MenuFlyout casts a ThemeShadow. Items use the narrow `MenuFlyoutItemThemePaddingNarrow` in `MenuFlyout_themeresources.xaml` (`11,4,11,5`), with wrapping labels, a checkmark slot for checkable groups and internal keyboard focus outlines.
+
+### Tray Menu
+
+- The owner chose that the tray menu matches the Windows 11 XAML menus (File Explorer, the taskbar) in material, corners, shadow, outline and motion. The core draws it, outside the main window and its tokens, so the values live in [ADR 0024](docs/adr/0024-tray-menu-composition.md) and are not copied here. Not implemented yet (#206).
 
 ### InfoBar (`.pt-infobar`)
 

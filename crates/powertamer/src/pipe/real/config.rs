@@ -60,6 +60,9 @@ impl std::fmt::Debug for Config {
 
 const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
 
+/// The format of every section file, `lighting.json` and `monitors-view.json` included.
+pub(crate) const SECTION_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
@@ -201,7 +204,7 @@ impl Config {
             }
         }
         let mut document: Document = serde_json::from_value(value).map_err(|_| invalid())?;
-        if document.schema_version != 1 {
+        if document.schema_version != SECTION_SCHEMA_VERSION {
             return Err(invalid());
         }
         if !document.settings.is_empty() {
@@ -259,7 +262,7 @@ impl Config {
             encode_general(&source, settings).map_err(AtomicReplaceError::BeforeReplace)?
         } else {
             serde_json::to_vec(&Document {
-                schema_version: 1,
+                schema_version: SECTION_SCHEMA_VERSION,
                 settings,
             })
             .map_err(|error| AtomicReplaceError::BeforeReplace(error.into()))?
@@ -309,7 +312,10 @@ fn encode_general(source: &[u8], settings: Values) -> io::Result<Vec<u8>> {
     use serde_json::value::{RawValue, to_raw_value};
     type Members = BTreeMap<String, Box<RawValue>>;
     let mut root: Members = if source.is_empty() {
-        BTreeMap::from([("schema_version".into(), to_raw_value(&1)?)])
+        BTreeMap::from([(
+            "schema_version".into(),
+            to_raw_value(&SECTION_SCHEMA_VERSION)?,
+        )])
     } else {
         serde_json::from_slice(source)?
     };

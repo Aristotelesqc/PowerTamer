@@ -7,6 +7,13 @@ use std::process::Command;
 
 const RELEASE_TAG: &str = "POWERTAMER_RELEASE_TAG";
 const BUILD_CHANNEL: &str = "POWERTAMER_BUILD_CHANNEL";
+/// The identity of a sealed source copy, which has no `.git` (ADR 0029 §2). `tools/pt-build`
+/// resolves it from Git and looks for the first name in a commit before it builds it.
+const SOURCE_INPUTS: [&str; 3] = [
+    "POWERTAMER_SOURCE_COMMIT",
+    "POWERTAMER_SOURCE_EPOCH",
+    "POWERTAMER_SOURCE_MERGES",
+];
 
 pub(super) fn resolve(
     root: &Path,
@@ -14,9 +21,22 @@ pub(super) fn resolve(
 ) -> (VersionIdentity, Option<GitIdentity>) {
     println!("cargo:rerun-if-env-changed={RELEASE_TAG}");
     println!("cargo:rerun-if-env-changed={BUILD_CHANNEL}");
+    for name in SOURCE_INPUTS {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    let source = GitIdentity::from_source_inputs(SOURCE_INPUTS.map(read_input))
+        .unwrap_or_else(|reason| panic!("Invalid PowerTamer source build: {reason}"));
     // A source archive inside another repository must not inherit that repository's identity.
     let dot_git = root.join(".git");
-    let git = if dot_git.exists() {
+    let sealed = source.is_some();
+    let git = if sealed {
+        if dot_git.exists() {
+            panic!(
+                "Invalid PowerTamer source build: an explicit identity is only for a source copy without .git"
+            );
+        }
+        source
+    } else if dot_git.exists() {
         if dot_git.is_file() {
             watch(&dot_git);
         }
@@ -39,6 +59,11 @@ pub(super) fn resolve(
         channel.as_deref(),
     )
     .unwrap_or_else(|reason| panic!("Invalid PowerTamer release build: {reason}"));
+
+    // A source build never passes for one that CI built or signed (ADR 0021 §2, ADR 0029 §5).
+    if sealed && version.channel != "local" {
+        panic!("Invalid PowerTamer source build: a source copy only builds the local channel");
+    }
 
     // An untagged stable check exercises the gate with local version provenance.
     if version.channel == "stable"

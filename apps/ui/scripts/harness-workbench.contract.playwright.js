@@ -7,7 +7,8 @@ async (page, { geometry, revision, command, artifactDir, site = false } = {}) =>
   // independent and all-off leaves nothing in the inspected document; the tools theme
   // never reaches the preview and the preview theme never reaches the chrome; every
   // toolbar control is reachable with Tab and exposes its name and state; Escape leaves
-  // inspect mode from the chrome and from the preview, also after the preview reloads.
+  // inspect mode from the chrome and from the preview, also after the preview reloads. Each
+  // pseudo-language (#483) reaches every view with its direction, and never the chrome.
   // With `artifactDir` (run-contracts.mjs passes its output directory) it also saves
   // screenshots of representative workbench states for review. With `site: true`
   // (run-contracts.mjs --site, #455) it runs on the built browser preview, which must
@@ -184,7 +185,7 @@ async (page, { geometry, revision, command, artifactDir, site = false } = {}) =>
 
     // The toolbar fits common desktop widths in both languages without scrolling.
     for (const language of ['en', 'fr']) {
-      await control('language').selectOption(language);
+      await control('tools-language').selectOption(language);
       for (const width of [1366, 1600, 1920]) {
         await page.setViewportSize({ width, height: 900 });
         const overflow = await toolbar.evaluate((bar) =>
@@ -192,7 +193,7 @@ async (page, { geometry, revision, command, artifactDir, site = false } = {}) =>
         expect(overflow <= 0, `toolbar fits ${width} px in ${language} (overflow ${overflow} px)`);
       }
     }
-    await control('language').selectOption('en');
+    await control('tools-language').selectOption('en');
     await page.setViewportSize({ width: 1600, height: 1000 });
     await control('mode-app').click();
     const firstScenario = (await scenarios.first().textContent()).trim();
@@ -206,7 +207,7 @@ async (page, { geometry, revision, command, artifactDir, site = false } = {}) =>
       ['button', { name: 'navigation panel', expanded: true }],
       ['button', { name: 'tools panel', expanded: true }],
       ['button', { name: 'Application', pressed: true }],
-      ...['Language', 'Theme', 'Width', 'Height', 'Text size', 'Tools theme'].map((name) => ['combobox', { name: new RegExp(`^${name}`) }]),
+      ...['Language', 'Theme', 'Width', 'Height', 'Text size', 'Tools language', 'Tools theme'].map((name) => ['combobox', { name: new RegExp(`^${name}`) }]),
       ...['Grid', 'Bounds', 'Measure', 'Inspect element'].map((name) => ['button', { name, pressed: false }]),
     ];
     for (const [role, options] of expected) {
@@ -278,6 +279,7 @@ async (page, { geometry, revision, command, artifactDir, site = false } = {}) =>
     await shot('application-dark-preview');
     await control('preview-theme').selectOption('system');
     await control('language').selectOption('fr');
+    await control('tools-language').selectOption('fr');
     await control('mode-lab').click();
     // The lab opens on the state matrix (#456): review it in French, then the controls.
     await preview.locator('table[data-lab-matrix]').waitFor();
@@ -287,6 +289,30 @@ async (page, { geometry, revision, command, artifactDir, site = false } = {}) =>
     await shot('lab-french-interactive');
     await page.setViewportSize({ width: 1366, height: 768 });
     await shot('lab-french-1366');
+
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await control('tools-language').selectOption('en');
+    const chromeText = () => toolbar.evaluate((node) => `${node.closest('[lang]').lang} ${getComputedStyle(node).direction} ${node.innerText}`);
+    for (const [mode, file] of [['lab', 'lab.html'], ['preview', 'primitives.html'], ['app', 'settings-pages.html']]) {
+      await control(`mode-${mode}`).click();
+      if (mode === 'lab') await control('lab-view-matrix').click();
+      await control('language').selectOption('en');
+      const chrome = await chromeText();
+      for (const [language, direction, letters] of [['en-XA', 'ltr', '\\[\\p{L}'], ['ar-XB', 'rtl', '\\u202e'], ['ja-XC', 'ltr', '\\p{Script=Han}']]) {
+        await control('language').selectOption(language);
+        // The text of the view itself, once its own document shows it.
+        const shown = await page.waitForFunction(([file, language, letters]) => {
+          const inside = document.querySelector('.rr-viewport iframe')?.contentDocument;
+          const url = inside?.location.href ?? '';
+          const text = inside?.querySelector('main')?.innerText ?? '';
+          return url.includes(file) && url.includes(language) && new RegExp(letters, 'u').test(text)
+            && `${inside.documentElement.lang} ${inside.documentElement.dir}`;
+        }, [file, language, letters], { timeout: 10000 }).then((handle) => handle.jsonValue(), () => 'no text of the pseudo-language');
+        expect(shown === `${language} ${direction}`, `${mode} view shows ${language} from ${direction} (${shown})`);
+        await shot(`${mode}-${language.toLowerCase()}`);
+      }
+      expect(await chromeText() === chrome, `${mode} view: a pseudo-language does not reach the chrome`);
+    }
   } catch (error) {
     failures.push(`workbench contract stopped: ${error?.message ?? String(error)}`);
   } finally {

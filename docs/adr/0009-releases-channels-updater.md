@@ -113,6 +113,23 @@ own process handle, and `update-tx.json` is removed only once its exit or the re
 is proven. The strict lock order has one non-blocking exception (ADR 0038 §4). Every other §3 rule
 stands.*
 
+*Partially superseded by [ADR 0044](0044-source-install-through-core.md#decision) (2026-12-24), for
+a source install only: a merged commit built by `pt-build`, asked for by a person through
+`install.ps1 -FromSource`. In §3, over an installed core with `developer_mode` on, the core may
+install such a package without the Minisign signature and the signed channel manifest checks, on a
+`local` build too, and without the comparison with the running version; it checks the package's own
+manifest, digests and commit instead. Every other §3 rule holds for it too: the hard safety gates
+and refusals of a user-confirmed install, the locks, the drain and the clean stop with restoration,
+the data version checks, `update-tx.json`, `.prev`, the known-good supervisor, the restricted first
+start and the rollback. Only once the clean stop has failed do the ordered steps of ADR 0044 §4
+apply. After them, the refusals for a failed restoration or a monitor command in flight no longer
+hold, and the live stream, monitor command and yielded-session gates can no longer be read; the
+other-session check is repeated under the exclusive lock. The `non_release_build` refusal is also
+waived for one confirmed revert from a source build to the signed build it replaced (ADR 0044 §5). A
+signed update, automatic or confirmed, keeps every §3 rule: it never accepts an unsigned package,
+never sends `WM_CLOSE` and never terminates the core. Automatic checks and installs stay off on
+`local`.*
+
 ## Decision
 
 ### 1. Versioning and build identity

@@ -6,7 +6,7 @@
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
-  import { catalogLanguages, formatNumber, t } from '../i18n.svelte';
+  import { amount, catalogLanguages, formatNumber, t } from '../i18n.svelte';
   import { languageName } from '../languages';
   import { canRebaseDraft, type PatchSetting, type SectionSnapshot } from '../section-client';
   import { readOnlyReason, reasonKey } from './section-presentation';
@@ -175,7 +175,7 @@
             {t('tiers-range', { min: formatNumber(bounded.min, bounded.unit), max: formatNumber(bounded.max, bounded.unit) })}
             {#if bounded.gap !== undefined}
               {t(bounded.unit === 'percent' ? 'tiers-exit-gap-points' : 'tiers-exit-gap',
-                { gap: formatNumber(bounded.gap) })}
+                { gap: amount(bounded.gap) })}
             {/if}
           </small>
         {:else if reason}

@@ -10,6 +10,7 @@ import { languages } from '../catalogs.mjs';
 import { createPlaywrightAdapter } from './adapter.mjs';
 import { composeRunCode } from './compose.mjs';
 import { createGeometryCore } from './core.mjs';
+import { createLanguages } from './languages.mjs';
 import { createOverlayController } from './overlay.mjs';
 
 const core = createGeometryCore();
@@ -29,8 +30,8 @@ function report(invariants, snapshots, environment = {}) {
   });
 }
 
-test('the core, adapter and overlay import nothing', () => {
-  for (const name of ['core.mjs', 'adapter.mjs', 'overlay.mjs']) {
+test('the factories that run in the browser import nothing', () => {
+  for (const name of ['core.mjs', 'adapter.mjs', 'overlay.mjs', 'languages.mjs', 'language-checks.mjs']) {
     const code = source(name).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.doesNotMatch(code, /^\s*import\b/m, `${name} has a static import`);
     assert.doesNotMatch(code, /\bimport\s*\(/, `${name} has a dynamic import`);
@@ -85,7 +86,7 @@ test('a production build contains no harness, gallery or overlay code', () => {
     assert.ok(emitted.length > 0);
     for (const entry of emitted) {
       const code = readFileSync(join(entry.parentPath, entry.name), 'utf8');
-      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|preview-catalogue-|preview-lab-|data-lab-matrix|lab-cell|harness\/Gallery|rr-workbench|--rr-|data-rr-|__renderrail|renderrail\.inspection-context/,
+      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|preview-catalogue-|preview-lab-|data-lab-matrix|lab-cell|harness\/Gallery|rr-workbench|--rr-|data-rr-|__renderrail|renderrail\.inspection-context|en-XA|ar-XB|ja-XC/,
         `${entry.name} contains harness code`);
     }
     assert.ok(!emitted.some((entry) => /^harness/.test(entry.name)), 'no harness page is emitted');
@@ -144,6 +145,7 @@ test('every workbench message exists in every preview catalog', () => {
   const gallery = source('../../harness/Gallery.svelte');
   const used = new Set(gallery.match(/preview-harness-[a-z-]*[a-z]/g));
   for (const theme of ['system', 'light', 'dark']) used.add(`preview-harness-theme-${theme}`);
+  for (const { tag } of createLanguages().PSEUDO_LANGUAGES) used.add(`preview-harness-pseudo-${tag.toLowerCase()}`);
   assert.ok(used.size > 20);
   for (const locale of languages) {
     const catalog = readFileSync(new URL(`../../../../locales/${locale}/ui-preview.ftl`, import.meta.url), 'utf8');
@@ -363,7 +365,7 @@ test('min-size flags a collapsed control and a too-small hit target', () => {
 
 test('the catalogue lists every kind and specs with unknown parameters are rejected', () => {
   assert.deepEqual(core.CATALOG.map(({ kind }) => kind),
-    ['stable-bounds', 'stable-inset', 'no-overflow', 'contained', 'aligned', 'no-overlap', 'on-grid', 'min-size', 'focus-order']);
+    ['stable-bounds', 'stable-inset', 'no-overflow', 'contained', 'mirrored', 'aligned', 'no-overlap', 'on-grid', 'min-size', 'focus-order']);
   for (const entry of core.CATALOG) assert.ok(entry.description.length > 20, entry.kind);
   const two = [snap('a', { s: box(0, 0, 1, 1) }), snap('b', { s: box(0, 0, 1, 1) })];
   assert.throws(() => core.evaluate({ id: 't', kind: 'stable-bounds', subject: 's', tolerence: 2 }, two),
