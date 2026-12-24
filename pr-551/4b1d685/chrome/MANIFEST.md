@@ -6,6 +6,8 @@ color, and fonts can differ from Windows 11. These images do not replace native 
 
 | Image | Page | State | Language | Scheme | Width | Text | View | Chrome |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [chrome-after-cooling-en-dark-960.png](chrome-after-cooling-en-dark-960.png) | cooling | after | en | dark | 960 px | 100 % | profile exploratory | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51686389277) |
+| [chrome-after-cooling-en-light-960.png](chrome-after-cooling-en-light-960.png) | cooling | after | en | light | 960 px | 100 % | profile exploratory | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51686389277) |
 | [chrome-after-general-en-dark-960.png](chrome-after-general-en-dark-960.png) | general | after | en | dark | 960 px | 100 % |  | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51686386891) |
 | [chrome-after-general-en-light-960.png](chrome-after-general-en-light-960.png) | general | after | en | light | 960 px | 100 % |  | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51686386891) |
 | [chrome-after-keepAwake-en-dark-960.png](chrome-after-keepAwake-en-dark-960.png) | keepAwake | after | en | dark | 960 px | 100 % |  | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51686386891) |
