@@ -113,6 +113,10 @@ export const CONTRACTS = [
     options: { known: [] }, tags: ['languages', 'layout', 'harness', 'windows-fonts'],
   },
   {
+    name: 'icons', host: 'icons.contract.playwright.js', url: 'harness/lab.html?lang=en',
+    tags: ['harness', 'icon'], anchors: ['icon'],
+  },
+  {
     name: 'script-fonts', host: 'script-fonts.contract.playwright.js', url: 'harness/primitives.html?lang=en',
     tags: ['languages', 'windows-only'],
   },
