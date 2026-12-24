@@ -1,8 +1,8 @@
 {
-  "pull_request": "500",
-  "state": "default",
-  "schemes": "dark",
-  "widths": "480,960",
-  "text": "100,200",
-  "languages": "fr"
+  "pull_request": "503",
+  "state": "rtl",
+  "pages": "status,cooling,monitors,general",
+  "profile": "exploratory",
+  "languages": "ar-XB",
+  "schemes": "light"
 }
