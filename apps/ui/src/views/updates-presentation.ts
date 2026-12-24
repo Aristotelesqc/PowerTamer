@@ -120,14 +120,13 @@ export function updatesStatus(context: UpdatesContext): { title: Message; detail
       const refusal = context.refusal_code;
       if (refusal && actionableRefusals.includes(refusal)) return { title, detail: { key: errorKey(refusal) } };
       if (!label) return { title };
-      if (refusal && !context.blocked_by.some((gate) => confirmedInstallGates.includes(gate))) {
-        return { title, detail: { key: 'general-updates-staged-refused', args: { label } } };
-      }
+      // Every mode waits for the user, until Automatic can install by itself (#514).
+      const held = context.blocked_by.some((gate) => confirmedInstallGates.includes(gate));
       return {
         title,
-        // Every mode waits for the user, until Automatic can install by itself (#514).
         detail: {
-          key: context.blocked_by.length ? 'general-updates-staged-blocked' : 'general-updates-staged-detail',
+          key: held ? 'general-updates-staged-blocked'
+            : refusal ? 'general-updates-staged-refused' : 'general-updates-staged-detail',
           args: { label },
         },
       };

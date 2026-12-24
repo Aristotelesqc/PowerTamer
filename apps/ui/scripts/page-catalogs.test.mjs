@@ -259,6 +259,8 @@ test('the updates status words every reported state and has every catalog', () =
   // Held by a safety check.
   assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }).detail.key,
     'general-updates-staged-blocked');
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['passive_yielded', 'journal'] }).detail.key,
+    'general-updates-staged-detail');
   // A refused install keeps the build staged and says why.
   const refused = (refusal_code, blocked_by = []) =>
     updatesStatus({ ...ready, phase: 'staged', target, refusal_code, blocked_by }).detail.key;

@@ -100,13 +100,13 @@ fn acquire_installed_shared_at(
     data: &Path,
     registry: &dyn install_env::UninstallRegistry,
 ) -> Result<Option<UpdateLease>, LockError> {
-    if install_env::registered_folder_of(exe, registry).is_none() {
+    let Some(root) = install_env::registered_folder_of(exe, registry) else {
         return Ok(None);
-    }
+    };
     // A junction at `updates\` or `update.lock` would put the lock somewhere nobody else looks.
     tx::check_under_root(data, &super::lock::update_lock_path(data)).map_err(io_error)?;
     let lease = UpdateLock::open(data).acquire_shared()?;
-    if tx::tx_path(data).try_exists().map_err(io_error)? {
+    if tx::tx_path(data).try_exists().map_err(io_error)? && may_hold_a_swap(&root, data) {
         return Err(LockError::Held);
     }
     Ok(Some(lease))
@@ -141,18 +141,27 @@ pub(crate) fn enter(
     if !is_current(&root.join("powertamer.exe")) {
         return Ok(None);
     }
-    let updatable = install_env::is_on_updates_volume(&root, &data);
-    enter_installed(&data, &root, updatable).map(Some)
+    enter_installed(&data, &root, may_hold_a_swap(&root, &data)).map(Some)
+}
+
+/// Whether a transaction left in `updates\` may be about this install folder. Only a proven other
+/// volume rules that out, since a swap is a rename (ADR 0034 §1).
+fn may_hold_a_swap(root: &Path, data: &Path) -> bool {
+    install_env::is_on_updates_volume(root, data).unwrap_or(true)
 }
 
 /// Takes the shared lease of an installed core, after repairing an interrupted swap.
 ///
-/// `updatable` is false for an install on another volume than `updates\`. It holds the lock like
-/// any other (ADR 0034 §1), but no swap can have run there: a transaction left in `updates\`
-/// belongs to another install folder, so it is neither repaired nor a reason not to start.
-fn enter_installed(data: &Path, root: &Path, updatable: bool) -> Result<UpdateLease, ExitCode> {
+/// An install on another volume than `updates\` holds the lock like any other (ADR 0034 §1). With
+/// `may_hold_a_swap` false, a transaction left there belongs to another install folder, so it is
+/// neither repaired nor a reason not to start.
+fn enter_installed(
+    data: &Path,
+    root: &Path,
+    may_hold_a_swap: bool,
+) -> Result<UpdateLease, ExitCode> {
     let lock = UpdateLock::open(data);
-    if !updatable {
+    if !may_hold_a_swap {
         return lock.acquire_shared().map_err(exit);
     }
     let mut retries_left = 3u32;
@@ -301,7 +310,7 @@ mod tests {
         std::fs::create_dir_all(record.parent().unwrap()).unwrap();
         std::fs::write(&record, b"{}").unwrap();
 
-        // An updatable install stops there: it must not run over a swap it cannot read.
+        // On the same volume, it must not run over a swap it cannot read.
         assert!(enter_installed(&data, &app, true).is_err());
         let lease = enter_installed(&data, &app, false).unwrap();
         assert_eq!(lock.acquire_exclusive().err(), Some(LockError::Held));
@@ -313,6 +322,17 @@ mod tests {
         drop(installer);
         std::fs::remove_file(&record).unwrap();
         assert!(enter_installed(&data, &app, true).is_ok());
+    }
+
+    #[test]
+    fn a_volume_that_cannot_be_read_never_hides_an_interrupted_swap() {
+        let fixture = Fixture::new();
+        let app = fixture.root.join("app");
+        assert!(may_hold_a_swap(&app, &fixture.data()));
+        // Nothing to compare with yet, as at a first start: treated like the same volume.
+        let missing = fixture.root.join("missing");
+        assert!(install_env::is_on_updates_volume(&app, &missing).is_err());
+        assert!(may_hold_a_swap(&app, &missing));
     }
 
     #[test]

@@ -105,8 +105,8 @@ request or installation is enabled. The isolated mock never contacts a release s
     download in the other modes).
   - `downloading` and `verifying`: the archive is being fetched, then its signature and hashes
     are checked.
-  - `staged`: the build is verified and staged, and waits for the user (Ask me), or for the hard
-    gates in `blocked_by` (Automatic). Installing it restarts the core.
+  - `staged`: the build is verified and staged, and waits for the user in every mode. Automatic
+    does not install by itself yet (#514). Installing it restarts the core.
   - `error`: the last step failed, with the reason in `error_code`.
 
   `target` describes the build being offered or staged (same shape as `installed`), `progress`
