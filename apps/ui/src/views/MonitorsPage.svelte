@@ -192,7 +192,7 @@
   {#if isTauri() && !simulated}
     <div class="windows-settings">
       <Button variant="subtle" onclick={() => void openDisplaySettings()}>
-        <span>{t('monitors-windows-settings')} <span aria-hidden="true">↗</span></span>
+        <span>{t('monitors-windows-settings')} <span class="outward" aria-hidden="true">↗</span></span>
       </Button>
     </div>
   {/if}
@@ -222,6 +222,14 @@
 
   .windows-settings {
     margin-block-start: var(--space-3);
+  }
+
+  .outward {
+    display: inline-block;
+
+    &:dir(rtl) {
+      scale: -1 1;
+    }
   }
 
   .monitor-header {

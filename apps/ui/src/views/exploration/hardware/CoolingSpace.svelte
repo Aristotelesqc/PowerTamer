@@ -1068,6 +1068,10 @@
     rotate: -90deg;
   }
 
+  .summary-chevron:dir(rtl) {
+    rotate: 90deg;
+  }
+
   .simulation-drawer[open] .summary-chevron {
     rotate: 0deg;
   }

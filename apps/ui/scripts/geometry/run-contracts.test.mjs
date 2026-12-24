@@ -29,6 +29,11 @@ test('a contract without page errors keeps its host verdict', () => {
   assert.equal(settleRun({ name: 'demo' }, { result: { status: 'fail', summary: ['FAIL x', 'PASS y'] } }).run.summary.length, 1);
 });
 
+test('a green run still shows the known defects it accepts, and nothing else', () => {
+  const { run } = settleRun({ name: 'demo' }, { result: { status: 'pass', summary: ['KNOWN x (known, #1)', 'PASS y'] } });
+  assert.deepEqual([run.status, run.summary], ['pass', ['KNOWN x (known, #1)']]);
+});
+
 test('a contract that throws keeps the reports it measured before the error', () => {
   const error = Object.assign(new Error('go() timed out'), { reports: [measured('before'), measured('also-before')] });
   const { run, reports } = settleRun({ name: 'demo' }, { error });

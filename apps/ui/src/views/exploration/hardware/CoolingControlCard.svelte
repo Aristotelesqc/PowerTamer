@@ -533,6 +533,10 @@
     rotate: -90deg;
   }
 
+  .tuning-chevron:dir(rtl) {
+    rotate: 90deg;
+  }
+
   .tuning-details[open] .tuning-chevron {
     rotate: 0deg;
   }
