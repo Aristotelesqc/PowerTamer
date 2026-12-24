@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { cssTimeMs } from '../css-time';
+  import type { IconName } from '../icons';
+  import Icon from './Icon.svelte';
 
   interface Item {
     id: string;
@@ -11,7 +12,7 @@
     group?: string;
     /** Short tag after the label, for example to mark exploratory destinations. */
     badge?: string;
-    icon?: Snippet | string;
+    icon?: IconName;
   }
 
   interface Props {
@@ -133,9 +134,7 @@
           onclick={() => onSelect(item.id)}
         >
           {#if item.icon}
-            <span class={['pt-nav-icon', typeof item.icon === 'string' && 'pt-nav-glyph']} aria-hidden="true">
-              {#if typeof item.icon === 'string'}{item.icon}{:else}{@render item.icon()}{/if}
-            </span>
+            <span class="pt-nav-icon"><Icon name={item.icon} /></span>
           {/if}
           {item.label}{#if item.badge}<small class="pt-nav-badge">{item.badge}</small>{/if}
         </button>

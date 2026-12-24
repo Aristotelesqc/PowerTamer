@@ -20,14 +20,14 @@ const drawings = {
   'src/views/exploration/hardware/CoolingCurveEditor.svelte': 1,
   'src/views/exploration/hardware/CoolingSensorCard.svelte': 1,
 };
-const iconLists = new Set(['src/styles/icons.css', 'src/styles/exploratory-icons.css']);
+const iconList = 'src/styles/exploratory-icons.css';
 const aliasLayers = { 'pt-exploratory-icons-style': 'base' };
 
 function inspectMarkup(node, requireRule) {
   if (!node || typeof node !== 'object') return;
   if (node.type === 'StyleDirective') {
     requireRule(/^--[a-z][\w-]*$/.test(node.name), 'style directives must set custom properties');
-    requireRule(!/\burl\(/i.test(JSON.stringify(node.value)), 'images belong in the icon lists of src/styles');
+    requireRule(!/\burl\(/i.test(JSON.stringify(node.value)), 'images belong in the icon list of src/styles');
   }
   if (node.type === 'Attribute' && node.name === 'style') {
     const value = Array.isArray(node.value) && node.value.every(({ type }) => type === 'Text')
@@ -37,7 +37,7 @@ function inspectMarkup(node, requireRule) {
       /^\s*--[a-z][\w-]*\s*:[^;]+(?:;\s*--[a-z][\w-]*\s*:[^;]+)*;?\s*$/.test(value),
       'inline style must contain only custom property declarations',
     );
-    requireRule(!/\burl\(/i.test(value), 'images belong in the icon lists of src/styles');
+    requireRule(!/\burl\(/i.test(value), 'images belong in the icon list of src/styles');
   }
   for (const child of Object.values(node)) inspectMarkup(child, requireRule);
 }
@@ -97,7 +97,7 @@ function inspectCss(nodes, source, file, requireRule) {
       } else if (node.type === 'Declaration') {
         const property = node.property.toLowerCase();
         requireRule(!context.root || !/^font(?:-size)?$/.test(property), 'keep the root font size at the browser default');
-        requireRule(iconLists.has(file) || !/\burl\(/i.test(node.value), 'images belong in the icon lists of src/styles');
+        requireRule(file === iconList || !/\burl\(/i.test(node.value), 'images belong in the icon list of src/styles');
         if (utilityFile) {
           const hiddenBorder = context.srOnly && property === 'border' && /^0(?:\s*!important)?\s*$/i.test(node.value);
           requireRule(hiddenBorder || utilityProperties.test(property), `utility property ${property} must serve layout, access, or typography`);

@@ -1,12 +1,12 @@
 import type { Component } from 'svelte';
+import type { IconName } from './icons';
 import type { SectionSnapshot, SettingsPage } from './section-client';
 
 export interface RouteView {
   id: string;
   /** Message id of the page title. */
   title: string;
-  /** Segoe Fluent Icons glyph. */
-  icon: string;
+  icon: IconName;
   /** Message id of the navigation heading, if the route sits in a group. */
   group?: string;
   kind: 'integrated' | 'exploratory';
@@ -18,13 +18,13 @@ export interface RouteView {
 // with no integrated item has no heading.
 const automation = 'ui-nav-group-automation';
 const hardware = 'ui-nav-group-hardware';
-const integrated: Record<SettingsPage, { title: string; icon: string; group?: string }> = {
-  status: { title: 'ui-nav-home', icon: '' }, // Info
-  tiers: { title: 'tiers-title', icon: '', group: automation }, // PowerButton
-  keepAwake: { title: 'keep-awake-title', icon: '\uEC32', group: automation }, // Cafe
-  monitors: { title: 'ui-nav-monitors', icon: '\uE7F4', group: hardware }, // TVMonitor
-  lighting: { title: 'lighting-title', icon: '\uE82F', group: hardware }, // Lightbulb
-  general: { title: 'ui-nav-settings', icon: '' }, // Settings
+const integrated: Record<SettingsPage, { title: string; icon: IconName; group?: string }> = {
+  status: { title: 'ui-nav-home', icon: 'info-outline' },
+  tiers: { title: 'tiers-title', icon: 'power', group: automation },
+  keepAwake: { title: 'keep-awake-title', icon: 'cup', group: automation },
+  monitors: { title: 'ui-nav-monitors', icon: 'monitor', group: hardware },
+  lighting: { title: 'lighting-title', icon: 'lightbulb', group: hardware },
+  general: { title: 'ui-nav-settings', icon: 'settings' },
 };
 
 export const integratedRoutes: readonly RouteView[] = (Object.keys(integrated) as SettingsPage[]).map(
@@ -34,7 +34,7 @@ export const integratedRoutes: readonly RouteView[] = (Object.keys(integrated) a
 /** One entry of the exploratory navigation tree, in display order. */
 export type TreeEntry =
   | { kind: 'integrated'; id: SettingsPage; group?: string; title?: string }
-  | { kind: 'exploratory'; id: string; title: string; icon: string; group?: string; parent?: 'general' };
+  | { kind: 'exploratory'; id: string; title: string; icon: IconName; group?: string; parent?: 'general' };
 
 /** Loaded only for the exploratory mock profile, from a module that `stable` builds do not contain. */
 export interface ExplorationModule {

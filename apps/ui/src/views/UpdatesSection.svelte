@@ -1,6 +1,7 @@
 <script lang="ts">
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
+  import Icon from '../components/Icon.svelte';
   import RadioGroup from '../components/RadioGroup.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import { formatNumber, formatUtcDate, t } from '../i18n.svelte';
@@ -66,7 +67,7 @@
 
 <div class="status" data-update-phase={context.unavailable_reason === null ? context.phase : 'unavailable'}>
   <SettingsCard title={format(status.title)} description={detail || undefined}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE895;</span>{/snippet}
+    {#snippet icon()}<Icon name="sync" />{/snippet}
     {#snippet children(_, descriptionId)}
       {#if context.unavailable_reason === null}
         <div class="actions">

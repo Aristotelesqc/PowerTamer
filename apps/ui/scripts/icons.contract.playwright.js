@@ -1,6 +1,8 @@
 async (page, { artifactDir } = {}) => {
-  // The shared icons (#537). Under the window's rule for images, each icon draws the same picture
-  // as its SVG placed in the page, at the sizes in use and at 100, 150 and 200 % display scale.
+  // The shared icons (#537). Each symbol is drawn by the Windows font, on a host that has it. Under
+  // the window's rule for images, each drawing gives the same picture as its SVG placed in the page,
+  // at the size in use and at 100, 150 and 200 % display scale. From right to left, the icons that
+  // show a direction are mirrored, and only those.
   // In each component that shows one, the icon has the size of its slot and the color of the text
   // around it, also under the pointer, disabled and in high contrast. With `artifactDir` it saves
   // screenshots.
@@ -23,23 +25,50 @@ async (page, { artifactDir } = {}) => {
     await page.locator(view === 'matrix' ? `table[data-lab-matrix="${component}"]` : 'main[data-lab-view="interactive"] > *').first().waitFor();
   }
 
-  // 1. The drawings.
-  const names = await page.evaluate(async () => {
-    const { ICONS, EXPLORATORY_ICONS } = await import('/src/icons.ts');
-    return [...ICONS, ...EXPLORATORY_ICONS];
+  // 1. The symbols and the drawings.
+  const { symbols, names, directional } = await page.evaluate(async () => {
+    const { SYMBOLS, EXPLORATORY_SYMBOLS, EXPLORATORY_DRAWINGS, DIRECTIONAL_ICONS } = await import('/src/icons.ts');
+    return { symbols: { ...SYMBOLS, ...EXPLORATORY_SYMBOLS }, names: [...EXPLORATORY_DRAWINGS], directional: [...DIRECTIONAL_ICONS] };
   });
+  const all = [...Object.keys(symbols), ...names];
   await show('Icon', 'interactive', { name: 'all', size: 20 });
-  const shown = await page.locator(icon).evaluateAll((nodes) => nodes.map((node) => node.style.getPropertyValue('--icon')));
-  expect(JSON.stringify(shown) === JSON.stringify(names.map((name) => `var(--icon-${name})`)), `the lab shows the ${names.length} icons`);
+  const shown = await page.locator(`[data-lab-icon] ${icon}`).evaluateAll((nodes) => nodes.map((node) => node.textContent || node.style.getPropertyValue('--icon')));
+  expect(JSON.stringify(shown) === JSON.stringify([...Object.values(symbols), ...names.map((name) => `var(--icon-${name})`)]), `the lab shows the ${all.length} icons`);
 
   const session = await page.context().newCDPSession(page);
+  await session.send('DOM.enable');
+  await session.send('CSS.enable');
+  const { root } = await session.send('DOM.getDocument');
+  const { nodeIds } = await session.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '[data-lab-icon] .pt-symbol > span' });
+  const fonts = new Set();
+  for (const nodeId of nodeIds) {
+    const { fonts: used } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
+    fonts.add(used.map(({ familyName }) => familyName).join(' + ') || 'none');
+  }
+  const layers = Object.values(symbols).join('').length;
+  if ([...fonts].some((family) => family === 'Segoe Fluent Icons')) {
+    expect(nodeIds.length === layers && fonts.size === 1, `the ${layers} characters are drawn by ${[...fonts].join(', ')}`);
+  } else notes.push(`this host has no Segoe Fluent Icons (${[...fonts].join(', ')}): the symbols are not judged here`);
+
+  for (const dir of ['ltr', 'rtl']) {
+    const mirrored = await page.evaluate((dir) => {
+      const before = document.documentElement.dir;
+      document.documentElement.dir = dir;
+      const found = [...document.querySelectorAll('[data-lab-icon]')].filter((item) => getComputedStyle(item.querySelector('[data-ui-component="icon"]')).scale === '-1 1')
+        .map((item) => item.dataset.labIcon);
+      document.documentElement.dir = before;
+      return found;
+    }, dir);
+    const wanted = dir === 'rtl' ? directional : [];
+    expect(JSON.stringify(mirrored.toSorted()) === JSON.stringify(wanted.toSorted()), `${dir}: mirrored icons: ${mirrored.join(', ') || 'none'}`);
+  }
+
   // Only the sizes in use count: at some others the browser smooths the edges of a mask and of an
-  // inline SVG differently (the chevron at 20 px and 150 %, by 73 of 255 on its edge pixels).
+  // inline SVG differently.
   const SIZES = {
-    'chevron-down': [12], checkmark: [12], dismiss: [16, 24], info: [16], success: [16], caution: [16], critical: [16],
-    monitor: [16, 20], fan: [20], 'curve-graph': [16, 20], 'curve-mix': [20], 'sensor-mix': [20], 'sensor-average': [20], help: [14],
+    fan: [20], 'curve-graph': [16, 20], 'curve-mix': [20], 'sensor-mix': [20], 'sensor-average': [20],
   };
-  expect(JSON.stringify(Object.keys(SIZES).toSorted()) === JSON.stringify(names.toSorted()), 'every icon has its sizes');
+  expect(JSON.stringify(Object.keys(SIZES).toSorted()) === JSON.stringify(names.toSorted()), 'every drawing has its sizes');
   const sizes = [...new Set(Object.values(SIZES).flat())].toSorted((a, b) => a - b);
   const inUse = (name, size) => SIZES[name]?.includes(size);
   const CELL = 40;
@@ -117,6 +146,7 @@ async (page, { artifactDir } = {}) => {
     Disclosure: { '.pt-disclosure-chevron': 12 },
     SettingsExpander: { '.pt-expander-chevron': 12, '.pt-expander-icon': 20 },
     PopupMenu: { '.pt-menu-chevron': 12 },
+    NumberInput: { '.pt-number-chevron': 12 },
     InfoBar: { '.pt-infobar-icon': 16 },
     NavigationView: { '.pt-nav-icon': 16 },
     SettingsCard: { '.pt-card-icon': 20, '.pt-card-v2-icon': 20 },
@@ -124,15 +154,29 @@ async (page, { artifactDir } = {}) => {
   const measure = async (scope, slot, size, line) => {
     const boxes = await page.locator(`${scope} ${slot} > ${icon}`).evaluateAll((nodes) => nodes.map((node) => {
       const { width, height } = node.getBoundingClientRect();
-      return `${width} × ${height}`;
+      // A character is as large as its slot, and centered in it.
+      const layers = [...node.children].map((layer) => {
+        const box = layer.getBoundingClientRect();
+        const off = Math.max(Math.abs(box.x + box.width / 2 - (node.getBoundingClientRect().x + width / 2)), Math.abs(box.y + box.height / 2 - (node.getBoundingClientRect().y + height / 2)));
+        return `${getComputedStyle(layer).fontSize}${off > 0.5 ? ` off by ${off}` : ''}`;
+      });
+      return [`${width} × ${height}`, ...layers].join(', ');
     }));
-    const wrong = [...new Set(boxes)].filter((box) => box !== `${size} × ${size}`);
+    const wrong = [...new Set(boxes)].filter((box) => box.split(', ').some((part, index) => part !== (index ? `${size}px` : `${size} × ${size}`)));
     expect(boxes.length > 0 && wrong.length === 0, `${line} ${slot}: ${boxes.length} icon(s) of ${size} px${wrong.length ? `, except ${wrong.join('; ')}` : ''}`);
   };
   const gaps = (scope) => page.locator(`${scope} ${icon}:visible`).evaluateAll((nodes) => ({
     count: nodes.length,
-    wrong: nodes.map((node) => ({ icon: getComputedStyle(node).backgroundColor, text: getComputedStyle(node.parentElement).color }))
-      .filter(({ icon, text }) => icon !== text).map(({ icon, text }) => `${icon} beside ${text}`),
+    wrong: nodes.flatMap((node) => {
+      const text = getComputedStyle(node.parentElement).color;
+      const [first, second] = node.children;
+      const own = first ? getComputedStyle(first).color : getComputedStyle(node).backgroundColor;
+      return [
+        ...(own === text ? [] : [`${own} beside ${text}`]),
+        // The symbol on a severity circle has to stand out from the circle.
+        ...(second && getComputedStyle(second).color === own ? [`${own} on itself`] : []),
+      ];
+    }),
   }));
   // A control fades from one color to the next: the colors are read once it has settled.
   const settle = () => page.evaluate(async () => {

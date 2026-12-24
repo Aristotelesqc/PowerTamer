@@ -1,4 +1,4 @@
-import { EXPLORATORY_ICONS, ICONS } from '../src/icons.ts';
+import { ICON_NAMES } from './icon-names.ts';
 
 // What the lab can drive: each real component with the properties and states worth
 // exploring. A control is a boolean, an enumeration or a number; the lab renders the
@@ -185,7 +185,7 @@ export const LAB_COMPONENTS: readonly LabComponent[] = [
     id: 'Icon',
     anchors: ['icon'],
     controls: [
-      { name: 'name', type: 'enum', options: ['all', ...ICONS, ...EXPLORATORY_ICONS], value: 'all' },
+      { name: 'name', type: 'enum', options: ['all', ...ICON_NAMES], value: 'all' },
       { name: 'size', type: 'number', min: 12, max: 48, value: 20 },
     ],
     states: [{ id: 'size-12', props: { size: 12 } }, { id: 'size-16', props: { size: 16 } }, { id: 'size-20', props: {} }, { id: 'size-32', props: { size: 32 } }],

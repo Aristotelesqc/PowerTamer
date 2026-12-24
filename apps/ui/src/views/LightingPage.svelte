@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Button from '../components/Button.svelte';
+  import Icon from '../components/Icon.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
@@ -148,7 +149,7 @@
 
 <h2>{t('lighting-group-rules')}</h2>
 <SettingsCard title={t('lighting-enable')} description={t('lighting-enable-description')}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE82F;</span>{/snippet}
+  {#snippet icon()}<Icon name="lightbulb" />{/snippet}
   {#snippet children(titleId, descriptionId)}
     <ToggleSwitch checked={enabled} {busy} labelledBy={titleId} describedBy={descriptionId}
       onLabel={t('ui-on')} offLabel={t('ui-off')} disabled={unavailable || (!enabled && base === none)}

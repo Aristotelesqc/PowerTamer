@@ -6,6 +6,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import { cssTimeMs } from '../css-time';
   import Button from '../components/Button.svelte';
+  import Icon from '../components/Icon.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
   import { setLocale, t } from '../i18n.svelte';
@@ -287,7 +288,7 @@
 </script>
 
 {#snippet hamburger()}
-  <span class="pt-nav-icon pt-nav-glyph" aria-hidden="true">&#xE700;</span>
+  <span class="pt-nav-icon"><Icon name="navigation" /></span>
 {/snippet}
 
 {#snippet simulatedNotice()}
