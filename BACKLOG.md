@@ -720,7 +720,7 @@ Open pull requests that name no issue (`Closes #N`, `Refs #N`) and give no `No i
 Open pull requests that say `No issue:`:
 
 - [#429](https://github.com/Aristotelesqc/PowerTamer/pull/429) ci(docs): add Mermaid v13 auto-scanner and light/dark SVG renderer (draft)
-- [#518](https://github.com/Aristotelesqc/PowerTamer/pull/518) Propose the backlog corrections found by the ADR audit (draft)
+- [#518](https://github.com/Aristotelesqc/PowerTamer/pull/518) Propose the backlog corrections found by the ADR audit
 
 ## Anomalies
 
