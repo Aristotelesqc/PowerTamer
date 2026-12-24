@@ -20,16 +20,30 @@ pub struct SessionFileEntry {
     pub is_temp: bool,
 }
 
+/// A journal set aside because it could not be read (ADR 0005 §3). Never replayed; it stays as
+/// evidence until the user discards it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetAsideFile {
+    pub path: PathBuf,
+    /// `None` for the journal of an unknown session.
+    pub session_id: Option<u32>,
+}
+
 /// Filesystem abstraction enabling deterministic journal durability and failure-injection tests.
 pub trait JournalFs: Send + Sync {
     /// Ensures the journal directory exists.
     fn ensure_dir(&self, dir: &Path) -> io::Result<()>;
 
     /// Reads a file to UTF-8 string, returning `Ok(None)` if it does not exist.
+    ///
+    /// A file that is not valid UTF-8 is an `InvalidData` error with no OS error code.
     fn read_to_string(&self, path: &Path) -> io::Result<Option<String>>;
 
     /// Lists `session-*.json` and `session-*.json.tmp` files inside `dir`.
     fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>>;
+
+    /// Lists the journals set aside inside `dir`, whichever run set them aside.
+    fn list_set_aside_files(&self, dir: &Path) -> io::Result<Vec<SetAsideFile>>;
 
     /// Writes `contents` to `tmp`, flushes to disk, and atomically replaces `target`.
     fn write_atomic_replace(&self, target: &Path, tmp: &Path, contents: &[u8]) -> io::Result<()>;
@@ -59,20 +73,11 @@ impl JournalFs for RealJournalFs {
     }
 
     fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>> {
-        let mut out = Vec::new();
-        let entries = match std::fs::read_dir(dir) {
-            Ok(iter) => iter,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(out),
-            Err(err) => return Err(err),
-        };
-        for item in entries {
-            let entry = item?;
-            let file_name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(parsed) = parse_session_filename(&file_name, entry.path()) {
-                out.push(parsed);
-            }
-        }
-        Ok(out)
+        list_files(dir, parse_session_filename)
+    }
+
+    fn list_set_aside_files(&self, dir: &Path) -> io::Result<Vec<SetAsideFile>> {
+        list_files(dir, parse_set_aside_filename)
     }
 
     fn write_atomic_replace(&self, target: &Path, tmp: &Path, contents: &[u8]) -> io::Result<()> {
@@ -90,6 +95,20 @@ impl JournalFs for RealJournalFs {
             Err(err) => Err(err),
         }
     }
+}
+
+fn list_files<T>(dir: &Path, parse: impl Fn(&str, PathBuf) -> Option<T>) -> io::Result<Vec<T>> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(iter) => iter,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(out),
+        Err(err) => return Err(err),
+    };
+    for item in entries {
+        let entry = item?;
+        out.extend(parse(&entry.file_name().to_string_lossy(), entry.path()));
+    }
+    Ok(out)
 }
 
 pub(crate) fn parse_session_filename(file_name: &str, path: PathBuf) -> Option<SessionFileEntry> {
@@ -120,6 +139,27 @@ pub(crate) fn parse_session_filename(file_name: &str, path: PathBuf) -> Option<S
         session_id: Some(id),
         is_unknown_session: false,
         is_temp,
+    })
+}
+
+/// Recognizes exactly the names that [`quarantine_path_for`] gives to a session journal.
+fn parse_set_aside_filename(file_name: &str, path: PathBuf) -> Option<SetAsideFile> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let end = file_name.find(".json.")? + ".json".len();
+    let journal = parse_session_filename(&file_name[..end], PathBuf::new())?;
+    let suffix = &file_name[end + 1..];
+    let time = match suffix.strip_prefix("corrupt-") {
+        Some(time) => time,
+        None => {
+            let (version, time) = suffix.strip_prefix("unsupported-v")?.split_once('-')?;
+            digits(version).then_some(time)?
+        }
+    };
+    // `now_utc_compact`: 20241231T235959Z.
+    let (day, clock) = time.strip_suffix('Z')?.split_once('T')?;
+    (day.len() == 8 && digits(day) && clock.len() == 6 && digits(clock)).then_some(SetAsideFile {
+        path,
+        session_id: journal.session_id,
     })
 }
 
@@ -328,7 +368,7 @@ impl JournalWriter {
         let mut entries = Vec::new();
         let mut degraded = false;
 
-        match fs.read_to_string(&path) {
+        match read_journal(&*fs, &path) {
             Ok(None) => {
                 if let Err(err) = persist_entries(&*fs, &path, &tmp_path, &entries) {
                     logger.error(
@@ -341,7 +381,7 @@ impl JournalWriter {
                     degraded = true;
                 }
             }
-            Ok(Some(text)) => match parse_journal(&text) {
+            Ok(Some(parsed)) => match parsed {
                 Ok(parsed) => {
                     entries = parsed.entries;
                 }
@@ -404,7 +444,7 @@ impl JournalWriter {
         }
 
         // Remove any leftover orphan .tmp file for this session.
-        if let Ok(Some(_)) = fs.read_to_string(&tmp_path) {
+        if matches!(read_journal(&*fs, &tmp_path), Ok(Some(_))) {
             match fs.remove_file_if_exists(&tmp_path) {
                 Ok(()) => logger.warn("orphan_temp_removed", &[]),
                 Err(err) => {
@@ -844,6 +884,23 @@ impl JournalWriter {
     }
 }
 
+/// Reads and parses the journal at `path`, or returns `Ok(None)` if there is none.
+///
+/// Bytes that are not text make a corrupt journal, to set aside like any other. `Err` is a file that
+/// could not be read at all, so nothing is known about its content.
+pub(crate) fn read_journal(
+    fs: &dyn JournalFs,
+    path: &Path,
+) -> io::Result<Option<Result<JournalFile, CodecError>>> {
+    match fs.read_to_string(path) {
+        Ok(text) => Ok(text.map(|text| parse_journal(&text))),
+        Err(err) if err.kind() == io::ErrorKind::InvalidData && err.raw_os_error().is_none() => {
+            Ok(Some(Err(CodecError::Corrupt("not_utf8"))))
+        }
+        Err(err) => Err(err),
+    }
+}
+
 pub(crate) fn temp_path_for(path: &Path) -> PathBuf {
     let mut os = path.as_os_str().to_os_string();
     os.push(".tmp");
@@ -884,7 +941,9 @@ fn persist_entries(
 /// Deterministic in-memory filesystem fake for journal failure-injection tests.
 #[cfg(test)]
 pub mod test_support {
-    use super::{JournalFs, SessionFileEntry, parse_session_filename};
+    use super::{
+        JournalFs, SessionFileEntry, SetAsideFile, parse_session_filename, parse_set_aside_filename,
+    };
     use std::collections::{HashMap, VecDeque};
     use std::io;
     use std::path::{Path, PathBuf};
@@ -897,6 +956,9 @@ pub mod test_support {
         fail_all_writes: bool,
         fail_quarantine: bool,
         fail_reads: bool,
+        fail_session_list: bool,
+        fail_set_aside_list: bool,
+        fail_removals: bool,
         ops: Vec<String>,
     }
 
@@ -914,11 +976,16 @@ pub mod test_support {
 
         /// Seeds a file at `path` with UTF-8 `contents`.
         pub fn seed_file(&self, path: &Path, contents: &str) {
+            self.seed_bytes(path, contents.as_bytes());
+        }
+
+        /// Seeds a file at `path` with any bytes.
+        pub fn seed_bytes(&self, path: &Path, contents: &[u8]) {
             self.state
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .files
-                .insert(path.to_path_buf(), contents.as_bytes().to_vec());
+                .insert(path.to_path_buf(), contents.to_vec());
         }
 
         /// Reads a file from the in-memory filesystem as UTF-8.
@@ -966,6 +1033,38 @@ pub mod test_support {
                 .fail_quarantine = fail;
         }
 
+        /// Forces all reads to fail, as without access to the file.
+        pub fn set_fail_reads(&self, fail: bool) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .fail_reads = fail;
+        }
+
+        /// Forces listing the session journals to fail, as in a folder that cannot be listed.
+        pub fn set_fail_session_list(&self, fail: bool) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .fail_session_list = fail;
+        }
+
+        /// Forces listing the files set aside to fail.
+        pub fn set_fail_set_aside_list(&self, fail: bool) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .fail_set_aside_list = fail;
+        }
+
+        /// Forces deletions to fail.
+        pub fn set_fail_removals(&self, fail: bool) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .fail_removals = fail;
+        }
+
         /// Returns recorded filesystem operations in order (for verifying flush-before-delete).
         pub fn ops(&self) -> Vec<String> {
             self.state
@@ -986,14 +1085,21 @@ pub mod test_support {
             if state.fail_reads {
                 return Err(io::Error::other("injected_read_error"));
             }
-            Ok(state
+            state
                 .files
                 .get(path)
-                .map(|bytes| String::from_utf8_lossy(bytes).into_owned()))
+                .map(|bytes| {
+                    String::from_utf8(bytes.clone())
+                        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not_utf8"))
+                })
+                .transpose()
         }
 
         fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>> {
             let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.fail_session_list {
+                return Err(io::Error::from_raw_os_error(5));
+            }
             let mut out = Vec::new();
             for path in state.files.keys() {
                 if path.parent() == Some(dir)
@@ -1005,6 +1111,21 @@ pub mod test_support {
             }
             out.sort_by(|a, b| a.file_name.cmp(&b.file_name));
             Ok(out)
+        }
+
+        fn list_set_aside_files(&self, dir: &Path) -> io::Result<Vec<SetAsideFile>> {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.fail_set_aside_list {
+                return Err(io::Error::from_raw_os_error(5));
+            }
+            Ok(state
+                .files
+                .keys()
+                .filter(|path| path.parent() == Some(dir))
+                .filter_map(|path| {
+                    parse_set_aside_filename(path.file_name()?.to_str()?, path.clone())
+                })
+                .collect())
         }
 
         fn write_atomic_replace(
@@ -1040,6 +1161,9 @@ pub mod test_support {
 
         fn remove_file_if_exists(&self, path: &Path) -> io::Result<()> {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.fail_removals {
+                return Err(io::Error::from_raw_os_error(5));
+            }
             state.files.remove(path);
             state.ops.push(format!("remove:{}", path.display()));
             Ok(())
@@ -1099,6 +1223,72 @@ mod tests {
     }
 
     #[test]
+    fn the_real_folder_lists_only_journals_set_aside_and_reads_non_text_as_corrupt() {
+        let (logger, log_dir) = test_logger("set_aside_names");
+        let dir = log_dir.join("journal");
+        assert_eq!(RealJournalFs.list_set_aside_files(&dir).unwrap(), []);
+        std::fs::create_dir_all(&dir).unwrap();
+        let expected = [
+            ("session-1.json.corrupt-20240229T123456Z", Some(1)),
+            ("session-22.json.unsupported-v7-20240229T123456Z", Some(22)),
+            ("session-unknown.json.corrupt-20240229T123456Z", None),
+        ];
+        let similar = [
+            "session-1.json",
+            "session-1.json.tmp",
+            "session-1.json.corrupt-",
+            "session-1.json.corrupt-20240229T123456Z.bak",
+            "session-1.json.corrupt-20240229T1234Z",
+            "session-1.json.corrupt-20240229-123456Z",
+            "session-1.json.tmp.corrupt-20240229T123456Z",
+            "session-1.json.unsupported-v-20240229T123456Z",
+            "session-1.json.unsupported-20240229T123456Z",
+            "session-x.json.corrupt-20240229T123456Z",
+            "my-session-1.json.corrupt-20240229T123456Z",
+            "monitors.json.corrupt-20240229T123456Z",
+            "monitor.lock",
+        ];
+        for name in expected.iter().map(|(name, _)| *name).chain(similar) {
+            std::fs::write(dir.join(name), b"{\xff").unwrap();
+        }
+        let mut found = RealJournalFs.list_set_aside_files(&dir).unwrap();
+        found.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(
+            found,
+            expected.map(|(name, session_id)| SetAsideFile {
+                path: dir.join(name),
+                session_id,
+            })
+        );
+
+        // The names that this writer gives are the names that it recognizes.
+        for err in [
+            CodecError::Corrupt("not_utf8"),
+            CodecError::UnsupportedVersion(12),
+        ] {
+            let time = FakeClock::new(1_709_210_096_789).now_utc_compact();
+            let path = quarantine_path_for(&dir.join("session-3.json"), &err, &time);
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(parse_set_aside_filename(name, path.clone()).is_some());
+        }
+
+        assert_eq!(
+            read_journal(&RealJournalFs, &dir.join("session-1.json")).unwrap(),
+            Some(Err(CodecError::Corrupt("not_utf8")))
+        );
+        // Neither a folder nor a journal: an error, never "none" or "corrupt".
+        assert!(
+            RealJournalFs
+                .list_set_aside_files(&dir.join("monitor.lock"))
+                .is_err()
+        );
+        assert!(read_journal(&RealJournalFs, &dir).is_err());
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
     fn quarantines_corrupt_and_unsupported_journals_and_removes_orphan_tmp() {
         let (logger, log_dir) = test_logger("quarantine");
         let fs = Arc::new(FakeJournalFs::new());
@@ -1125,6 +1315,20 @@ mod tests {
                 .iter()
                 .any(|p| p.to_string_lossy().contains(".corrupt-20240229T123456Z"))
         );
+        assert!(!fs.all_paths().contains(&jdir.join("session-1.json.tmp")));
+
+        // A leftover that is not text goes too.
+        fs.seed_bytes(&jdir.join("session-1.json.tmp"), b"{\xff");
+        let (_g, lease) = fake_lease();
+        let again = JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        );
+        assert!(!again.is_degraded());
         assert!(!fs.all_paths().contains(&jdir.join("session-1.json.tmp")));
 
         // Unsupported version is also quarantined cleanly.
@@ -1304,6 +1508,10 @@ mod tests {
                 self.inner.list_session_files(dir)
             }
 
+            fn list_set_aside_files(&self, dir: &Path) -> io::Result<Vec<SetAsideFile>> {
+                self.inner.list_set_aside_files(dir)
+            }
+
             fn write_atomic_replace(
                 &self,
                 target: &Path,
@@ -1409,6 +1617,10 @@ mod tests {
 
             fn list_session_files(&self, dir: &Path) -> io::Result<Vec<SessionFileEntry>> {
                 self.inner.list_session_files(dir)
+            }
+
+            fn list_set_aside_files(&self, dir: &Path) -> io::Result<Vec<SetAsideFile>> {
+                self.inner.list_set_aside_files(dir)
             }
 
             fn write_atomic_replace(

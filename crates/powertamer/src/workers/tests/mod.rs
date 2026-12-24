@@ -89,13 +89,22 @@ fn opt_in(pool: &MonitorWorkerPool, resource_id: &str) {
 }
 
 fn make_harness(name: &str, monitors: &[(&str, &str)], quirks: &'static [MonitorQuirk]) -> Harness {
+    make_harness_with_fs(name, monitors, quirks, FakeJournalFs::new())
+}
+
+fn make_harness_with_fs(
+    name: &str,
+    monitors: &[(&str, &str)],
+    quirks: &'static [MonitorQuirk],
+    fs: FakeJournalFs,
+) -> Harness {
     let log_dir = std::env::temp_dir().join(format!(
         "powertamer-workers-test-{name}-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&log_dir);
     let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
-    let fs = Arc::new(FakeJournalFs::new());
+    let fs = Arc::new(fs);
     let clock = Arc::new(FakeClock::new(1_709_210_096_789));
     let gate = FakeGate::new();
     let lease = gate.try_acquire().expect("acquire fake gate");
