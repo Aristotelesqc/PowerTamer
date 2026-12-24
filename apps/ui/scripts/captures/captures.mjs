@@ -87,8 +87,12 @@ async function take(browser, base, request, shot, path) {
     await page.evaluate((text) => { document.documentElement.style.fontSize = text === 100 ? '' : `${text}%`; }, shot.text);
     for (const text of request.click) await main.getByText(text, { exact: true }).first().click();
     if (request.expand) {
-      const folded = main.locator('.pt-expander-summary[aria-expanded="false"]:not([aria-disabled="true"], :disabled)');
-      for (let left = await folded.count(); left > 0; left -= 1) await folded.first().click();
+      // Unfolding one can show others inside it.
+      const folded = main.locator('.pt-expander-summary[aria-expanded="false"]:not([aria-disabled="true"], :disabled):visible');
+      for (let clicks = 0; await folded.count() > 0; clicks += 1) {
+        if (clicks === 50) throw new Error('An expander does not stay unfolded');
+        await folded.first().click();
+      }
     }
     // The window has Mica behind the page: WinUI's SolidBackgroundFillColorBase stands in for it.
     await page.evaluate(async (scheme) => {
