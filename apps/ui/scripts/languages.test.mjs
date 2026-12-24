@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { canonicalTag, catalogSources, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
+import { canonicalTag, catalogSources, directionOf, isolated, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
 import { catalogs, languages } from './catalogs.mjs';
 import { createLanguages } from './geometry/languages.mjs';
 
@@ -38,6 +38,12 @@ test('English is first, French is shipped, and every language has a name of its 
   assert.equal(languageName('fr'), 'Français');
 });
 
+test('the direction of a language comes from its script', () => {
+  for (const tag of languages) assert.equal(directionOf(tag), 'ltr', tag);
+  assert.deepEqual(['ar', 'he', 'fa', 'ur', 'az-Arab', 'az', 'zh-Hant', 'ja'].map(directionOf),
+    ['rtl', 'rtl', 'rtl', 'rtl', 'rtl', 'ltr', 'ltr', 'ltr']);
+});
+
 test('a plural form that English does not have is chosen from a number, not from its text', () => {
   const bundle = new FluentBundle('pl');
   assert.deepEqual(bundle.addResource(new FluentResource('m = { $n ->\n    [few] few\n   *[other] other\n}')), []);
@@ -58,6 +64,10 @@ test('a translated name inside a translated sentence is no defect of the pseudo-
       assert.deepEqual(untranslated(text, ['5 min']), [], `${tag}: ${text}`);
     }
   }
+});
+
+test('a name inside other text stands between isolates', () => {
+  assert.equal(isolated('0.1.0-dev'), '\u20680.1.0-dev\u2069');
 });
 
 test('catalog files are grouped by language', () => {

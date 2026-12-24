@@ -46,6 +46,16 @@ export function languageName(tag: string): string {
   return first.toLocaleUpperCase(tag) + rest.join('');
 }
 
+/** A name or a version inside other text: it keeps its own direction and moves nothing around it. */
+export function isolated(text: string): string {
+  return `\u2068${text}\u2069`;
+}
+
+/** The direction of a language, from its script. */
+export function directionOf(tag: string): 'ltr' | 'rtl' {
+  return new Intl.Locale(tag).getTextInfo().direction === 'rtl' ? 'rtl' : 'ltr';
+}
+
 /** Groups catalog files imported with `import.meta.glob('…/locales/<language>/<file>.ftl')`. */
 export function catalogSources(files: Record<string, string>): Record<string, string> {
   const sources: Record<string, string> = {};

@@ -34,6 +34,12 @@
   container-type: inline-size;
 }
 
+/* Physical space: the monitors keep their places and their shape in right-to-left languages. */
+.pt-monitor-layout-diagram,
+.pt-monitor-layout-screen {
+  direction: ltr;
+}
+
 /* The caller sets the ratio and each tile's box, in percent of the drawing. */
 .pt-monitor-layout-diagram {
   --diagram-ratio: 1;
@@ -110,7 +116,7 @@
 
 /* Two or three button dots sit on the bezel at the panel's native bottom-right corner. Turning the
    monitor clockwise carries them to the left edge (90), the top edge (180) and the right edge (270).
-   Physical sides, because a monitor does not mirror in right-to-left languages. */
+   Physical sides, because a monitor does not mirror. */
 .pt-monitor-layout-buttons {
   --button-gap: var(--monitors-button-size);
   --button-inset: calc((var(--monitors-bezel-size) - var(--monitors-button-size)) / 2);

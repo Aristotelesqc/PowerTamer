@@ -101,10 +101,13 @@ export const CONTRACTS = [
     selfTest: true, tags: ['harness'],
   },
   {
+    name: 'right-to-left-pages', host: 'right-to-left-pages.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory&system=ar-XB`, tags: ['languages', 'exploration', 'layout', 'cooling'],
+  },
+  {
     name: 'component-languages', host: 'component-languages.contract.playwright.js', url: 'harness/lab.html?lang=en-XA',
     anchors: ['curve-preview'],
-    options: { known: [{ component: 'MonitorLayout', check: 'mirroring', pattern: '^moves: [^(]*\\((?:(?:left|right) [^,)]+(?:, )?)+\\)$', issue: '#486' }] },
-    tags: ['languages', 'layout', 'harness'],
+    options: { known: [] }, tags: ['languages', 'layout', 'harness'],
   },
   {
     name: 'language-fixture', host: 'language-fixture.playwright.js', url: 'scripts/fixtures/languages.html',
