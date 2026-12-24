@@ -1,10 +1,18 @@
 name: Dev build
 
 # ADR 0021 §3: builds the dev-channel packages as workflow artifacts only. On a public repository any signed-in GitHub user can download them during the retention period.
-# Nothing here publishes a release, tag or update manifest.
+# Nothing here publishes a release, tag or update manifest. A pull request that changes the packages
+# builds and tests them the same way, without the dev version and without keeping them.
 on:
   push:
     branches: [dev]
+  pull_request:
+    paths:
+      - .github/workflows/dev-build.yml
+      - scripts/test-installer.ps1
+      - apps/ui/package.json
+      - apps/ui/src-tauri/installer-hooks.nsh
+      - apps/ui/src-tauri/tauri.conf.json
   workflow_dispatch:
 
 concurrency:
@@ -16,7 +24,7 @@ permissions: {}
 jobs:
   package:
     # A manual dispatch from another branch must not produce a dev-stamped package.
-    if: ${{ github.ref == 'refs/heads/dev' }}
+    if: ${{ github.ref == 'refs/heads/dev' || github.event_name == 'pull_request' }}
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -25,7 +33,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      POWERTAMER_BUILD_CHANNEL: dev
+      POWERTAMER_BUILD_CHANNEL: ${{ github.event_name == 'pull_request' && 'pr' || 'dev' }}
       CARGO_TARGET_DIR: C:\t\pt-dev
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,23 +52,34 @@ jobs:
         run: rustup show
       - name: Install frontend dependencies
         run: pnpm --dir apps/ui install --frozen-lockfile
-      - name: Build core
-        run: cargo build --locked --release -p powertamer
+      - name: Build core and command line
+        run: cargo build --locked --release -p powertamer -p pwrtmr
+      - name: Check the build identity
+        run: |
+          $pattern = if ($env:POWERTAMER_BUILD_CHANNEL -ceq 'dev') {
+            '^powertamer (\d+\.\d+\.\d+-dev\.\d+\+[0-9a-f]{7}) \(.+, dev\)$'
+          } else {
+            '^powertamer (\d+\.\d+\.\d+-local) \(.+, pr\)$'
+          }
+          $core = (& "$env:CARGO_TARGET_DIR/release/powertamer.exe" --version | Out-String).TrimEnd()
+          if ($LASTEXITCODE -ne 0 -or $core -cnotmatch $pattern) { throw "Unexpected build identity: $core" }
+          "PACKAGE_SEMVER=$($Matches[1])" >> $env:GITHUB_ENV
+          $client = (& "$env:CARGO_TARGET_DIR/release/pwrtmr.exe" --version | Out-String).TrimEnd()
+          if ($LASTEXITCODE -ne 0 -or $client -cne ($core -creplace '^powertamer ', 'pwrtmr ')) {
+            throw "pwrtmr is not from the same build as the core: $client"
+          }
       - name: Build settings window and per-user installer
         run: |
-          # The core ships beside the window executable; the window looks for it there.
+          # The core ships beside the window executable; the window looks for it there. The command
+          # line goes to its own folder, which can be on PATH without the other programs (ADR 0035 §11).
           $core = (Resolve-Path "$env:CARGO_TARGET_DIR/release/powertamer.exe").Path
-          $identity = (& $core --version | Out-String).TrimEnd()
-          if ($LASTEXITCODE -ne 0 -or $identity -cnotmatch '^powertamer (\d+\.\d+\.\d+-dev\.\d+\+[0-9a-f]{7}) \(.+, dev\)$') {
-            throw "Unexpected build identity: $identity"
-          }
-          $semver = $Matches[1]
+          $client = (Resolve-Path "$env:CARGO_TARGET_DIR/release/pwrtmr.exe").Path
           $config = [ordered]@{
-            version = $semver
+            version = $env:PACKAGE_SEMVER
             bundle = [ordered]@{
               active    = $true
               targets   = @('nsis')
-              resources = @{ $core = 'powertamer.exe' }
+              resources = @{ $core = 'powertamer.exe'; $client = 'cli/pwrtmr.exe' }
               windows   = @{ nsis = @{ installMode = 'currentUser'; installerHooks = (Resolve-Path 'apps/ui/src-tauri/installer-hooks.nsh').Path } }
             }
           } | ConvertTo-Json -Depth 6
@@ -80,17 +99,14 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $changes) { throw 'The build checkout must be clean.' }
           $core = "$env:CARGO_TARGET_DIR/release/powertamer.exe"
           $ui = "$env:CARGO_TARGET_DIR/release/powertamer-ui.exe"
-          $actual = (& $core --version | Out-String).TrimEnd()
-          if ($LASTEXITCODE -ne 0 -or $actual -cnotmatch '^powertamer \d+\.\d+\.\d+-dev\.\d+\+[0-9a-f]{7} \(.+, dev\)$') {
-            throw "Unexpected build identity: $actual"
-          }
-          $semver = ($actual -split ' ')[1]
+          $client = "$env:CARGO_TARGET_DIR/release/pwrtmr.exe"
           # GitHub Releases rewrites "+" in asset names, so file names use "." instead.
-          $fileVersion = $semver.Replace('+', '.')
+          $fileVersion = $env:PACKAGE_SEMVER.Replace('+', '.')
           $zipName = "powertamer-$fileVersion-windows-x64.zip"
           $dist = 'target/dev-package'
-          New-Item -ItemType Directory -Path $dist/bin -Force | Out-Null
+          New-Item -ItemType Directory -Path $dist/bin/cli -Force | Out-Null
           Copy-Item -LiteralPath $core, $ui, 'LICENSE' -Destination $dist/bin
+          Copy-Item -LiteralPath $client -Destination $dist/bin/cli
           Compress-Archive -Path "$dist/bin/*" -DestinationPath "$dist/$zipName"
           $hash = (Get-FileHash -LiteralPath "$dist/$zipName" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zipName" | Set-Content -LiteralPath "$dist/SHA256SUMS.txt" -Encoding ascii
@@ -102,7 +118,13 @@ jobs:
           "$installerHash  $installerName" | Add-Content -LiteralPath "$dist/SHA256SUMS.txt" -Encoding ascii
           "PACKAGE_ZIP_NAME=$zipName" >> $env:GITHUB_ENV
           "PACKAGE_INSTALLER_NAME=$installerName" >> $env:GITHUB_ENV
+      - name: Install, replace and remove the built package
+        run: |
+          ./scripts/test-installer.ps1 `
+            -Installer "target/dev-package/$env:PACKAGE_INSTALLER_NAME" `
+            -Built "$env:CARGO_TARGET_DIR/release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ github.ref == 'refs/heads/dev' }}
         with:
           name: dev-package
           path: |
