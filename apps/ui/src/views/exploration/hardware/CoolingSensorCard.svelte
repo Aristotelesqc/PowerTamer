@@ -5,7 +5,7 @@
   import type { Reading } from '../../../exploration/scenarios';
   import { amount, formatNumber, t } from '../../../i18n.svelte';
   import { celsius, readingText } from '../measurements';
-  import CoolingIcons from './CoolingIcons.svelte';
+  import Icon from '../../../components/Icon.svelte';
   import {
     clamp,
     CORE_COUNT,
@@ -117,7 +117,7 @@
 <article class="sensor-card">
   <header class="card-head">
     <span class="card-icon" aria-hidden="true">
-      <CoolingIcons name={sensor.kind === 'time-avg' ? 'sensor-avg' : 'sensor-mix'} />
+      <Icon name={sensor.kind === 'time-avg' ? 'sensor-average' : 'sensor-mix'} />
     </span>
     <h3 class="card-title" title={displayName}><bdi>{displayName}</bdi></h3>
     <div class="card-menu">
@@ -291,7 +291,7 @@
             aria-label={t('cooling-remove-member', { member: member.name })}
             onclick={() => onUpdate({ sourceIds: sensor.sourceIds.filter((id) => id !== member.id) })}
           >
-            <CoolingIcons name="close" />
+            <Icon name="dismiss" />
           </button>
         </li>
       {/each}

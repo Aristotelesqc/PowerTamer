@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import Icon from './Icon.svelte';
 
   interface Props {
     title: string;
@@ -72,11 +73,7 @@
       {#if summary}<span class="pt-expander-value" id={summaryId}>{summary}</span>{/if}
       {#if note}<span class="pt-expander-note" id={noteId}>{note}</span>{/if}
     {/if}
-    <span class="pt-expander-chevron" aria-hidden="true">
-      <svg viewBox="0 0 12 12" focusable="false">
-        <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />
-      </svg>
-    </span>
+    <span class="pt-expander-chevron"><Icon name="chevron-down" /></span>
   </button>
   <div class="pt-expander-body" id={bodyId} hidden={!expanded} inert={!expanded || disabled || undefined} bind:this={body}>
     <div class="pt-expander-content">

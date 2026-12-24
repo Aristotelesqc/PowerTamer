@@ -11,6 +11,10 @@ const uiPath = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const componentStyle = (name: string, version: string) =>
   uiPath(`./src/styles/components/${name}${version === 'v1' ? '' : `-${version}`}.css`);
 
+// The window's policy allows images from its own origin only, so an icon stays a file: Vite would
+// write a small SVG into the stylesheet as a data: URL, which the policy blocks.
+const assetsInlineLimit = (file: string) => (file.endsWith('.svg') ? false : undefined);
+
 export default defineConfig(({ mode }) => {
   // The RenderRail browser preview (#455) is a mock-capable build of development pages only.
   const site = mode === SITE_MODE;
@@ -44,6 +48,8 @@ export default defineConfig(({ mode }) => {
           exploration ? './src/styles/components/load-meter.css' : './src/styles/components/exploratory-disabled.css',
           import.meta.url,
         )),
+        'pt-exploratory-icons-style': uiPath(exploration
+          ? './src/styles/exploratory-icons.css' : './src/styles/components/exploratory-disabled.css'),
       },
     },
     clearScreen: false,
@@ -67,6 +73,7 @@ export default defineConfig(({ mode }) => {
       cssTarget: 'chrome135',
       outDir: uiPath('../../target/renderrail'),
       emptyOutDir: true,
+      assetsInlineLimit,
       // Each page keeps only its own stylesheet, as under the dev server: the host's global
       // styles must not reach the workbench, nor the workbench's the inspected pages.
       cssCodeSplit: true,
@@ -75,6 +82,7 @@ export default defineConfig(({ mode }) => {
     } : {
       target: 'chrome135',
       cssTarget: 'chrome135',
+      assetsInlineLimit,
       cssCodeSplit: false,
       minify: !process.env.TAURI_ENV_DEBUG,
       // Source maps can retain mock identifiers from branches erased in the bundle.

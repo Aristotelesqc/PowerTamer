@@ -9,7 +9,7 @@
   import type { Reading } from '../../../exploration/scenarios';
   import { formatNumber, t } from '../../../i18n.svelte';
   import { readingText, rpm as formatRpm } from '../measurements';
-  import CoolingIcons from './CoolingIcons.svelte';
+  import Icon from '../../../components/Icon.svelte';
   import { clamp, type FanControl } from './cooling-model';
 
   interface CurveOption {
@@ -129,7 +129,7 @@
 <article class="control-card" data-inactive={!control.enabled || !canWrite || undefined}>
   <header class="card-head">
     <span class="card-icon" aria-hidden="true">
-      <CoolingIcons name="fan" />
+      <Icon name="fan" />
     </span>
     {#if renaming}
       <form class="rename-form" onsubmit={(event) => { event.preventDefault(); commitRename(); }}>

@@ -70,7 +70,6 @@
   flex: none;
   inline-size: var(--infobar-icon-size);
   block-size: var(--infobar-icon-size);
-  fill: var(--icon-fill);
 }
 
 .pt-infobar > .pt-infobar-icon {

@@ -11,7 +11,6 @@
   flex: none;
   inline-size: var(--space-3);
   block-size: var(--space-3);
-  fill: var(--icon-fill);
 }
 
 [aria-expanded="true"] > .pt-disclosure-label > .pt-disclosure-chevron {

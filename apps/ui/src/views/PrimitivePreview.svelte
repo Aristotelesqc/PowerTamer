@@ -3,6 +3,7 @@
   import Dialog from '../components/Dialog.svelte';
   import DisclosureButton from '../components/DisclosureButton.svelte';
   import DisclosurePanel from '../components/DisclosurePanel.svelte';
+  import Icon from '../components/Icon.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import MonitorLayout from '../components/MonitorLayout.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -109,11 +110,7 @@
   }
 </script>
 
-{#snippet monitor()}
-  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-    <path d="M3.5 2A2.5 2.5 0 0 0 1 4.5v5A2.5 2.5 0 0 0 3.5 12h4v1.5h-2a.5.5 0 0 0 0 1h5a.5.5 0 0 0 0-1h-2V12h4A2.5 2.5 0 0 0 15 9.5v-5A2.5 2.5 0 0 0 12.5 2h-9ZM2 4.5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 9.5v-5Z" />
-  </svg>
-{/snippet}
+{#snippet monitor()}<Icon name="monitor" />{/snippet}
 
 <main {lang}>
   <h1>{text('preview-title')}</h1>

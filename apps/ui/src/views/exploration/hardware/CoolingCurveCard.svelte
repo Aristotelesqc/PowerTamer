@@ -3,7 +3,7 @@
   import PopupMenu from '../../../components/PopupMenu.svelte';
   import Select from '../../../components/Select.svelte';
   import { formatNumber, t } from '../../../i18n.svelte';
-  import CoolingIcons from './CoolingIcons.svelte';
+  import Icon from '../../../components/Icon.svelte';
   import {
     buildCurveSvgPath,
     clamp,
@@ -112,7 +112,7 @@
   <div class="card-body">
     <header class="card-head">
       <span class="card-icon" aria-hidden="true">
-        <CoolingIcons name={curve.kind === 'graph' ? 'curve-graph' : 'curve-mix'} />
+        <Icon name={curve.kind === 'graph' ? 'curve-graph' : 'curve-mix'} />
       </span>
       <h3 class="card-title" title={displayName}><bdi>{displayName}</bdi></h3>
       <div class="card-menu">
@@ -190,7 +190,7 @@
               aria-label={t('cooling-remove-member', { member: member.name })}
               onclick={() => onUpdate({ curveIds: curve.curveIds.filter((id) => id !== member.id) })}
             >
-              <CoolingIcons name="close" />
+              <Icon name="dismiss" />
             </button>
           </li>
         {/each}
