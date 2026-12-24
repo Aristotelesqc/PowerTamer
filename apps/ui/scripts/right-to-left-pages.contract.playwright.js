@@ -42,11 +42,12 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
   }
   // The pages inside Settings have their links in the General page.
   await open('general');
-  const inner = await main.locator('nav [data-route-id]').evaluateAll((items) => items.map(({ dataset }) => dataset.routeId));
+  const settings = main.getByRole('navigation');
+  const inner = await settings.locator('[data-route-id]').evaluateAll((items) => items.map(({ dataset }) => dataset.routeId));
   expect(inner.includes('settings-about'), `the settings pages are found (${inner.join(', ')})`);
   for (const route of inner.filter((id) => id !== 'general')) {
-    await main.locator(`nav [data-route-id="${route}"]`).click();
-    await main.locator(`nav [data-route-id="${route}"][aria-current="page"]`).waitFor();
+    await settings.locator(`[data-route-id="${route}"]`).click();
+    await settings.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await check(route);
   }
 
