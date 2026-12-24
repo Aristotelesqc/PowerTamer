@@ -17,7 +17,7 @@
 // It runs on any system Chrome runs on. The reference is named in harness/hosts.mjs. On another
 // system, a contract tagged as depending on the reference's fonts is ADVISORY (#457) unless its
 // page was drawn with a measured stand-in for them (host-fonts.mjs): its result is shown and
-// never decides the exit code, unless its page raised an uncaught error.
+// never decides the exit code, unless it threw or its page raised an uncaught error.
 //
 // Chrome: `PT_CHROME=<path>` selects an executable; otherwise the installed Chrome
 // (`channel: 'chrome'`, present on GitHub's runners) is used.
@@ -75,9 +75,9 @@ export function settleRun(contract, { result, error, pageErrors = [] }) {
 
 // Whether a run only advises: its contract depends on the reference host's fonts, and this is
 // another host that drew the page without a stand-in for them (or could not say what it used).
-// An uncaught page error is a defect on any host, so it keeps its verdict.
+// A contract that threw or raised a page error met a defect no font explains: it keeps its verdict.
 export function isAdvisory(run, { tags = [] }, platform, hosts = HOSTS) {
-  if (platform === hosts.reference || !tags.includes(hosts.advisoryTag) || run.pageErrors) return false;
+  if (platform === hosts.reference || !tags.includes(hosts.advisoryTag) || run.pageErrors || run.error) return false;
   return !Object.values(hosts.fonts).some(({ family }) => run.fonts?.includes(family));
 }
 
@@ -141,11 +141,9 @@ export async function runContracts({ only = [], url, outDir, site }) {
       const pageErrors = [];
       page.on('pageerror', (error) => pageErrors.push(error.message));
       const outcome = {};
-      let fonts = null;
       try {
         await page.goto(new URL(contract.url, base).href);
         await page.waitForLoadState('networkidle');
-        fonts = await usedFonts(page);
         const source = readFileSync(join(uiRoot, 'scripts', contract.host), 'utf8');
         const code = composeRunCode(source, {
           revision: 'local', command: `pnpm --dir apps/ui test:geometry -- --only ${contract.name}`, artifactDir: outDir, ...contract.options,
@@ -155,6 +153,8 @@ export async function runContracts({ only = [], url, outDir, site }) {
       } catch (error) {
         outcome.error = error;
       } finally {
+        // After the contract, so on the page it measured and without disturbing it.
+        const fonts = outcome.error ? null : await usedFonts(page);
         const { run, reports: measured } = settleRun(contract, { ...outcome, pageErrors });
         run.seconds = Math.round((Date.now() - started) / 100) / 10;
         run.fonts = fonts;

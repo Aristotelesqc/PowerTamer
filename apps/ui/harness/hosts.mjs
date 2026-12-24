@@ -19,9 +19,9 @@ export const HOSTS = {
       url: 'https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip',
       sha256: '3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423',
       family: 'Selawik',
-      // The families `src/styles/tokens.css` asks for, and `sans`, which headless Chrome on Linux
-      // uses for the `system-ui` of `harness/tokens.css`.
-      replaces: ['Segoe UI Variable Text', 'Segoe UI Variable Display', 'Segoe UI', 'system-ui', 'sans'],
+      // The families `src/styles/tokens.css` asks for. The `system-ui` of `harness/tokens.css` is
+      // not replaced: Chrome does not take it from fontconfig's rules (LINUX-GAP.md).
+      replaces: ['Segoe UI Variable Text', 'Segoe UI Variable Display', 'Segoe UI'],
     },
   },
 

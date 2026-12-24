@@ -31,7 +31,7 @@ export function fontConfiguration({ family, replaces }, directory) {
       `    <edit name="family" mode="assign" binding="strong"><string>${xml(family)}</string></edit>`,
       '  </match>',
     ]),
-    // Last, so that its own rule for a generic family such as system-ui does not come first.
+    // Last, so that no rule of the system comes before a substitution.
     '  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>',
     '</fontconfig>',
     '',

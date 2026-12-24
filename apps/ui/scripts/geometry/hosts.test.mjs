@@ -33,6 +33,7 @@ test('a contract that depends on the reference fonts only advises on another hos
   assert.equal(isAdvisory({ status: 'fail' }, tagged, 'windows', hosts), false);
   assert.equal(isAdvisory({ status: 'fail' }, { tags: ['layout'] }, 'linux', hosts), false);
   assert.equal(isAdvisory({ status: 'fail', pageErrors: ['boom'] }, tagged, 'linux', hosts), false, 'a page error is a defect anywhere');
+  assert.equal(isAdvisory({ status: 'fail', error: 'timed out' }, tagged, 'linux', hosts), false, 'so is a contract that threw');
 });
 
 test('an advisory result is never printed as a pass and never fails the run', () => {
@@ -43,7 +44,7 @@ test('an advisory result is never printed as a pass and never fails the run', ()
   assert.equal(succeeded([{ status: 'unavailable' }]), false);
 });
 
-test('the project names a reference, pages that match reports and the families its tokens ask for', () => {
+test('the project names a reference, readable page patterns and the families its tokens ask for', () => {
   const tokens = readFileSync(new URL('../../src/styles/tokens.css', import.meta.url), 'utf8');
   const asked = [...tokens.matchAll(/--font-(?:text|display): ([^;]+);/g)].flatMap(([, list]) => [...list.matchAll(/"([^"]+)"/g)].map(([, name]) => name));
   assert.ok(asked.length > 0);
@@ -110,7 +111,23 @@ test('the gap separates a verdict that differs from an element of another size',
   assert.match(text, /- windows font: kept, lost, silent/);
 });
 
-test('an element measured on one host only is counted apart', () => {
+test('an element measured on one host only is counted apart, and the report says so', () => {
   const result = compareBoxes([report('a', 'one')], [report('a', 'two')]);
   assert.deepEqual([result.paired, result.unpaired], [0, 4]);
+  const whole = run('windows', [report('a', 'one'), report('a', 'two')], [{ name: 'a', status: 'pass' }]);
+  const cut = run('linux', [report('a', 'one')], [{ name: 'a', status: 'fail', error: 'crashed' }]);
+  assert.match(formatGap(whole, [cut], {}), /2 of 2 \(100 %\), 2 on one host only/);
+});
+
+test('groups of different lengths are not paired by position', () => {
+  const group = (widths) => [{ scenario: 's', snapshots: [{ state: 'default', groups: { g: widths.map((width) => ({ rect: { x: 0, y: 0, width, height: 10 } })) } }] }];
+  const result = compareBoxes(group([10, 20, 30]), group([5, 10, 20, 30]));
+  assert.deepEqual([result.paired, result.unpaired, result.width.differ], [0, 7, 0]);
+});
+
+test('two contracts that crash on both hosts do not agree', () => {
+  const crash = (name, error) => run(name, [], [{ name: 'a', status: 'fail', error }]);
+  const [row] = gap(crash('windows', 'no page'), crash('linux', 'timed out'));
+  assert.equal(row.agrees, false);
+  assert.deepEqual([row.failure.reference, row.failure.host], [['no page'], ['timed out']]);
 });

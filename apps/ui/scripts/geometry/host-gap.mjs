@@ -21,14 +21,15 @@ import { compare } from './report-digest.mjs';
 // Sizes that differ by less than this are the same: the core's own rounding tolerance.
 const SAME_PX = 0.5;
 
-// Every measured element of the reports, by scenario, state and subject.
+// Every measured element of the reports, by scenario, state and subject. A member of a group is
+// known by its position, so groups of different lengths are not paired.
 export function boxesOf(reports) {
   const boxes = new Map();
   for (const { scenario, snapshots } of reports) {
     for (const { state, subjects = {}, groups = {} } of snapshots ?? []) {
       for (const [name, { rect }] of Object.entries(subjects)) boxes.set(JSON.stringify([scenario, state, name]), rect);
       for (const [name, members] of Object.entries(groups)) {
-        members.forEach(({ rect }, index) => boxes.set(JSON.stringify([scenario, state, name, index]), rect));
+        members.forEach(({ rect }, index) => boxes.set(JSON.stringify([scenario, state, name, `${index + 1} of ${members.length}`]), rect));
       }
     }
   }
@@ -65,7 +66,7 @@ const ofContract = (run, name) => run.reports.filter(({ contract }) => contract 
 const verdict = (run) => (run ? run.status : 'not run');
 
 // One entry per contract: `agrees` when both hosts give the same verdict and every check the
-// same status. A shift that differs inside a check that passes on both is counted, not judged.
+// same status, and neither contract threw, since it then stopped measuring. A shift that differs inside a check that passes on both is counted, not judged.
 export function gap(reference, host) {
   const names = [...new Set([...reference.runs, ...host.runs].map(({ name }) => name))];
   return names.map((name) => {
@@ -75,13 +76,13 @@ export function gap(reference, host) {
     const { matched, differences } = compare(...reports);
     const shifts = differences.filter(({ difference }) => difference === 'measurement');
     const judged = differences.filter(({ difference }) => difference !== 'measurement');
+    const agrees = verdict(left) === verdict(right) && judged.length === 0 && !left?.error && !right?.error;
     return {
-      name, reference: verdict(left), host: verdict(right),
-      agrees: verdict(left) === verdict(right) && judged.length === 0,
+      name, reference: verdict(left), host: verdict(right), agrees,
       checks: matched, shifts: shifts.length,
       differences: judged,
       // What the host said where the two disagree, so the cause can be looked up.
-      failure: verdict(left) === verdict(right) ? null
+      failure: agrees ? null
         : { reference: [left?.error, ...(left?.summary ?? [])].filter(Boolean), host: [right?.error, ...(right?.summary ?? [])].filter(Boolean) },
       boxes: compareBoxes(...reports),
     };
@@ -101,17 +102,27 @@ export function pageGap(reference, host, pages) {
 }
 
 const cell = (value) => String(value).replaceAll('|', '\\|').replace(/\s+/g, ' ');
-const share = ({ same, paired }) => (paired ? `${same} of ${paired} (${Math.floor((same / paired) * 100)} %)` : 'none measured');
+const share = ({ same, paired, unpaired }) => (paired ? `${same} of ${paired} (${Math.floor((same / paired) * 100)} %)` : 'none paired')
+  + (unpaired ? `, ${unpaired} on one host only` : '');
 const side = ({ differ, max }) => (differ ? `${differ}, up to ${max} px` : '0');
 const table = (head, rows) => [head, head.map(() => '---'), ...rows].map((row) => `| ${row.map(cell).join(' | ')} |`).join('\n');
 
 const px = (value) => Math.round(value * 100) / 100;
 
-// The elements whose height changed most, which is where to look for a text that wraps elsewhere.
+// Where the height changed most, which is where to look for a text that wraps elsewhere. The same
+// change is often measured many times (a card, its group, another scenario): it takes one line.
 function reflows({ reflowed }, limit = 12) {
-  const worst = [...reflowed].sort((a, b) => Math.abs(b.host - b.reference) - Math.abs(a.host - a.reference));
-  return worst.slice(0, limit).map(({ element, reference, host }) => `- ${cell(element)}: ${px(reference)}, then ${px(host)} px`)
-    .concat(worst.length > limit ? [`- and ${worst.length - limit} more`] : []);
+  const changes = new Map();
+  for (const { element, reference, host } of reflowed) {
+    const sizes = `${px(reference)}, then ${px(host)} px`;
+    const change = changes.get(sizes) ?? { sizes, by: Math.abs(host - reference), elements: [] };
+    change.elements.push(element);
+    changes.set(sizes, change);
+  }
+  const worst = [...changes.values()].sort((a, b) => b.by - a.by);
+  return worst.slice(0, limit)
+    .map(({ sizes, elements }) => `- ${cell(elements[0])}${elements.length > 1 ? ` and ${elements.length - 1} more` : ''}: ${sizes}`)
+    .concat(worst.length > limit ? [`- and ${worst.length - limit} smaller changes`] : []);
 }
 
 // The contracts by the fonts that drew their pages.
