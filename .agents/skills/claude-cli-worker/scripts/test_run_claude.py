@@ -363,12 +363,15 @@ class LauncherTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "taskkill is the Windows path")
     def test_a_failed_taskkill_is_reported(self):
-        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]) as process:
-            failed = subprocess.CompletedProcess([], 1)
-            with patch.object(run_claude.subprocess, "run", return_value=failed):
+        for outcome in (subprocess.CompletedProcess([], 1), subprocess.TimeoutExpired("taskkill", 60)):
+            with (
+                self.subTest(outcome=outcome),
+                subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]) as process,
+                patch.object(run_claude.subprocess, "run", side_effect=[outcome]),
+            ):
                 with self.assertRaisesRegex(OSError, "may still be running"):
                     run_claude.stop_tree(process)
-            self.assertIsNotNone(process.poll())
+                self.assertIsNotNone(process.poll())
 
     def test_a_failure_after_the_launch_is_recorded(self):
         with patch.object(run_claude, "judge", side_effect=OSError("git status failed")):
@@ -463,6 +466,11 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "current directory"):
                 run_claude.resolve_cli("claude")
         self.assertEqual(run_claude.resolve_cli(str(planted)), [str(planted.resolve())])
+
+    def test_a_missing_cli_is_reported_as_missing(self):
+        with patch.object(run_claude.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "not found"):
+                run_claude.resolve_cli("claude")
 
     def test_wrappers_resolve_to_the_native_cli(self):
         folder = self.fake.parent
