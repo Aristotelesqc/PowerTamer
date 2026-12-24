@@ -52,7 +52,9 @@ keep-awake and Start with Windows are off by default. Enable Start with Windows 
 and verify launch at logon, restart after a failure and single-instance behaviour. Move the files
 after quitting and check that running `--autostart on` from the new location repairs the task path.
 Check that uninstall refuses while the core is running. After quitting, verify that uninstall
-restores owned state, removes the task and prints the remaining paths.
+restores owned state, removes the task and prints the remaining paths. With an unreadable
+`session-unknown.json` in a separate folder passed as `--journal-dir`, check that uninstall prints
+`journal_set_aside count=1` and exits with `4`, and that `--forget all` with the same folder clears it.
 
 For upgrades, verify the new ZIP, choose Quit from the tray, replace the three files listed above,
 and start PowerTamer again.

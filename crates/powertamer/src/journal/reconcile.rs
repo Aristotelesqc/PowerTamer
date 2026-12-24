@@ -3,7 +3,9 @@
 use crate::events::DisplayState;
 use crate::journal::codec::parse_journal;
 use crate::journal::model::{Confidence, EntryPhase, JournalEntry, resource_hash};
-use crate::journal::store::{JournalWriter, SessionFileEntry, quarantine_path_for, temp_path_for};
+use crate::journal::store::{
+    JournalWriter, SessionFileEntry, quarantine_path_for, read_journal, temp_path_for,
+};
 use crate::log::{FieldValue, Logger};
 use crate::monitors::VCP_POWER_ON;
 use crate::monitors::identity::MonitorPresence;
@@ -212,8 +214,8 @@ pub fn migrate_inactive_sessions(
 
     let mut migrated_files = 0usize;
     for src in main_files {
-        let raw = match writer.fs().read_to_string(&src.path) {
-            Ok(Some(text)) => text,
+        let parsed = match read_journal(&**writer.fs(), &src.path) {
+            Ok(Some(parsed)) => parsed,
             Ok(None) => continue,
             Err(err) => {
                 logger.error(
@@ -228,7 +230,7 @@ pub fn migrate_inactive_sessions(
             }
         };
 
-        let parsed = match parse_journal(&raw) {
+        let parsed = match parsed {
             Ok(doc) => doc,
             Err(codec_err) => {
                 let ts = writer.clock().now_utc_compact();

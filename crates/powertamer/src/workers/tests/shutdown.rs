@@ -93,6 +93,13 @@ impl crate::journal::store::JournalFs for BlockingJournalFs {
         self.inner.list_session_files(dir)
     }
 
+    fn list_set_aside_files(
+        &self,
+        dir: &std::path::Path,
+    ) -> std::io::Result<Vec<crate::journal::store::SetAsideFile>> {
+        self.inner.list_set_aside_files(dir)
+    }
+
     fn write_atomic_replace(
         &self,
         target: &std::path::Path,

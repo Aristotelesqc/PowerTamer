@@ -1043,6 +1043,34 @@ fn issue36_loser_failing_gate_performs_zero_mutations_across_reconcile_yield_qui
 }
 
 #[test]
+fn a_journal_that_was_set_aside_does_not_stop_protection() {
+    let unreadable: [&[u8]; 2] = [b"{broken", b"{\xff\xfe"];
+    for (index, contents) in unreadable.into_iter().enumerate() {
+        let fs = FakeJournalFs::new();
+        fs.seed_bytes(&PathBuf::from("journal").join("session-1.json"), contents);
+        let h = make_harness_with_fs(
+            &format!("set_aside_{index}"),
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+            fs,
+        );
+        assert!(!h.journal.is_degraded());
+        opt_in(&h.pool, MON_A);
+        h.pool.request_off_managed(OffTrigger::LockDeadline);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(
+            h.fs.all_paths()
+                .iter()
+                .any(|path| { path.ends_with("session-1.json.corrupt-20240229T123456Z") })
+        );
+    }
+}
+
+#[test]
 fn issue36_loser_failing_gate_leaves_corrupt_journal_and_tmp_untouched() {
     let log_dir = std::env::temp_dir().join(format!(
         "powertamer-workers-test-issue36_loser_corrupt-{}",
