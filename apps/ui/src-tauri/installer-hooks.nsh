@@ -52,18 +52,25 @@ pt_done:
 !macroend
 
 ; Sets OUT to the path that FILE has once links and short names are resolved, or to "" when
-; it cannot be read. LABEL must be unique in the section.
+; it cannot be read whole. LABEL must be unique in the section.
 !macro PowerTamerFinalPath LABEL OUT FILE
   Push $0
   Push $1
+  Push $2
   StrCpy $1 ""
   ClearErrors
   FileOpen $0 "${FILE}" r
   IfErrors ${LABEL}
-  System::Call 'kernel32::GetFinalPathNameByHandleW(p r0, w .r1, i ${NSIS_MAX_STRLEN}, i 0)'
+  ; Returns the length without the end mark, 0 on failure, or the size it needs when that is too long.
+  System::Call 'kernel32::GetFinalPathNameByHandleW(p r0, w .r1, i ${NSIS_MAX_STRLEN}, i 0) i .r2'
   FileClose $0
+  IntCmp $2 0 ${LABEL}_unknown
+  IntCmp $2 ${NSIS_MAX_STRLEN} ${LABEL}_unknown ${LABEL}
+${LABEL}_unknown:
+  StrCpy $1 ""
 ${LABEL}:
   StrCpy ${OUT} $1
+  Pop $2
   Pop $1
   Pop $0
 !macroend
@@ -119,14 +126,16 @@ pc_process:
   IntCmp $R4 0 pc_listed
   System::Call '*$R3(i, i, i .R5, p, i, i, i, i, i, &w260 .R6)'
   StrCmp $R6 "pwrtmr.exe" 0 pc_next
-  StrCpy $R6 ""
-  System::Call 'kernel32::ProcessIdToSessionId(i R5, *i .R6)'
-  StrCmp $R6 $R1 0 pc_next
   ; PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE
   System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i R5) p .R6'
   IntPtrCmp $R6 0 pc_next
-  StrCpy $R7 ""
-  System::Call 'kernel32::QueryFullProcessImageNameW(p R6, i 0, w .R7, *i ${NSIS_MAX_STRLEN})'
+  ; Until this handle is closed, Windows gives the number in $R5 to no other process. So the session
+  ; and the program read here are those of the process that is ended. Any doubt leaves it running.
+  System::Call 'kernel32::ProcessIdToSessionId(i R5, *i .R7) i .R4'
+  IntCmp $R4 0 pc_close
+  StrCmp $R7 $R1 0 pc_close
+  System::Call 'kernel32::QueryFullProcessImageNameW(p R6, i 0, w .R7, *i ${NSIS_MAX_STRLEN}) i .R4'
+  IntCmp $R4 0 pc_close
   !insertmacro PowerTamerFinalPath pc_image $R7 "$R7"
   StrCmp $R7 $R0 0 pc_close
   System::Call 'kernel32::TerminateProcess(p R6, i 1)'

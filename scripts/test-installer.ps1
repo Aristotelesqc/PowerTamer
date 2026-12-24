@@ -116,7 +116,34 @@ if (-not $long.HasExited -or $long.ExitCode -ne 1) { throw 'The installer did no
 if ($other.HasExited) { throw 'The installer ended a pwrtmr of another folder.' }
 Assert-Installed
 
-Write-Host '4. An install that cannot replace pwrtmr changes nothing and leaves PowerTamer running.'
+Write-Host '4. An install leaves the installed pwrtmr of another Windows session running, and refuses.'
+Copy-Item -LiteralPath $standIn -Destination $client -Force
+$before = Get-Sha256 $client
+$session = (Get-Process -Id $PID).SessionId
+if ($session -eq 0) { throw 'This step needs a runner outside session 0, where services run.' }
+$task = 'PowerTamer installer test'
+$null = Register-ScheduledTask -TaskName $task `
+    -Action (New-ScheduledTaskAction -Execute $client -Argument '600') `
+    -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest)
+Start-ScheduledTask -TaskName $task
+Wait-Until 'the command runs in session 0' {
+    $script:service = Get-Process -Name pwrtmr -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $client -and $_.SessionId -eq 0 }
+    $service
+}
+$null = $service.Handle
+$mine = Start-Program $client @('600')
+Install 2
+if (-not $mine.HasExited -or $mine.ExitCode -ne 1) { throw 'The installer did not end the command of its own session.' }
+if ($service.HasExited) { throw 'The installer ended a pwrtmr of another session.' }
+if ((Get-Sha256 $client) -cne $before) { throw 'The refused install replaced pwrtmr.' }
+$service.Kill()
+$service.WaitForExit()
+Unregister-ScheduledTask -TaskName $task -Confirm:$false
+Install 0
+Assert-Installed
+
+Write-Host '5. An install that cannot replace pwrtmr changes nothing and leaves PowerTamer running.'
 # An extra byte at the end marks each installed program, which ignores it.
 $installed = $programs.Keys | ForEach-Object { Join-Path $app $_ }
 foreach ($path in $installed) {
@@ -138,12 +165,12 @@ if ($after -cne $before) { throw 'The refused install replaced a program.' }
 if (-not $first.HasExited) { throw 'The first core still runs.' }
 Wait-Until 'PowerTamer runs again' { (Get-Core) -and (Test-CoreAnswers) }
 
-Write-Host '5. An install stops the running core and replaces everything.'
+Write-Host '6. An install stops the running core and replaces everything.'
 Install 0
 if (Get-Core) { throw 'The core still runs.' }
 Assert-Installed
 
-Write-Host '6. An install that meets a file in use during the copy fails, and the next one repairs it.'
+Write-Host '7. An install that meets a file in use during the copy fails, and the next one repairs it.'
 foreach ($path in $installed) {
     $marked = [IO.File]::Open($path, 'Append')
     $marked.WriteByte(0)
@@ -163,7 +190,7 @@ if ((Get-Sha256 $window) -ceq $before) { throw 'The install failed before the co
 Install 0
 Assert-Installed
 
-Write-Host '7. The uninstaller ends a long command and removes the three programs.'
+Write-Host '8. The uninstaller ends a long command and removes the three programs.'
 Copy-Item -LiteralPath $standIn -Destination $client -Force
 $long = Start-Program $client @('600')
 $null = Start-Program (Join-Path $app 'uninstall.exe') @('/S')
