@@ -286,6 +286,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(self.record()["status"], "out_of_scope")
                 self.assertEqual(self.record()["outOfScope"], [name])
                 self.assertIsNone(self.record()["error"])
+                self.assertTrue((self.out / "report.md").exists())
                 git(self.repo, "checkout", "-q", "--", ".")
                 git(self.repo, "clean", "-fdq")
 
@@ -340,6 +341,11 @@ class LauncherTests(unittest.TestCase):
             self.out = self.out.with_name(f"flag-{number}")
             self.assertEqual(self.invoke(plan=plan), 1)
             self.assertEqual(self.record()["status"], "agent_failed")
+
+    def test_a_failed_agent_records_its_error(self):
+        plan = {"exit": 1, "result": {"is_error": True, "result": "API Error: 401"}}
+        self.assertEqual(self.invoke(plan=plan), 1)
+        self.assertEqual(self.record()["error"], "API Error: 401")
 
     def test_timeout_stops_the_worker_and_the_commands_it_started(self):
         late = "import time, pathlib; time.sleep(3); pathlib.Path('src/late.txt').write_text('x')"

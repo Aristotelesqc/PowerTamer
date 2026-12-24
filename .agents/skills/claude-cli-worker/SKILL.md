@@ -78,11 +78,12 @@ python .agents/skills/claude-cli-worker/scripts/run_claude.py --repo ../PowerTam
   blocks them. Use `--auth api` only when the owner asks for API billing.
 - `--dry-run` checks the arguments and prints the command. `--help` lists the rest.
 
-Exit code 0 means that the run finished with a report, HEAD did not move and no file outside the
-targets changed. It says nothing about correctness. On any other result, read `status`, `error`,
-`outOfScope` and `deniedCalls` in `run.json`, then `stderr.log`. Files that git ignores are not
-compared, and a command you allowed can hide changes from `git status`. Do not paste raw run
-records on GitHub: they hold local paths and whatever the service answered.
+Exit code 0 means that the run finished with a report (`report.md` in the `--out` directory), HEAD
+did not move and no file outside the targets changed. It says nothing about correctness. On any
+other result, read `status`, `error`, `outOfScope` and `deniedCalls` in `run.json`, then
+`stderr.log`. Files that git ignores are not compared, and a command you allowed can hide changes
+from `git status`. Do not paste raw run records on GitHub: they hold local paths and whatever the
+service answered.
 
 ## 3. Diff gate
 
