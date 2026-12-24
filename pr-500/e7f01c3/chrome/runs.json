@@ -9,5 +9,20 @@
       "chrome-hdr-monitors-fr-light-960.png",
       "chrome-hdr-monitors-fr-dark-960.png"
     ]
+  },
+  {
+    "url": "https://github.com/Aristotelesqc/PowerTamer/actions/runs/51633432436",
+    "browser": "159.0.8154.59",
+    "view": "",
+    "files": [
+      "chrome-default-monitors-fr-light-520.png",
+      "chrome-default-monitors-fr-light-520-text200.png",
+      "chrome-default-monitors-fr-light-960.png",
+      "chrome-default-monitors-fr-light-960-text200.png",
+      "chrome-default-monitors-ar-XB-light-520.png",
+      "chrome-default-monitors-ar-XB-light-520-text200.png",
+      "chrome-default-monitors-ar-XB-light-960.png",
+      "chrome-default-monitors-ar-XB-light-960-text200.png"
+    ]
   }
 ]
