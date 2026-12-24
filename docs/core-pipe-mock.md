@@ -1,21 +1,25 @@
 # Resident and mock section pipe
 
-Launch `powertamer.exe` normally for real settings and observations. The resident core and
-`powertamer.exe --mock` use the same v1 session pipe, peer checks, framing and RPCs. Run one
-backend per session. The first listener owns the name. If the resident core cannot claim it,
-it logs `section_pipe_failed` and continues its existing background duties. Shut down the
-current backend before switching. `welcome.mode` identifies the connected backend.
+Launch `powertamer.exe` normally for real settings and observations. The resident core listens on
+the v1 session pipe `\\.\pipe\PowerTamer.Core.v1.s<session>`. `powertamer.exe --mock` uses the same
+peer checks, framing and RPCs on its own pipe, `\\.\pipe\PowerTamer.Mock.v1.s<session>.<tag>` ([ADR
+0018 §1](adr/0018-isolated-mock-instance.md#1-isolated-mock-named-pipe-namespace)), so a mock can
+run beside the resident core. `--mock-pipe=<tag>` picks the tag (1 to 32 ASCII letters, digits, `_`
+or `-`, case-insensitive; default `default`), and `powertamer-ui --mock-pipe=<tag>` connects to that
+mock. The first listener owns each name. If the resident core cannot claim its pipe, it logs
+`section_pipe_failed` and continues its existing background duties. `welcome.mode` identifies the
+connected backend.
 
 ## Resident data and settings
 
 | Section | Configuration and observations |
 | --- | --- |
-| General | `locale` is the saved language preference in `general.json` and defaults to `system`. The contract reports `observed_context.locale_scope: "all_surfaces"`. At startup and immediately after a patch, the persisted preference applies across the settings window, tray menu/tooltip, and Keep-awake request reason (`system` follows the supported Windows UI language). `theme` (`system`, `light` or `dark`, default `system`) forces the settings window theme, native title bar and Mica included; `system` follows the Windows app mode. The tray menu does not follow it yet. The tray visibility value defaults to `true`, and legacy visibility overrides are ignored. |
+| General | `locale` is the saved language preference in `general.json` and defaults to `system`. The contract reports `observed_context.locale_scope: "all_surfaces"`. At startup and immediately after a patch, the persisted preference applies across the settings window, tray menu/tooltip, and Keep-awake request reason (`system` follows the supported Windows UI language). `theme` (`system`, `light` or `dark`, default `system`) forces the settings window theme, native title bar and Mica included; `system` follows the Windows app mode. The tray menu does not follow it yet. The tray visibility value defaults to `true`, and legacy visibility overrides are ignored. `update_mode` and `observed_context.updates` are described in [Updater contract](#updater-contract). |
 | Keep-awake | `enabled` is the saved preference in the existing `keep-awake.json`. A pipe patch, setter action or tray toggle saves the preference and applies it live on the resident window thread. `observed_context.active` reflects whether the resident runtime holds its system-required request, including a request that may still be held after failed cleanup. `apply_error` reports a power-request operation failure and `reason_error` reports a reason refresh failure. Each is `null` when clear. |
 | Keep-awake detections | `competing_keep_awake` is `null` before the sampler publishes. Each entry carries a tool ID, observed detection source, process presence and any readable saved settings, with source, confidence, freshness and observation time. An entry's `active` is `null` because process presence and saved settings cannot attribute a live Windows request. Reads that include this section request a one-shot refresh on the existing sampler. |
 | Status and Tiers observations | `presence`, `display_state` and `power_source` come from the core's Windows notifications and are `unknown` before evidence arrives. Session lock, console connection, remote connection, logon and suspend are nullable observations. `input_origin` is `unknown_origin`. `energy_saver`, `active_scheme`, `away_inhibitors`, `external_owners` and `cpu_metrics` are `null`. `pdh_sampler_state` is `unavailable` and `sampling_suspended` is `true`. |
 | Tiers settings and control | `tiers.json` holds the enable preference and the user settings validated by the mock. Every resident snapshot projects the saved preference as `tiers_enabled`. When the projected value changes, Status and the other sections advance their revisions and emit `section.changed` alongside Tiers. The effective tier and control mode are both `unavailable`, with cause `tier_engine_unimplemented`. The slice has no tier overrides, stream leases or verified applied settings. |
-| Monitors | Two settings in `monitors.json`. `layout_scale`: `physical` (default) draws the layout at the monitors' real size, `windows` in desktop pixels as Windows Settings does. `layout_anchor`: `start` (default), `center` or `end`, the edge of neighbouring monitors kept aligned when the layout is converted to real size and Windows shows no exact alignment (start is the top, or the left for monitors stacked vertically; end is the bottom, or the right). Both are set by the `monitors.set_layout_scale` and `monitors.set_layout_anchor` actions (argument `layout_scale` or `layout_anchor`). The monitor actions report `module_unimplemented`. `observed_context` publishes the monitor worker's latest discovery: `discovery` is `pending` before the first enumeration, `observed` after a successful one and `failed` with the Win32 code in `discovery_error` otherwise. `monitors` lists the unambiguous monitors (`resource_id`, `display_name`, `edid_model_id`, `physical_monitor_count`, and the display-only `monitor_name` from the EDID, `adapter_name` and `desktop_mode` with the virtual-desktop position `x` and `y`, `width`, `height`, `refresh_hz` and `rotation`, the degrees the monitor is turned clockwise from its native orientation (0, 90, 180 or 270; Windows turns the image counter-clockwise by the same angle), and `physical_size_mm` (`width`, `height`, from the EDID, in the panel's native orientation), each `null` when Windows does not report it, and also until a separate presentation worker has read them: the basic observation is published first and the details follow in a later Monitors revision, so they never delay recovery) and `ambiguous_displays` the outputs whose physical mapping cannot be proven (`display_name`, `physical_monitor_count`, `reason`). Both lists are `null` until a discovery succeeds. Discovery runs at startup and on display changes in the core that holds the monitor gate. The monitor actions report `module_unimplemented`, and the monitor and recovery paths continue to run independently of this pipe. |
+| Monitors | Two settings in `monitors-view.json` (kept apart from `monitors.json`, the opt-in file, and locked by its own `monitors-view.lock`). `layout_scale`: `physical` (default) draws the layout at the monitors' real size, `windows` in desktop pixels as Windows Settings does. `layout_anchor`: `start` (default), `center` or `end`, the edge of neighbouring monitors kept aligned when the layout is converted to real size and Windows shows no exact alignment (start is the top, or the left for monitors stacked vertically; end is the bottom, or the right). Both are set by the `monitors.set_layout_scale` and `monitors.set_layout_anchor` actions (argument `layout_scale` or `layout_anchor`). The monitor actions report `module_unimplemented`. `observed_context` publishes the monitor worker's latest discovery: `discovery` is `pending` before the first enumeration, `observed` after a successful one and `failed` with the Win32 code in `discovery_error` otherwise. `monitors` lists the unambiguous monitors (`resource_id`, `display_name`, `edid_model_id`, `physical_monitor_count`, and the display-only `monitor_name` from the EDID, `adapter_name` and `desktop_mode` with the virtual-desktop position `x` and `y`, `width`, `height`, `refresh_hz` and `rotation`, the degrees the monitor is turned clockwise from its native orientation (0, 90, 180 or 270; Windows turns the image counter-clockwise by the same angle), and `physical_size_mm` (`width`, `height`, from the EDID, in the panel's native orientation), each `null` when Windows does not report it, and also until a separate presentation worker has read them: the basic observation is published first and the details follow in a later Monitors revision, so they never delay recovery) and `ambiguous_displays` the outputs whose physical mapping cannot be proven (`display_name`, `physical_monitor_count`, `reason`). Both lists are `null` until a discovery succeeds. Discovery runs at startup and on display changes in the core that holds the monitor gate. The monitor actions report `module_unimplemented`, and the monitor and recovery paths continue to run independently of this pipe. |
 | CPU, GPU and Profiles | The reserved sections return `module_unimplemented`. |
 
 The resident backend accepts baseline patches and the setter actions for locale, keep-awake and
@@ -71,15 +75,80 @@ pipe worker to drain in parallel with window teardown. Windows end-session skips
 An interrupted staging file is ignored on read and overwritten by the next save. The bridge
 uses its existing uncertain-write and resync flow after a connection timeout.
 
+### Updater contract
+
+The General section carries the updater's settings, state and actions ([ADR 0009
+§3](adr/0009-releases-channels-updater.md), [ADR 0025](adr/0025-update-modes-pinning-downgrade.md)
+and [ADR 0027](adr/0027-developer-mode-gates-channel-switching.md)). The resident service can check and stage
+with a configured trust list. The list remains empty pending #355, so no production network
+request or installation is enabled. The isolated mock never contacts a release server.
+
+- `update_mode` is a desired setting: `automatic`, `ask` (default) or `manual` (ADR 0025 §1).
+  When mode changes are unavailable, a `section.patch` containing `update_mode` is refused with
+  `action_unavailable`, `updates.set_mode` is unavailable, and the resolved value carries the
+  updater's reason in `conflict_or_skip_reason`.
+- `observed_context.updates.unavailable_reason` explains why the updater cannot act on this build:
+  `non_release_build` for `local` and `pr` builds, which never update themselves, and
+  `module_unimplemented` for the isolated mock on release builds. The resident reports
+  `update_unconfigured` when no signing key is compiled in. The service adds
+  `not_installed` for a copy that runs outside its installed folder (ADR 0009 §3, ADR 0034), and
+  `install_location_unsupported` for an installed folder on another volume than PowerTamer's data,
+  or one that the user cannot write to (ADR 0034 §1). It is `null` once the updater can act.
+- `observed_context.updates.installed` is the running build: `version` (SemVer), `label` and
+  `channel`. `previous` has the same shape for the build kept for a revert, and is `null` when
+  there is none.
+- `phase` is one of the ADR 0009 §3 update states:
+  - `idle`: no check has run since the core started, or the last result was cleared.
+  - `checking`: a manifest check is running.
+  - `up_to_date`: the last check found no newer build on the channel.
+  - `available`: a newer build exists and nothing is downloaded yet (Manual mode, or a pending
+    download in the other modes).
+  - `downloading` and `verifying`: the archive is being fetched, then its signature and hashes
+    are checked.
+  - `staged`: the build is verified and staged, and waits for the user in every mode. Automatic
+    does not install by itself yet (#514). Installing it restarts the core.
+  - `error`: the last step failed, with the reason in `error_code`.
+
+  `target` describes the build being offered or staged (same shape as `installed`), `progress`
+  is `{received_bytes, total_bytes}` while downloading, and `error_code` is one of the ADR 0009
+  §3 updater errors in the `error` phase. Each is `null` when it does not apply.
+- `last_checked_at_utc` is the time of the last completed check (RFC 3339). `blocked_by` lists
+  the ADR 0009 §3 hard safety gates that currently hold, in that ADR's order: `lease`, `ddc_job`,
+  `passive_yielded`, `journal` and `other_session_active`.
+
+- `refusal_code` says why the last install was refused while its build stays `staged`, with one of
+  the updater codes, such as `update_mock_running` while an installed mock is open (ADR 0036 §2,
+  ADR 0038 §3). It is `null` before an install, once another check or install starts, and when
+  Automatic is refused for a reason other than an open mock.
+
+  The names of `target`, `progress`, `refusal_code` and `blocked_by` and its values are not fixed by
+  an ADR. They are provisional until the service slice of #57 emits them.
+- `can_leave_dev` and `leave_dev_reason` are the ADR 0027 §5 return check and its reason
+  (`checking`, `offline`, `no_stable` or `stable_lacks_developer_mode`). They stay `null` until
+  the Dev channel and developer mode reach the contract.
+
+The section lists the seven updater actions: `updates.check_now`, `updates.install_and_restart`,
+`updates.set_mode`, `updates.set_channel`, `updates.revert_previous`, `updates.list_builds` and
+`updates.install_build`. Use the reason on each action. A section-wide reason such as a
+missing config lease takes precedence. Check takes an empty object. Set mode takes
+`{ "update_mode": "manual" }` or another mode above. Install requires the current revision
+and `{ "target": { "version": "...", "label": "...", "channel": "..." } }` matching the
+confirmed offer. It remains unavailable until the resident can hand off its lock safely.
+A configured resident checks at startup in Ask and Automatic. Manual schedules no check. The UI never decides eligibility itself (ADR 0006): it shows
+these actions and their reasons as the core reports them. The `update_channel` and
+`developer_mode` settings arrive with the ADR 0027 slice.
+
 ## Mock backend
 
-The Windows core's `--mock` mode serves the first-page section contracts from memory on the
-session pipe specified in [ADR 0006](adr/0006-contracts-protocol-mock.md). It starts before the
-normal core initializes its power, monitor, configuration or journal code. Stop the mock from its
-launching terminal. A second pipe server in the session fails to start while the name is held.
-The mode is compiled into every Windows build, release included, so a packaged settings window
-can be exercised against it. `--help` does not list it, and it cannot be combined with any other
-action or directory option.
+The Windows core's `--mock` mode serves the first-page section contracts from memory on its mock
+pipe. It starts before the normal core initializes its power, monitor, configuration or journal
+code. Stop a terminal-launched mock from its terminal; a `--tray` mock also quits from its tray
+menu, and a mock opened from the real tray ([ADR 0028](adr/0028-in-app-mock-launcher.md)) ends with
+the core that launched it. A second mock with the same tag fails to start while the name is held.
+The mode, and the window's `--mock-pipe`, are compiled only into `local`, `pr` and `dev` builds;
+`stable` builds leave it out ([ADR 0018
+§5](adr/0018-isolated-mock-instance.md#5-build-channel-gate)). `--help` does not list it, and it
+cannot be combined with any other action or directory option.
 
 ```powershell
 cargo run --offline --locked -p powertamer -- --mock

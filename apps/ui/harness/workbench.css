@@ -1,0 +1,338 @@
+/*
+ * RenderRail workbench chrome (#323). Every rule is scoped under `.rr-workbench` and
+ * uses the `--rr-` tokens from tokens.css; the inspected application runs in its own
+ * document (the iframe), so nothing here reaches it.
+ *
+ * Layout: a toolbar of two fixed-height rows (session and view, then preview settings,
+ * layers and inspection), then three columns whose start and end sizes come from custom
+ * properties. A closed panel is `hidden` and its column
+ * drops to zero; the stage grows, but the viewport keeps its explicit size.
+ */
+.rr-workbench {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: calc(2 * var(--rr-toolbar-row) + 1px) minmax(0, 1fr);
+  font: var(--rr-text-body);
+  color: var(--rr-on-surface);
+  background: var(--rr-surface);
+  accent-color: var(--rr-primary);
+}
+
+.rr-workbench :where(h1, h2, h3, p, ul, pre) { margin: 0; }
+.rr-workbench :where(button, select, input) { font: inherit; color: inherit; }
+.rr-workbench svg { inline-size: var(--rr-icon); block-size: var(--rr-icon); flex: none; }
+
+.rr-workbench :focus-visible {
+  outline: var(--rr-focus-ring) solid var(--rr-primary);
+  outline-offset: 1px;
+}
+
+/* Toolbar: two fixed rows, so nothing in it can change the stage's height. */
+.rr-workbench .rr-toolbar {
+  display: grid;
+  grid-template-rows: repeat(2, var(--rr-toolbar-row));
+  min-inline-size: 0;
+  background: var(--rr-surface-container);
+  border-block-end: 1px solid var(--rr-outline-variant);
+}
+
+.rr-workbench .rr-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--rr-space-3);
+  min-inline-size: 0;
+  padding-inline: var(--rr-space-2);
+  overflow-x: auto; /* last resort only: the contract checks it never scrolls from 1366 px */
+  overflow-y: hidden;
+  white-space: nowrap;
+}
+
+.rr-workbench .rr-toolbar-row + .rr-toolbar-row { border-block-start: 1px solid var(--rr-outline-variant); }
+
+.rr-workbench .rr-title { font: var(--rr-text-title); }
+
+/* The browser preview's permanent host mark (#455): outlined, not colour alone. */
+.rr-workbench .rr-badge {
+  flex: none;
+  padding: 0 var(--rr-space-2);
+  border: 1px solid var(--rr-outline);
+  border-radius: var(--rr-radius-s);
+  color: var(--rr-on-secondary-container);
+  background: var(--rr-secondary-container);
+  font: var(--rr-text-label);
+  line-height: 20px;
+}
+
+.rr-workbench .rr-group,
+.rr-workbench .rr-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--rr-space-2);
+}
+
+.rr-workbench .rr-group + .rr-group {
+  padding-inline-start: var(--rr-space-3);
+  border-inline-start: 1px solid var(--rr-outline-variant);
+}
+
+.rr-workbench .rr-toolbar-end { margin-inline-start: auto; }
+
+.rr-workbench .rr-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rr-space-1);
+  font: var(--rr-text-label);
+  color: var(--rr-on-surface-variant);
+}
+
+.rr-workbench .rr-field-stacked {
+  display: grid;
+  gap: var(--rr-space-1);
+}
+
+.rr-workbench select,
+.rr-workbench .rr-button,
+.rr-workbench .rr-file input::file-selector-button {
+  block-size: var(--rr-control-block);
+  padding-inline: var(--rr-space-2);
+  border: 1px solid var(--rr-outline);
+  border-radius: var(--rr-radius-s);
+  background: var(--rr-surface);
+  color: var(--rr-on-surface);
+  font: var(--rr-text-body);
+}
+
+.rr-workbench .rr-icon-button {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--rr-control-block);
+  block-size: var(--rr-control-block);
+  padding: 0;
+  border: 0;
+  border-radius: var(--rr-radius-m);
+  background: transparent;
+  color: var(--rr-on-surface-variant);
+  cursor: pointer;
+}
+
+.rr-workbench .rr-icon-button[aria-expanded="true"] {
+  background: var(--rr-secondary-container);
+  color: var(--rr-on-secondary-container);
+}
+
+/* Segmented mode switch */
+.rr-workbench .rr-segmented {
+  display: inline-flex;
+  border: 1px solid var(--rr-outline);
+  border-radius: var(--rr-radius-m);
+  overflow: hidden;
+}
+
+.rr-workbench .rr-segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rr-space-1);
+  block-size: var(--rr-control-block);
+  padding-inline: var(--rr-space-2) var(--rr-space-3);
+  border: 0;
+  background: transparent;
+  font: var(--rr-text-label);
+  cursor: pointer;
+}
+
+.rr-workbench .rr-segmented button:focus-visible { outline-offset: calc(-1 * var(--rr-focus-ring)); }
+.rr-workbench .rr-segmented button + button { border-inline-start: 1px solid var(--rr-outline); }
+
+.rr-workbench .rr-segmented button[aria-pressed="true"] {
+  background: var(--rr-secondary-container);
+  color: var(--rr-on-secondary-container);
+}
+
+/* Layer chips: the check mark's space is always reserved, so toggling never shifts. */
+.rr-workbench .rr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rr-space-1);
+  block-size: var(--rr-control-block);
+  padding-inline: var(--rr-space-2) var(--rr-space-3);
+  border: 1px solid var(--rr-outline);
+  border-radius: var(--rr-radius-m);
+  background: transparent;
+  font: var(--rr-text-label);
+  cursor: pointer;
+}
+
+.rr-workbench .rr-chip-check { opacity: 0; }
+
+.rr-workbench .rr-chip[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--rr-secondary-container);
+  color: var(--rr-on-secondary-container);
+}
+
+.rr-workbench [aria-pressed="true"] > .rr-chip-check { opacity: 1; }
+
+/* Inspect is a mode: its own icon, and the primary colour while it takes over clicks. */
+.rr-workbench .rr-mode-chip[aria-pressed="true"] {
+  background: var(--rr-primary);
+  color: var(--rr-on-primary);
+}
+
+.rr-workbench :is(.rr-icon-button, .rr-segmented button, .rr-chip, .rr-list button, .rr-button) {
+  transition: background-color var(--rr-motion), color var(--rr-motion);
+}
+
+.rr-workbench :is(.rr-icon-button, .rr-segmented button, .rr-chip, .rr-list button, .rr-button):hover {
+  background-image: linear-gradient(var(--rr-state-hover), var(--rr-state-hover));
+}
+
+.rr-workbench :is(.rr-icon-button, .rr-segmented button, .rr-chip, .rr-list button, .rr-button):active {
+  background-image: linear-gradient(var(--rr-state-pressed), var(--rr-state-pressed));
+}
+
+/* Body: panel columns follow the panels' open state; the stage takes the rest. */
+.rr-workbench .rr-body {
+  display: grid;
+  grid-template-columns: var(--rr-panel-start) minmax(0, 1fr) var(--rr-panel-end);
+  min-block-size: 0;
+}
+
+.rr-workbench .rr-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--rr-space-3);
+  min-inline-size: 0;
+  padding: var(--rr-space-3);
+  overflow: auto;
+  background: var(--rr-surface-container-low);
+}
+
+.rr-workbench .rr-panel[hidden] { display: none; }
+.rr-workbench .rr-panel-start { grid-column: 1; border-inline-end: 1px solid var(--rr-outline-variant); }
+.rr-workbench .rr-panel-end { grid-column: 3; border-inline-start: 1px solid var(--rr-outline-variant); }
+.rr-workbench .rr-panel section { display: grid; gap: var(--rr-space-2); }
+
+.rr-workbench .rr-panel :is(h2, h3) {
+  font: var(--rr-text-label);
+  color: var(--rr-on-surface-variant);
+}
+
+.rr-workbench :is(.rr-list, .rr-controls, .rr-commands) {
+  display: grid;
+  gap: var(--rr-list-gap);
+  padding: 0;
+  list-style: none;
+}
+
+.rr-workbench .rr-controls { gap: var(--rr-space-2); }
+
+.rr-workbench .rr-list button {
+  inline-size: 100%;
+  min-block-size: var(--rr-control-block);
+  padding: var(--rr-space-1) var(--rr-space-2);
+  border: 0;
+  border-radius: var(--rr-radius-s);
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.rr-workbench .rr-list button[aria-current="true"] {
+  background: var(--rr-secondary-container);
+  color: var(--rr-on-secondary-container);
+  font-weight: 600;
+}
+
+.rr-workbench .rr-list-static li { padding: var(--rr-space-1) var(--rr-space-2); color: var(--rr-on-surface-variant); }
+.rr-workbench .rr-check { display: inline-flex; align-items: center; gap: var(--rr-space-2); }
+.rr-workbench .rr-file { display: grid; gap: var(--rr-space-1); font: var(--rr-text-label); }
+
+.rr-workbench .rr-code {
+  padding: var(--rr-space-2);
+  border-radius: var(--rr-radius-s);
+  background: var(--rr-surface-container-high);
+  font: var(--rr-text-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rr-workbench .rr-commands code { font: var(--rr-text-mono); overflow-wrap: anywhere; }
+.rr-workbench .rr-hint { color: var(--rr-on-surface-variant); }
+.rr-workbench .rr-error { color: var(--rr-error); }
+.rr-workbench .rr-button { justify-self: start; cursor: pointer; }
+
+/* Inspector: the inspected instance as label/value pairs, then its actions (#324). */
+.rr-workbench .rr-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--rr-space-1) var(--rr-space-3);
+  margin: 0;
+}
+.rr-workbench .rr-facts dt { color: var(--rr-on-surface-variant); font: var(--rr-text-label); }
+.rr-workbench .rr-facts dd { margin: 0; overflow-wrap: anywhere; }
+.rr-workbench .rr-fact-note { display: block; color: var(--rr-on-surface-variant); }
+.rr-workbench .rr-actions { display: flex; flex-wrap: wrap; gap: var(--rr-space-2); }
+.rr-workbench .rr-button-primary { border-color: transparent; background-color: var(--rr-primary); color: var(--rr-on-primary); }
+/* Copy buttons hold both labels in one grid cell, so "Copied" never resizes the row. */
+.rr-workbench .rr-swap { display: inline-grid; align-items: center; }
+.rr-workbench .rr-swap > span { grid-area: 1 / 1; }
+.rr-workbench .rr-swap > span[aria-hidden="true"] { visibility: hidden; }
+.rr-workbench .rr-fact-list { margin: var(--rr-space-1) 0 0; padding-inline-start: var(--rr-space-4); }
+.rr-workbench .rr-facts summary,
+.rr-workbench .rr-diagnostic > summary { cursor: pointer; }
+.rr-workbench .rr-diagnostic { margin-block-start: var(--rr-space-3); }
+
+/* Lab view switch and component guide (#456). */
+.rr-workbench .rr-segmented button:disabled { color: color-mix(in srgb, var(--rr-on-surface) 38%, transparent); cursor: default; }
+.rr-workbench .rr-guide + .rr-guide { margin-block-start: var(--rr-space-4); padding-block-start: var(--rr-space-3); border-block-start: 1px solid var(--rr-outline-variant); }
+.rr-workbench .rr-guide h3 { margin: 0 0 var(--rr-space-2); font: var(--rr-text-title); }
+.rr-workbench .rr-guide-note { color: var(--rr-on-surface-variant); font: var(--rr-text-label); }
+
+/* Stage and viewport: the viewport always has an explicit size from the toolbar. */
+.rr-workbench .rr-stage {
+  grid-column: 2;
+  display: grid;
+  align-content: start;
+  justify-items: safe center; /* a wider viewport scrolls instead of overflowing to the start */
+  gap: var(--rr-space-2);
+  min-inline-size: 0;
+  padding: var(--rr-stage-padding);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--rr-stage);
+}
+
+.rr-workbench .rr-viewport {
+  inline-size: var(--rr-viewport-inline);
+  block-size: var(--rr-viewport-block);
+  flex: none;
+  box-shadow: 0 0 0 1px var(--rr-outline-variant), var(--rr-elevation-1);
+}
+
+.rr-workbench .rr-viewport iframe {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border: 0;
+  background: Canvas;
+}
+
+.rr-workbench .rr-size {
+  display: flex;
+  gap: var(--rr-space-3);
+  font: var(--rr-text-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--rr-on-surface-variant);
+}
+
+/* Forced colours: selection, pressed and expanded states keep a system highlight. */
+@media (forced-colors: active) {
+  .rr-workbench :is(.rr-segmented button[aria-pressed="true"], .rr-chip[aria-pressed="true"],
+    .rr-list button[aria-current="true"], .rr-icon-button[aria-expanded="true"]) {
+    forced-color-adjust: none;
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
+}

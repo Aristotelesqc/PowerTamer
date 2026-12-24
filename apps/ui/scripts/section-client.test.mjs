@@ -61,11 +61,26 @@ async function start(h, ...sections) {
   await Promise.resolve();
   const request = h.requests.at(-1);
   assert.equal(request.command, 'section_list');
-  assert.deepEqual(request.args.params.sections, ['status', 'general', 'keepAwake', 'tiers']);
+  assert.deepEqual(request.args.params.sections, ['status', 'general', 'keepAwake', 'tiers', 'monitors', 'lighting']);
   assert.deepEqual([...h.events.keys()], ['sections-resynced', 'section-changed']);
   request.resolve({ sections });
   await refresh;
 }
+
+test('an update action refused after confirmation retains the core reason', async () => {
+  const h = harness();
+  const general = snapshot('general', 3);
+  await start(h, general);
+  const target = { label: 'v1.2.0', channel: 'stable', version: '1.2.0' };
+  const result = h.action(general, 'updates.install_and_restart', { target });
+  const request = h.requests.at(-1);
+  assert.equal(request.command, 'section_action');
+  assert.deepEqual(request.args.params.params, { target });
+  request.reject({ error_code: 'action_unavailable', details: { unavailable_reason: 'update_other_session_active' } });
+  assert.equal(await result, 'rejected');
+  assert.equal(h.current.notice.reason, 'update_other_session_active');
+  h.close();
+});
 
 test('reads the initial list after subscribing, then accepts only newer section snapshots', async () => {
   const h = harness();

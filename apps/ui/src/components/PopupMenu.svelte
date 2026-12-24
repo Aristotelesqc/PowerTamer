@@ -12,11 +12,19 @@
   interface Props {
     label: string;
     items: readonly Item[];
+    variant?: 'standard' | 'accent' | 'subtle';
+    compact?: boolean;
+    iconOnly?: boolean;
+    leadingGlyph?: string;
+    iconGlyph?: string;
     disabled?: boolean;
     onRequestAction: (id: string) => void;
   }
 
-  let { label, items, disabled = false, onRequestAction }: Props = $props();
+  let {
+    label, items, variant = 'standard', compact = false, iconOnly = false,
+    leadingGlyph, iconGlyph = '\uE712', disabled = false, onRequestAction,
+  }: Props = $props();
   const id = $props.id();
   const triggerId = `${id}-trigger`;
   let trigger = $state<HTMLButtonElement>();
@@ -103,23 +111,30 @@
   });
 </script>
 
-<div class="pt-menu-anchor">
+<div class="pt-menu-anchor" data-compact={compact ? 'true' : undefined}>
   <Button
     id={triggerId}
     bind:element={trigger}
+    {variant}
     disabled={unavailable}
+    aria-label={iconOnly ? label : undefined}
     popovertarget={id}
     aria-haspopup="menu"
     aria-expanded={expanded}
     aria-controls={id}
     onkeydown={onTriggerKey}
   >
-    <span class="pt-menu-trigger-content">
-      <span class="pt-menu-label">{label}</span>
-      <svg class="pt-menu-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-        <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />
-      </svg>
-    </span>
+    {#if iconOnly}
+      <span class="pt-menu-glyph" aria-hidden="true">{iconGlyph}</span>
+    {:else}
+      <span class="pt-menu-trigger-content">
+        {#if leadingGlyph}<span class="pt-menu-glyph" aria-hidden="true">{leadingGlyph}</span>{/if}
+        <span class="pt-menu-label">{label}</span>
+        <svg class="pt-menu-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+          <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />
+        </svg>
+      </span>
+    {/if}
   </Button>
 
   <div

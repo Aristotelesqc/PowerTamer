@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/powertamer", "crates/powertamer-contracts"]
+members = ["crates/powertamer", "crates/powertamer-contracts", "crates/pwrtmr"]
 resolver = "3"
 
 [workspace.package]

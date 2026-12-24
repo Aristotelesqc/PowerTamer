@@ -1,8 +1,8 @@
 import { writable } from 'svelte/store';
 
-export const settingsPages = ['status', 'general', 'keepAwake', 'tiers'] as const;
+export const settingsPages = ['status', 'general', 'keepAwake', 'tiers', 'monitors', 'lighting'] as const;
 export type SettingsPage = typeof settingsPages[number];
-type Section = SettingsPage | 'monitors' | 'cpu' | 'gpu' | 'profiles';
+type Section = SettingsPage | 'cpu' | 'gpu' | 'profiles';
 
 export interface ResolvedSetting {
   value: unknown;
@@ -322,9 +322,43 @@ export function createSectionClient({ invoke, listen }: Transport) {
     }
   }
 
+  /** Runs a section action that is not a plain setting write, such as `lighting.refresh`. */
+  async function action(
+    snapshot: SectionSnapshot, actionId: string, params: Record<string, unknown> = {},
+  ): Promise<'applied' | PatchNotice['kind'] | undefined> {
+    const { section } = snapshot;
+    const latest = current.snapshots[section];
+    if (closed || current.connection !== 'connected' || current.pending || !latest ||
+        latest.connection_epoch !== snapshot.connection_epoch ||
+        latest.capability.write_role !== 'authorized_writer') return;
+    const requestedGeneration = generation;
+    update({ pending: section, notice: undefined });
+    try {
+      const confirmed = await invoke<SectionSnapshot>('section_action', {
+        params: {
+          section, action_id: actionId, expected_revision: latest.revision,
+          connection_epoch: latest.connection_epoch, params,
+        },
+      });
+      if (closed || generation !== requestedGeneration || confirmed.section !== section) return;
+      accept(confirmed);
+      return 'applied';
+    } catch (error) {
+      if (closed) return;
+      const failure = rpcError(error);
+      const kind = writeFailure(failure);
+      const reason = failure.details?.reason ?? failure.details?.unavailable_reason;
+      update({ notice: { section, field: actionId, kind, code: failure.error_code, ...(reason && { reason }) } });
+      return kind;
+    } finally {
+      if (!closed) update({ pending: undefined });
+    }
+  }
+
   return {
     state: { subscribe: state.subscribe },
     refresh,
+    action,
     patch,
     patchMany,
     dismissNotice: () => update({ notice: undefined }),
@@ -336,4 +370,5 @@ export function createSectionClient({ invoke, listen }: Transport) {
 }
 
 export type PatchSetting = ReturnType<typeof createSectionClient>['patch'];
+export type RunAction = ReturnType<typeof createSectionClient>['action'];
 export type PatchSettings = ReturnType<typeof createSectionClient>['patchMany'];

@@ -1,7 +1,10 @@
 <script lang="ts">
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
+  import DisclosureButton from '../components/DisclosureButton.svelte';
+  import DisclosurePanel from '../components/DisclosurePanel.svelte';
   import InfoBar from '../components/InfoBar.svelte';
+  import MonitorLayout from '../components/MonitorLayout.svelte';
   import NavigationView from '../components/NavigationView.svelte';
   import NumberInput from '../components/NumberInput.svelte';
   import PopupMenu from '../components/PopupMenu.svelte';
@@ -12,15 +15,20 @@
   import Slider from '../components/Slider.svelte';
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
   import { createBundle, resolve } from '../i18n.svelte';
-  import enSource from '../../../../locales/en/ui-preview.ftl?raw';
-  import frSource from '../../../../locales/fr/ui-preview.ftl?raw';
+  import { catalogSources, matchLanguage } from '../languages';
 
-  let { locale }: { locale: 'en' | 'fr' } = $props();
-  const english = createBundle('en', enSource);
-  const french = createBundle('fr', frSource);
+  let { locale }: { locale: string } = $props();
+  const sources = catalogSources(import.meta.glob<string>('../../../../locales/*/ui-preview.ftl', {
+    eager: true, query: '?raw', import: 'default',
+  }));
+  const english = createBundle('en', sources.en ?? '');
+  const chosen = $derived.by(() => {
+    const code = matchLanguage(locale, Object.keys(sources)) ?? 'en';
+    return code === 'en' ? english : createBundle(code, sources[code] ?? '');
+  });
 
   function text(key: `preview-${string}`): string {
-    return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
+    return resolve(chosen, key) ?? resolve(english, key) ?? key;
   }
 
   let current = $state('first');
@@ -47,6 +55,13 @@
   let collapsedSampleOpen = $state(false);
   let expandedSampleOpen = $state(true);
   let radio = $state('balanced');
+  let disclosed = $state(false);
+  let chosenMonitor = $state('first');
+  // A portrait monitor beside a landscape one, the narrow panel turned clockwise.
+  const monitorTiles = $derived([
+    { id: 'second', label: text('preview-monitor-second'), left: 0, top: 0, width: 29.67, height: 100, rotation: 90 as const },
+    { id: 'first', label: text('preview-monitor-first'), left: 29.67, top: 12.5, width: 70.33, height: 75, rotation: 0 as const },
+  ]);
   let selection = $state('');
   let sliderValue = $state(45);
   let numberValue = $state(30);
@@ -233,6 +248,29 @@
     <SettingsExpander title={text('preview-expander-disabled')} disabled onRequestExpanded={() => {}}>
       <p>{text('preview-expander-body')}</p>
     </SettingsExpander>
+  </section>
+
+  <section>
+    <h2>{text('preview-disclosures')}</h2>
+    <div>
+      <DisclosureButton controls="{id}-disclosure" expanded={disclosed}
+        onRequestExpanded={(value) => (disclosed = value)}>{text('preview-disclosure-title')}</DisclosureButton>
+      <DisclosurePanel id="{id}-disclosure" expanded={disclosed}>
+        <p>{text('preview-disclosure-body')}</p>
+      </DisclosurePanel>
+    </div>
+  </section>
+
+  <section>
+    <h2 id="{id}-monitors">{text('preview-monitor-layouts')}</h2>
+    <MonitorLayout labelledBy="{id}-monitors" ratio={3640 / 1920} tiles={monitorTiles}
+      unplaced={[{ id: 'detached', label: text('preview-monitor-detached') }]}
+      unplacedLabel={text('preview-monitor-unplaced')} selected={chosenMonitor}
+      onSelect={(id) => (chosenMonitor = id)}>
+      {#snippet commands()}
+        <Button>{text('preview-monitor-identify')}</Button>
+      {/snippet}
+    </MonitorLayout>
   </section>
 
   <section>

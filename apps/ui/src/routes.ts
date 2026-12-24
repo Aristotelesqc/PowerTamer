@@ -17,10 +17,13 @@ export interface RouteView {
 // Navigation of docs/design/information-architecture.md, limited to integrated spaces. A group
 // with no integrated item has no heading.
 const automation = 'ui-nav-group-automation';
+const hardware = 'ui-nav-group-hardware';
 const integrated: Record<SettingsPage, { title: string; icon: string; group?: string }> = {
   status: { title: 'ui-nav-home', icon: '' }, // Info
   tiers: { title: 'tiers-title', icon: '', group: automation }, // PowerButton
   keepAwake: { title: 'keep-awake-title', icon: '\uEC32', group: automation }, // Cafe
+  monitors: { title: 'ui-nav-monitors', icon: '\uE7F4', group: hardware }, // TVMonitor
+  lighting: { title: 'lighting-title', icon: '\uE82F', group: hardware }, // Lightbulb
   general: { title: 'ui-nav-settings', icon: '' }, // Settings
 };
 
@@ -42,6 +45,7 @@ export interface ExplorationModule {
   Page: Component<{ route: RouteView; epoch?: string; open: (id: string) => void }>;
   Dashboard: Component<{ epoch: string; keepAwake?: SectionSnapshot; navigate: (id: string) => void }>;
   Observation: Component<{ epoch: string; view?: 'activity' | 'notice'; openActivity?: () => void }>;
+  widePages?: readonly string[];
   windowTitle: string;
   applicationTitle: string;
   /** Message ids. */

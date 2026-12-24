@@ -14,6 +14,14 @@ export function reasonKey(reason: string | null | undefined, fallback = 'ui-reas
     case 'unsupported_hardware':
     case 'unsupported_capability':
       return 'ui-reason-unsupported';
+    case 'update_in_progress':
+      return 'general-updates-update-in-progress';
+    case 'update_other_session_active':
+      return 'general-updates-update-other-session-active';
+    case 'update_unconfigured':
+      return 'general-updates-unavailable-update_unconfigured-detail';
+    case 'update_not_staged':
+      return 'general-updates-not-staged';
     case 'module_unimplemented':
       return 'ui-reason-unimplemented';
     case 'subsystem_degraded':
@@ -62,7 +70,11 @@ export function reasonKey(reason: string | null | undefined, fallback = 'ui-reas
 
 export function sectionNoticeKey(snapshot: SectionSnapshot): string | undefined {
   const { write_role, unavailable_reason, owner_hint } = snapshot.capability;
-  if (snapshot.section === 'status' && unavailable_reason === 'read_only_section') return;
+  if ((snapshot.section === 'status' || snapshot.section === 'monitors') && unavailable_reason === 'read_only_section') return;
+  // Monitors saves only the page's display preferences, so its notice can say what still works.
+  if (snapshot.section === 'monitors' && (unavailable_reason ?? owner_hint) === 'config_unreadable') {
+    return 'monitors-view-unreadable';
+  }
   switch (unavailable_reason ?? owner_hint) {
     case 'external_owner':
     case 'yielded_external_owner':
@@ -79,6 +91,14 @@ export function sectionNoticeKey(snapshot: SectionSnapshot): string | undefined 
   }
   if (write_role === 'unsupported') return 'ui-section-unsupported';
   if (write_role === 'read_only_yielding') return 'ui-section-read-only';
+}
+
+/** The message under a section notice, or nothing when the notice says it all. */
+export function sectionNoticeMessageKey(snapshot: SectionSnapshot): string | undefined {
+  const key = sectionNoticeKey(snapshot);
+  if (key === 'monitors-view-unreadable') return 'monitors-view-unreadable-message';
+  const reason = reasonKey(snapshot.capability.unavailable_reason ?? snapshot.capability.owner_hint);
+  return key && reason !== 'ui-reason-read-only' ? reason : undefined;
 }
 
 export function codedKey(value: unknown, keys: Readonly<Record<string, string>>): string {
@@ -178,12 +198,6 @@ export function readOnlyReason(snapshot: SectionSnapshot, setting: ResolvedSetti
     setting.conflict_or_skip_reason || (action && action.unavailable_reason) ||
     capability.unavailable_reason || capability.owner_hint,
   );
-}
-
-export const languages = ['system', 'en', 'fr'] as const;
-
-export function languageKey(value: string): string | undefined {
-  return languages.find((language) => language === value) && `general-language-${value}`;
 }
 
 export const themes = ['system', 'light', 'dark'] as const;

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import vm from 'node:vm';
+import { languages } from '../catalogs.mjs';
 import { createPlaywrightAdapter } from './adapter.mjs';
 import { composeRunCode } from './compose.mjs';
 import { createGeometryCore } from './core.mjs';
@@ -84,12 +85,70 @@ test('a production build contains no harness, gallery or overlay code', () => {
     assert.ok(emitted.length > 0);
     for (const entry of emitted) {
       const code = readFileSync(join(entry.parentPath, entry.name), 'utf8');
-      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|harness\/Gallery/,
+      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|preview-catalogue-|preview-lab-|data-lab-matrix|lab-cell|harness\/Gallery|rr-workbench|--rr-|data-rr-|__renderrail|renderrail\.inspection-context/,
         `${entry.name} contains harness code`);
     }
     assert.ok(!emitted.some((entry) => /^harness/.test(entry.name)), 'no harness page is emitted');
   } finally {
     rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the RenderRail browser preview builds the development pages under the Pages base (#455)', () => {
+  const out = mkdtempSync(join(tmpdir(), 'pt-site-'));
+  try {
+    execFileSync('pnpm', ['exec', 'vite', 'build', '--mode', 'renderrail', '--outDir', out, '--emptyOutDir'], {
+      cwd: fileURLToPath(new URL('../../', import.meta.url)), stdio: 'pipe', shell: process.platform === 'win32',
+      env: { ...process.env, PT_RENDERRAIL_BASE: '/PowerTamer/', GITHUB_SHA: '0123456789abcdef0123456789abcdef01234567' },
+    });
+    for (const page of ['harness/index.html', 'harness/lab.html', 'harness/primitives.html', 'scripts/fixtures/settings-pages.html']) {
+      const html = readFileSync(join(out, page), 'utf8');
+      assert.match(html, /src="\/PowerTamer\/assets\//, `${page} loads its script under the Pages base`);
+      assert.doesNotMatch(html, /(src|href)="https?:/, `${page} loads nothing from another origin`);
+    }
+    assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /url=harness\//, 'the site root sends visitors to the workbench');
+    assert.ok(readdirSync(out).includes('.nojekyll'), 'GitHub Pages serves the files as built');
+    const scripts = readdirSync(join(out, 'assets')).filter((name) => name.endsWith('.js'))
+      .map((name) => readFileSync(join(out, 'assets', name), 'utf8')).join('\n');
+    assert.match(scripts, /0123456789abcdef0123456789abcdef01234567/, 'the copied context names the commit the site was built from');
+    assert.doesNotMatch(scripts, /__renderrail\/revision/, 'the static site does not ask a dev server for its revision');
+    assert.ok(!readdirSync(out, { recursive: true }).some((name) => String(name).endsWith('.map')), 'no source maps');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the workbench Components page renders like the application page', () => {
+  // The workbench frames harness/primitives.html on every host (#455): it needs the
+  // application page's solid window surface and its text-scale opt-in.
+  const app = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../../harness/primitives.html', import.meta.url), 'utf8');
+  for (const marker of ['data-backdrop="solid"', '<meta name="text-scale" content="scale" />']) {
+    assert.ok(app.includes(marker), `index.html still has ${marker}`);
+    assert.ok(page.includes(marker), `harness/primitives.html has ${marker}`);
+  }
+});
+
+test('the browser preview base must be an absolute folder path', async () => {
+  const { siteBase } = await import('../../harness/site.ts');
+  assert.equal(siteBase({}), '/PowerTamer/');
+  assert.equal(siteBase({ PT_RENDERRAIL_BASE: '/' }), '/');
+  for (const bad of ['PowerTamer/', '/PowerTamer', 'https://example.com/', '/a b/', '//evil/']) {
+    assert.throws(() => siteBase({ PT_RENDERRAIL_BASE: bad }), /PT_RENDERRAIL_BASE/, bad);
+  }
+});
+
+test('every workbench message exists in every preview catalog', () => {
+  // The workbench falls back to the key itself when a message is missing, which a
+  // reviewer would only notice on screen; check the literal keys it uses instead.
+  const gallery = source('../../harness/Gallery.svelte');
+  const used = new Set(gallery.match(/preview-harness-[a-z-]*[a-z]/g));
+  for (const theme of ['system', 'light', 'dark']) used.add(`preview-harness-theme-${theme}`);
+  assert.ok(used.size > 20);
+  for (const locale of languages) {
+    const catalog = readFileSync(new URL(`../../../../locales/${locale}/ui-preview.ftl`, import.meta.url), 'utf8');
+    const defined = new Set([...catalog.matchAll(/^(preview-harness-[a-z-]+) = \S/gm)].map(([, key]) => key));
+    for (const key of used) assert.ok(defined.has(key), `${locale}: ${key}`);
   }
 });
 
@@ -100,6 +159,19 @@ test('composed run-code is one function expression that injects geometry and opt
   assert.deepEqual(JSON.parse(JSON.stringify(await run('page'))),
     { scenario: 'demo', tolerance: 0.5, overlay: 'function', page: 'page' });
   assert.throws(() => composeRunCode('const x = 1;'), /single async function/);
+});
+
+test('a composed host that throws midway hands over the reports it already built (#334)', async () => {
+  const input = JSON.stringify({
+    scenario: 'measured-before-throw', component: 'unit', command: 'node --test', environment: {},
+    snapshots: [{ state: 'off', subjects: { s: { rect: { x: 0, y: 0, width: 10, height: 10 } } } }, { state: 'on', subjects: { s: { rect: { x: 0, y: 0, width: 10, height: 10 } } } }],
+    invariants: [{ id: 'stable', kind: 'stable-bounds', subject: 's' }],
+  });
+  const code = composeRunCode(`async (page, { geometry }) => { geometry.core.buildReport(${input}); throw new Error('step timed out'); }`);
+  const run = vm.runInNewContext(`(${code})`, {});
+  const error = await run('page').then(() => null, (thrown) => thrown);
+  assert.equal(error?.message, 'step timed out');
+  assert.deepEqual(Array.from(error.reports, ({ scenario }) => scenario), ['measured-before-throw']);
 });
 
 test('stable bounds pass within 0.5 px and fail at a structural shift', () => {

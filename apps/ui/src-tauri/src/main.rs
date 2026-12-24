@@ -7,8 +7,10 @@ mod exploration;
 mod i18n;
 #[cfg(powertamer_mock)]
 mod mock_icon;
+mod monitors;
 mod single_instance;
 mod startup;
+mod update_lock;
 mod webview;
 
 use accent::{AccentRamp, AccentSettings};
@@ -283,6 +285,18 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let update_lease = match update_lock::acquire_if_installed() {
+        Ok(lease) => lease,
+        Err(update_lock::LockError::Held) => {
+            eprintln!("UI_UPDATE_IN_PROGRESS");
+            return ExitCode::SUCCESS;
+        }
+        Err(update_lock::LockError::Io(code)) => {
+            eprintln!("UI_UPDATE_LOCK_FAILED: {code}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     let instance_lock = match single_instance::acquire(&instance_key) {
         Ok(single_instance::AcquireResult::Owner(lock)) => {
             std::sync::Arc::new(std::sync::Mutex::new(Some(lock)))
@@ -345,6 +359,9 @@ fn main() -> ExitCode {
         core_pipe::section_list,
         core_pipe::section_get,
         core_pipe::section_patch,
+        monitors::identify_monitors,
+        monitors::open_display_settings,
+        core_pipe::section_action,
         exploration::exploration_admission,
         exploration::exploration_get,
         exploration::exploration_set
@@ -355,7 +372,10 @@ fn main() -> ExitCode {
         finish_startup,
         core_pipe::section_list,
         core_pipe::section_get,
-        core_pipe::section_patch
+        core_pipe::section_patch,
+        monitors::identify_monitors,
+        monitors::open_display_settings,
+        core_pipe::section_action
     ]);
     let app = builder.build(tauri::generate_context!());
     let app = match app {
@@ -380,6 +400,7 @@ fn main() -> ExitCode {
 
     app.run(|_, _| {});
     drop(instance_lock);
+    drop(update_lease);
     ExitCode::SUCCESS
 }
 

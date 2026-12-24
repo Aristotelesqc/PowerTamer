@@ -121,6 +121,20 @@ mockIPC(async (command, { params, connectionEpoch, key, value } = {}) => {
     reads.push({ command, params });
     return command === 'section_list' ? { sections: [...sections.values()] } : sections.get(params.section);
   }
+  if (command === 'section_action') {
+    if (params.section === 'general' && params.action_id.startsWith('updates.')) {
+      requests.push(params);
+      const descriptor = sections.get('general').actions.find((entry) => entry.action_id === params.action_id);
+      if (!descriptor?.allowed) throw { error_code: 'action_unavailable' };
+      if (params.action_id === 'updates.set_mode') {
+        return change('general', (snapshot) => {
+          snapshot.desired_settings.values.update_mode = setting(params.params.update_mode,
+            params.params.update_mode === 'ask' ? 0 : snapshot.revision, 'hardware_baseline');
+        });
+      }
+    }
+    return sections.get(params.section);
+  }
   if (command === 'section_patch') {
     requests.push(params);
     const before = sections.get(params.section);
@@ -217,6 +231,28 @@ window.settingsFixture = {
     snapshot.actions[0] = defaults.general.actions[0];
     snapshot.desired_settings.values.locale = setting(value, snapshot.revision, 'hardware_baseline');
   }),
+  // Replaces part of the updater state (docs/core-pipe-mock.md#updater-contract). The updater's reason
+  // also gates the actions this page uses and the update mode, as the core does.
+  setUpdates: (fields) => change('general', (snapshot) => {
+    const updates = Object.assign(snapshot.observed_context.updates, structuredClone(fields));
+    const reason = updates.unavailable_reason;
+    for (const action of snapshot.actions) {
+      if (['updates.check_now', 'updates.install_and_restart', 'updates.set_mode'].includes(action.action_id)) {
+        let unavailable = reason;
+        if (!unavailable && action.action_id === 'updates.install_and_restart') {
+          if (!['available', 'staged'].includes(updates.phase)) unavailable = 'update_not_staged';
+          else if (updates.blocked_by.length) unavailable = 'stream_lease_active';
+        }
+        if (!reason &&
+            ['checking', 'downloading', 'verifying'].includes(updates.phase)) unavailable = 'update_in_progress';
+        Object.assign(action, { allowed: unavailable === null, unavailable_reason: unavailable });
+      } else if (action.action_id.startsWith('updates.') && reason === null) {
+        Object.assign(action, { allowed: false, unavailable_reason: 'module_unimplemented' });
+      }
+    }
+    const mode = snapshot.desired_settings.values.update_mode;
+    snapshot.desired_settings.values.update_mode = { ...mode, conflict_or_skip_reason: reason };
+  }),
   scenarios: SCENARIO_IDS,
   scenarioInfo: SCENARIO_INFO,
   // Puts the simulated core in a named scenario (scenarios.js); resolves once it is applied.
@@ -245,10 +281,28 @@ const systemLanguage = new URLSearchParams(location.search).get('system') ?? 'en
 // ?profile=exploratory mounts the exploratory shell exactly as a mock-capable host would.
 const exploration = new URLSearchParams(location.search).get('profile') === 'exploratory'
   ? (await import('../../src/exploration/index.ts')).default : undefined;
-mount(SettingsView, { target: document.body, props: { systemLanguage, exploration, mockLaunch: !!exploration } });
-// ?scenario=<id> starts the fixture in a named scenario (scenarios.js).
-const requestedScenario = new URLSearchParams(location.search).get('scenario');
+// ?page=<id> opens that settings page first, and the URL follows navigation (without a
+// reload), so RenderRail's copied command reopens the page that was inspected. Exploratory
+// pages are left out of the URL: they only open inside an admitted session.
+const initialPage = new URLSearchParams(location.search).get('page') ?? undefined;
+const onPageChange = (page) => {
+  const url = new URL(location.href);
+  if (page && page !== 'status') url.searchParams.set('page', page);
+  else url.searchParams.delete('page');
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+};
+mount(SettingsView, {
+  target: document.body,
+  props: { systemLanguage, exploration, mockLaunch: !!exploration, initialPage, onPageChange },
+});
+// ?scenario=<id> starts the fixture in a named scenario (scenarios.js). data-scenario
+// names the scenario asked for; data-scenario-applied is set only once it has been
+// applied (to "" when none was asked for), so a contract waits on it rather than on
+// `load`, which does not wait for this module's top-level await (#334). A scenario
+// that fails to apply never sets it, and its rejection is an uncaught page error.
+const requestedScenario = new URLSearchParams(location.search).get('scenario') ?? '';
 if (requestedScenario) {
   document.documentElement.dataset.scenario = requestedScenario;
   await window.settingsFixture.applyScenario(requestedScenario);
 }
+document.documentElement.dataset.scenarioApplied = requestedScenario;

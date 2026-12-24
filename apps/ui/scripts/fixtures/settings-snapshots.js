@@ -9,6 +9,23 @@ const action = (action_id, unavailable_reason = null) => ({
   action_id, allowed: unavailable_reason === null, unavailable_reason,
 });
 
+const monitor = (index, edid_model_id, monitor_name, desktop_mode, physical_size_mm) => ({
+  resource_id: `monitor:EXAMPLE#${index}`, display_name: `\\\\.\\DISPLAY${index}`, edid_model_id,
+  physical_monitor_count: 1, monitor_name, adapter_name: 'Example Graphics Adapter', desktop_mode, physical_size_mm,
+});
+
+// The updater contract of a `local` build (docs/core-pipe-mock.md#updater-contract).
+const updateActions = [
+  'updates.check_now', 'updates.install_and_restart', 'updates.set_mode', 'updates.set_channel',
+  'updates.revert_previous', 'updates.list_builds', 'updates.install_build',
+];
+const localUpdates = {
+  unavailable_reason: 'non_release_build',
+  installed: { version: '0.1.0-local', label: 'v0.1.0-local', channel: 'local' },
+  previous: null, phase: 'idle', target: null, progress: null, error_code: null, refusal_code: null,
+  last_checked_at_utc: null, blocked_by: [], can_leave_dev: null, leave_dev_reason: null,
+};
+
 export function realSettingsSnapshots(connection_epoch = '1') {
   const windows = {
     presence: 'present', input_origin: 'unknown_origin', display_state: 'on', power_source: 'short_term',
@@ -39,9 +56,10 @@ export function realSettingsSnapshots(connection_epoch = '1') {
       locale: setting('system', 0, 'hardware_baseline'),
       tray_icon_enabled: setting(true, 0, 'hardware_baseline', 'tray_visibility_unimplemented'),
       theme: setting('system', 0, 'hardware_baseline'),
-    }, { locale_scope: 'all_surfaces' }, [
+      update_mode: setting('ask', 0, 'hardware_baseline', 'non_release_build'),
+    }, { locale_scope: 'all_surfaces', updates: localUpdates }, [
       action('general.set_locale'), action('general.set_tray_enabled', 'tray_visibility_unimplemented'),
-      action('general.set_theme'),
+      action('general.set_theme'), ...updateActions.map((id) => action(id, 'non_release_build')),
     ]),
     keepAwake: snapshot('keepAwake', { enabled: setting(false, 0, 'hardware_baseline') }, {
       active: null, session_enabled: true, apply_pending: false, apply_error: null,
@@ -59,6 +77,29 @@ export function realSettingsSnapshots(connection_epoch = '1') {
         },
       ],
     }, [action('keepAwake.set_enabled')]),
+    monitors: snapshot('monitors', {
+      layout_scale: setting('physical', 0, 'hardware_baseline'),
+      layout_anchor: setting('start', 0, 'hardware_baseline'),
+    }, {
+      discovery: 'observed', discovery_error: null,
+      monitors: [
+        monitor('1', 'EXA0027', 'Example 27', { x: 0, y: 0, width: 2560, height: 1440, refresh_hz: 144, rotation: 0 }, { width: 597, height: 336 }),
+        monitor('2', 'EXA0024', 'Example 24', { x: -1080, y: -240, width: 1080, height: 1920, refresh_hz: 60, rotation: 90 }, { width: 531, height: 299 }),
+      ],
+      ambiguous_displays: [],
+    }, [
+      action('monitors.set_layout_scale'), action('monitors.set_layout_anchor'),
+      ...['monitors.set_opt_in', 'monitors.restore_now', 'monitors.forget_record'].map((id) => action(id, 'module_unimplemented')),
+    ]),
+    lighting: snapshot('lighting', {
+      enabled: setting(false, 0, 'hardware_baseline'),
+      base_profile: setting('', 0, 'hardware_baseline'),
+      display_off_profile: setting('', 0, 'hardware_baseline'),
+    }, {
+      server: 'reachable', protocol_version: 6, active_profile_supported: true,
+      profiles: ['Day', 'Night'], last_load: null, active_profile: null, restore_owed: false, last_capture: null,
+      console: true, displays: 'on',
+    }, [action('lighting.refresh'), action('lighting.retry'), action('lighting.capture')]),
     tiers: snapshot('tiers', Object.fromEntries(Object.entries({
       enabled: false, drowsy_dwell_sec: 120, drowsy_enter_core_pct: 25, drowsy_exit_core_pct: 50,
       drowsy_enter_total_pct: 10, drowsy_exit_total_pct: 20, drowsy_enter_busy_cores: 0.5,

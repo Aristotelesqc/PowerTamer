@@ -1,0 +1,274 @@
+<script module lang="ts">
+  // The chosen monitor and its folded details outlive the page while the window is open: leaving
+  // Monitors and coming back finds them as they were. A monitor that is gone falls back to the first.
+  const remembered = $state<{ chosen?: string; detailsOpen: boolean }>({ detailsOpen: false });
+</script>
+
+<script lang="ts">
+  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import Button from '../components/Button.svelte';
+  import DisclosureButton from '../components/DisclosureButton.svelte';
+  import DisclosurePanel from '../components/DisclosurePanel.svelte';
+  import InfoBar from '../components/InfoBar.svelte';
+  import MonitorLayout from '../components/MonitorLayout.svelte';
+  import RadioGroup from '../components/RadioGroup.svelte';
+  import Select from '../components/Select.svelte';
+  import SettingsCard from '../components/SettingsCard.svelte';
+  import SettingsExpander from '../components/SettingsExpander.svelte';
+  import { t } from '../i18n.svelte';
+  import type { PatchSetting, SectionSnapshot } from '../section-client';
+  import {
+    canAdjustPlacement, layOut, monitorLabels, readDiscovery, type LayoutAnchor, type LayoutScale, type Monitor, type Rotation,
+  } from './monitors-layout';
+  import { readOnlyReason } from './section-presentation';
+
+  let { snapshot, busy, patch }: { snapshot: SectionSnapshot; busy: boolean; patch: PatchSetting } = $props();
+  const group = $props.id();
+  const discovery = $derived(readDiscovery(snapshot.observed_context));
+  const monitors = $derived(discovery.state === 'observed' ? discovery.monitors : []);
+  const scaleSetting = $derived(snapshot.desired_settings.values.layout_scale);
+  const anchorSetting = $derived(snapshot.desired_settings.values.layout_anchor);
+  // Real size and the top edge are the defaults, also when the core has not published the setting.
+  const scale = $derived<LayoutScale>(scaleSetting?.value === 'windows' ? 'windows' : 'physical');
+  const anchor = $derived<LayoutAnchor>(anchorSetting?.value === 'center' || anchorSetting?.value === 'end'
+    ? anchorSetting.value : 'start');
+  let customizing = $state(false);
+  const scaleLocked = $derived(!scaleSetting ||
+    !!readOnlyReason(snapshot, scaleSetting, 'monitors.set_layout_scale'));
+  const showPlacement = $derived(scale === 'physical' && canAdjustPlacement(monitors));
+  const anchorLocked = $derived(busy || scale === 'windows' || !anchorSetting ||
+    !!readOnlyReason(snapshot, anchorSetting, 'monitors.set_layout_anchor'));
+  const layout = $derived(layOut(monitors, { scale, anchor }));
+  const showViews = $derived(layout.tiles.length > 1 && layout.tiles.some(({ monitor }) => monitor.physical_size_mm));
+  const labels = $derived(monitorLabels(monitors, { scale, anchor }));
+  const scaleOptions = $derived([
+    { value: 'physical', title: t('monitors-scale-physical'), description: t('monitors-size-hint') },
+    { value: 'windows', title: t('monitors-scale-windows'), description: t('monitors-pixels-hint') },
+  ]);
+  const anchorOptions = $derived([
+    { value: 'start', label: t('monitors-anchor-start') },
+    { value: 'center', label: t('monitors-anchor-center') },
+    { value: 'end', label: t('monitors-anchor-end') },
+  ]);
+  // Simulated monitors do not match this computer's displays, so nothing is drawn on them.
+  const simulated = $derived(snapshot.capability.simulated === true || snapshot.observed_context.simulated === true);
+  const selected = $derived(monitors.find(({ resource_id }) => resource_id === remembered.chosen) ??
+    layout.tiles[0]?.monitor ?? monitors[0]);
+  let failure = $state<string>();
+  let identifying = $state(false);
+
+  const label = (item: Monitor) => labels.get(item.resource_id) ?? item.display_name;
+  const tiles = $derived(layout.tiles.map(({ monitor, ...box }) => ({ id: monitor.resource_id, label: label(monitor), ...box })));
+  const unplaced = $derived(layout.unplaced.map((item) => ({ id: item.resource_id, label: label(item) })));
+  const canIdentify = $derived(isTauri() && !simulated && layout.tiles.length > 0);
+
+  const orientationKeys: Record<Rotation, string> = {
+    0: 'monitors-landscape', 90: 'monitors-portrait', 180: 'monitors-landscape-flipped', 270: 'monitors-portrait-flipped',
+  };
+  // Known facts only; numbers go in as text so Fluent applies no grouping.
+  const dimensions = (width: number, height: number) =>
+    t('monitors-dimensions', { width: String(width), height: String(height) });
+  const diagonal = (item: Monitor) => item.physical_size_mm
+    ? Math.round(Math.hypot(item.physical_size_mm.width, item.physical_size_mm.height) / 25.4) : 0;
+  const summaryOf = (item: Monitor) => {
+    const mode = item.desktop_mode;
+    return [
+      diagonal(item) > 0 ? t('monitors-diagonal', { inches: String(diagonal(item)) }) : '',
+      mode ? dimensions(mode.width, mode.height) : '',
+      mode?.refresh_hz ? t('monitors-refresh-value', { rate: String(mode.refresh_hz) }) : '',
+      mode && mode.rotation !== 0 ? t(orientationKeys[mode.rotation]) : '',
+    ].filter(Boolean).join(' · ');
+  };
+  const detailsOf = (item: Monitor): [string, string][] => {
+    const mode = item.desktop_mode;
+    const size = item.physical_size_mm;
+    return ([
+      [t('monitors-physical-size'), size ? t('monitors-size-mm', {
+        width: String(Math.round(size.width)), height: String(Math.round(size.height)),
+      }) : ''],
+      [t('monitors-resolution'), mode ? dimensions(mode.width, mode.height) : ''],
+      [t('monitors-refresh'), mode?.refresh_hz ? t('monitors-refresh-value', { rate: String(mode.refresh_hz) }) : ''],
+      [t('monitors-orientation'), mode ? t(orientationKeys[mode.rotation]) : ''],
+      [t('monitors-position'), mode ? t('monitors-position-value', { x: String(mode.x), y: String(mode.y) }) : ''],
+      [t('monitors-adapter'), item.adapter_name ?? ''],
+      [t('monitors-model'), item.edid_model_id ?? ''],
+      [t('monitors-output'), item.display_name],
+    ] as [string, string][]).filter(([, value]) => value !== '');
+  };
+
+  // The defaults are inherited, so resetting the section has nothing left to restore.
+  const save = (field: 'layout_scale' | 'layout_anchor', value: string, initial: string) =>
+    patch(snapshot, field, value === initial ? { op: 'inherit' } : { op: 'override', value });
+
+  async function identify(): Promise<void> {
+    if (identifying) return;
+    identifying = true;
+    try {
+      await invoke('identify_monitors', {
+        // Monitors under "Position unknown" get a label too; the host matches them by device name.
+        monitors: [...layout.tiles.map(({ monitor }) => monitor), ...layout.unplaced]
+          .map((monitor) => ({ display_name: monitor.display_name, label: label(monitor) })),
+      });
+      failure = undefined;
+    } catch {
+      failure = 'monitors-identify-failed';
+    } finally {
+      identifying = false;
+    }
+  }
+
+  async function openDisplaySettings(): Promise<void> {
+    try {
+      await invoke('open_display_settings');
+      failure = undefined;
+    } catch {
+      failure = 'monitors-windows-settings-failed';
+    }
+  }
+</script>
+
+{#snippet commands()}
+  {#if showViews}
+    <DisclosureButton controls="{group}-preferences" expanded={customizing}
+      onRequestExpanded={(value) => { customizing = value; }}>{t('monitors-customize')}</DisclosureButton>
+  {/if}
+  {#if canIdentify}
+    <Button aria-disabled={identifying || undefined} onclick={() => void identify()}>{t('monitors-identify')}</Button>
+  {/if}
+{/snippet}
+
+{#snippet preferences()}
+  <DisclosurePanel id="{group}-preferences" expanded={customizing}>
+    <RadioGroup title={t('monitors-scale')} options={scaleOptions} value={scale} {busy}
+      disabled={scaleLocked} onRequestChange={async (value) => { await save('layout_scale', value, 'physical'); }} />
+    {#if showPlacement}
+      <div class="placement">
+        <Select label={t('monitors-anchor')} value={anchor} options={anchorOptions} disabled={anchorLocked}
+          describedBy="{group}-placement" onRequestChange={(value) => save('layout_anchor', value, 'start')} />
+        <p class="hint" id="{group}-placement">{t('monitors-anchor-hint')}</p>
+      </div>
+    {/if}
+  </DisclosurePanel>
+{/snippet}
+
+{#if discovery.state === 'failed'}
+  <InfoBar tone="caution" title={t('monitors-failed')}
+    message={t('monitors-failed-message', { code: discovery.code ?? '?' })} />
+{:else if discovery.state === 'pending'}
+  <SettingsCard title={t('monitors-pending')} />
+{:else if monitors.length === 0}
+  <SettingsCard title={t('monitors-none')} />
+{:else}
+  <section class="layout" aria-labelledby="{group}-title">
+    <h2 id="{group}-title" class="u-sr-only">{t('monitors-layout')}</h2>
+    <p class="hint">{t('monitors-layout-description')}</p>
+    <!-- One canvas: the drawing on a stage of constant height, its commands along the bottom edge as
+         in Windows Settings > Display, and the diagram preferences unfolding below without moving it. -->
+    <MonitorLayout labelledBy="{group}-title" ratio={layout.ratio} {tiles} {unplaced}
+      unplacedLabel={t('monitors-unplaced')} selected={selected?.resource_id}
+      onSelect={(id) => { remembered.chosen = id; }}
+      commands={showViews || canIdentify ? commands : undefined} footer={showViews ? preferences : undefined} />
+  </section>
+  {#if failure}
+    <InfoBar tone="caution" title={t(failure)}
+      dismiss={{ label: t('ui-dismiss-notice'), onclick: () => { failure = undefined; } }} />
+  {/if}
+  {#if selected}
+    <header class="monitor-header">
+      <h2 class="monitor-title">{label(selected)}</h2>
+      {#if summaryOf(selected)}<p class="monitor-summary u-tabular">{summaryOf(selected)}</p>{/if}
+    </header>
+    <SettingsExpander title={t('monitors-details')} expanded={remembered.detailsOpen}
+      onRequestExpanded={(value) => { remembered.detailsOpen = value; }}>
+      <dl class="facts u-tabular">
+        {#each detailsOf(selected) as [name, value] (name)}
+          <div class="fact"><dt>{name}</dt><dd>{value}</dd></div>
+        {/each}
+      </dl>
+    </SettingsExpander>
+  {/if}
+  {#if isTauri() && !simulated}
+    <div class="windows-settings">
+      <Button variant="subtle" onclick={() => void openDisplaySettings()}>
+        <span>{t('monitors-windows-settings')} <span aria-hidden="true">↗</span></span>
+      </Button>
+    </div>
+  {/if}
+{/if}
+{#if discovery.state === 'observed' && discovery.ambiguous.length > 0}
+  <InfoBar title={t('monitors-ambiguous', {
+    outputs: discovery.ambiguous.map(({ display_name }) => display_name.replace(/^\\\\\.\\/, '')).join(', '),
+  })}
+    message={t('monitors-ambiguous-message')} />
+{/if}
+
+<style>
+  .layout {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .hint {
+    margin: 0;
+    color: var(--text-secondary);
+  }
+
+  .placement {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  .windows-settings {
+    margin-block-start: var(--space-3);
+  }
+
+  .monitor-header {
+    display: grid;
+    margin-block-start: var(--space-4);
+  }
+
+  .monitor-title {
+    margin: 0;
+    font-size: var(--text-size-subtitle);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-subtitle);
+  }
+
+  .monitor-summary {
+    margin: 0;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  /* Label and value in two columns; one column when the page is narrow or zoomed. */
+  .facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--space-2) var(--space-4);
+    margin: 0;
+  }
+
+  .fact {
+    display: contents;
+  }
+
+  .facts dt {
+    color: var(--text-secondary);
+  }
+
+  .facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  @media (width <= 30em) {
+    .facts {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+
+    .fact dd {
+      margin-block-end: var(--space-2);
+    }
+  }
+</style>

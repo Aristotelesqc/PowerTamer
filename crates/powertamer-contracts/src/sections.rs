@@ -11,18 +11,20 @@ pub enum Section {
     Tiers,
     KeepAwake,
     General,
+    Lighting,
     Cpu,
     Gpu,
     Profiles,
 }
 
 impl Section {
-    pub const ACTIVE: [Self; 5] = [
+    pub const ACTIVE: [Self; 6] = [
         Self::Status,
         Self::Monitors,
         Self::Tiers,
         Self::KeepAwake,
         Self::General,
+        Self::Lighting,
     ];
     pub const RESERVED: [Self; 3] = [Self::Cpu, Self::Gpu, Self::Profiles];
 }

@@ -3,22 +3,62 @@ use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 use std::collections::HashSet;
 
-/// Language-neutral failure codes. Every failure leaves installed binaries and configuration
-/// untouched (ADR 0009 §3).
+/// The ADR 0009 §3 updater error codes, reported in `observed_context.updates.error_code`.
+/// Every failure leaves installed binaries and configuration untouched (ADR 0009 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpdateError {
+    /// The manifest or archive could not be fetched.
+    NetworkError,
     SignatureInvalid,
+    /// The downloaded archive's size or SHA-256 differs from the signed manifest.
+    ChecksumMismatch,
     RollbackBlocked,
+    /// The new build failed its startup check and the previous build was restored.
+    RollbackTriggered,
     /// Malformed manifest, or a channel, architecture, schema, floor or ceiling mismatch.
     ArchiveInvalid,
+    /// Another Windows session of this user runs PowerTamer from the same install.
+    OtherSessionActive,
+    /// An update step already runs, or holds `update.lock` exclusively.
+    InProgress,
+    /// A mock core or window opened from this install is starting or running (ADR 0038 §3).
+    MockRunning,
+    /// The disk holding `updates\` has no room left, or the disk quota is used up (ADR 0036 §4).
+    DiskFull,
+    /// Any other local file failure while downloading, extracting or staging: access denied, a
+    /// file another process holds open, a refused rename (ADR 0036 §4).
+    FileError,
 }
 
 impl UpdateError {
+    /// Every code: the ADR 0009 §3 list, the two of ADR 0036 §4, then the one of ADR 0038 §3.
+    pub(crate) const ALL: [Self; 11] = [
+        Self::NetworkError,
+        Self::SignatureInvalid,
+        Self::ChecksumMismatch,
+        Self::ArchiveInvalid,
+        Self::RollbackBlocked,
+        Self::RollbackTriggered,
+        Self::OtherSessionActive,
+        Self::InProgress,
+        Self::DiskFull,
+        Self::FileError,
+        Self::MockRunning,
+    ];
+
     pub(crate) fn code(self) -> &'static str {
         match self {
+            Self::NetworkError => "update_network_error",
             Self::SignatureInvalid => "update_signature_invalid",
+            Self::ChecksumMismatch => "update_checksum_mismatch",
             Self::RollbackBlocked => "update_rollback_blocked",
+            Self::RollbackTriggered => "update_rollback_triggered",
             Self::ArchiveInvalid => "update_archive_invalid",
+            Self::OtherSessionActive => "update_other_session_active",
+            Self::InProgress => "update_in_progress",
+            Self::MockRunning => "update_mock_running",
+            Self::DiskFull => "update_disk_full",
+            Self::FileError => "update_file_error",
         }
     }
 }
@@ -44,6 +84,10 @@ pub(crate) struct Manifest {
     pub(crate) min_supported_upgrade_from: String,
     pub(crate) elevated_helper_protocol_version: u32,
     pub(crate) schema_ceilings: SchemaCeilings,
+    /// Signed capability identifiers, such as `developer-mode` (ADR 0009 §3, ADR 0027 §4). An
+    /// absent field declares none.
+    #[serde(default)]
+    pub(crate) capabilities: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,6 +153,13 @@ impl Manifest {
         SemVer::parse(&self.version)
     }
 
+    /// Whether the signed manifest declares `capability`.
+    pub(crate) fn has_capability(&self, capability: &str) -> bool {
+        self.capabilities
+            .iter()
+            .any(|declared| declared == capability)
+    }
+
     fn validate(&self, channel: Channel) -> Result<(), UpdateError> {
         let ok = self.schema_version == 1
             && self.channel == channel
@@ -122,7 +173,8 @@ impl Manifest {
             && self.archive.size_bytes > 0
             && valid_sha256(&self.archive.sha256)
             && !self.files.is_empty()
-            && self.files_are_safe();
+            && self.files_are_safe()
+            && self.capabilities_are_valid();
         if ok {
             Ok(())
         } else {
@@ -130,22 +182,59 @@ impl Manifest {
         }
     }
 
-    fn files_are_safe(&self) -> bool {
+    /// ADR 0034 §2 as amended by ADR 0035. Only the CLI may be nested.
+    pub(super) fn files_are_safe(&self) -> bool {
         let mut seen = HashSet::new();
         self.files.iter().all(|file| {
-            valid_relative_path(&file.path)
+            (file.path == CLI_PATH || valid_install_file_name(&file.path))
                 && valid_sha256(&file.sha256)
                 && seen.insert(file.path.to_ascii_lowercase())
+        }) && !(seen.contains(CLI_PATH) && seen.contains("cli"))
+    }
+
+    /// Identifiers are lowercase ASCII words joined by hyphens, each declared once.
+    fn capabilities_are_valid(&self) -> bool {
+        let mut seen = HashSet::new();
+        self.capabilities.iter().all(|capability| {
+            !capability.is_empty()
+                && capability.split('-').all(|word| {
+                    !word.is_empty() && word.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9'))
+                })
+                && seen.insert(capability.as_str())
         })
     }
 }
 
-fn valid_sha256(text: &str) -> bool {
+pub(super) const CLI_PATH: &str = "cli/pwrtmr.exe";
+
+pub(super) fn valid_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn valid_file_name(text: &str) -> bool {
     !text.is_empty() && valid_relative_path(text) && !text.contains('/')
+}
+
+/// A plain file name for the install folder (ADR 0034 §2): only ASCII letters, digits, `.`, `-`
+/// and `_`, so no folder, space, stream, wildcard or reserved character; no trailing dot; and no
+/// Windows device name (`CON`, `CONIN$`, `NUL`, `COM1` and the like, with or without an
+/// extension), on top of [`valid_relative_path`].
+pub(super) fn valid_install_file_name(text: &str) -> bool {
+    const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let stem = text
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let numbered_device = (stem.starts_with("com") || stem.starts_with("lpt"))
+        && stem.len() == 4
+        && matches!(stem.as_bytes()[3], b'1'..=b'9');
+    valid_file_name(text)
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        && !DEVICES.contains(&stem.as_str())
+        && !numbered_device
 }
 
 /// Rejects rooted paths, drive or stream colons, backslashes, empty, `.` and `..` segments.
@@ -158,7 +247,7 @@ fn valid_relative_path(text: &str) -> bool {
 }
 
 /// Strict `YYYY-MM-DDTHH:MM:SSZ`, so string order equals time order.
-fn valid_timestamp(text: &str) -> bool {
+pub(super) fn valid_timestamp(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.len() == 20
         && bytes.iter().enumerate().all(|(i, &b)| match i {
@@ -180,6 +269,34 @@ fn valid_timestamp(text: &str) -> bool {
 pub(crate) struct State {
     pub(crate) highest_accepted_version: Option<String>,
     pub(crate) highest_published_at_utc: Option<String>,
+}
+
+impl State {
+    /// Raises the high-water marks to a verified manifest's version and publication time. Marks
+    /// never move down, so a replayed older manifest stays refused. The store calls it on the
+    /// manifest's own channel.
+    pub(super) fn accept(&mut self, manifest: &Manifest) {
+        let raise_version = match (
+            manifest.semver(),
+            self.highest_accepted_version
+                .as_deref()
+                .and_then(SemVer::parse),
+        ) {
+            (Some(candidate), Some(high)) => candidate > high,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if raise_version {
+            self.highest_accepted_version = Some(manifest.version.clone());
+        }
+        if self
+            .highest_published_at_utc
+            .as_deref()
+            .is_none_or(|high| manifest.published_at_utc.as_str() > high)
+        {
+            self.highest_published_at_utc = Some(manifest.published_at_utc.clone());
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -349,6 +466,8 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
 
     #[test]
     fn accepts_a_well_formed_manifest_for_its_channel_only() {
+        let cli = json("dev", "0.1.0-dev.5+abc1234").replace("powertamer-ui.exe", CLI_PATH);
+        assert!(parse(&cli, Channel::Dev).is_ok());
         assert!(parse(&json("dev", "0.1.0-dev.5+abc1234"), Channel::Dev).is_ok());
         assert_eq!(
             parse(&json("dev", "0.1.0-dev.5+abc1234"), Channel::Stable).err(),
@@ -371,6 +490,36 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
             good.replace(&"a".repeat(64), &"A".repeat(64)),
             good.replace("\"label\"", "\"extra\":1,\"label\""),
             good.replace("0.1.0-dev.5+abc1234", "not-a-version"),
+            // ADR 0034 §2: plain file names directly in the install folder.
+            good.replace("powertamer-ui.exe", "bin/powertamer-ui.exe"),
+            good.replace("powertamer-ui.exe", "cli/other.exe"),
+            good.replace("powertamer-ui.exe", "CLI/pwrtmr.exe"),
+            good.replace("powertamer-ui.exe", "cli/../pwrtmr.exe"),
+            good.replace("powertamer-ui.exe", "cli/pwrtmr.exe:stream"),
+            good.replace("powertamer-ui.exe", "cli/pwrtmr.exe")
+                .replace("powertamer.exe", "CLI"),
+            good.replace("powertamer-ui.exe", "powertamer-ui.exe."),
+            good.replace("powertamer-ui.exe", "powertamer-ui.exe "),
+            good.replace("powertamer-ui.exe", "NUL"),
+            good.replace("powertamer-ui.exe", "con.txt"),
+            good.replace("powertamer-ui.exe", "Com7.dll"),
+            good.replace("powertamer-ui.exe", "lpt1"),
+            good.replace("powertamer-ui.exe", "con .dll"),
+            good.replace("powertamer-ui.exe", "CONIN$"),
+            good.replace("powertamer-ui.exe", "conout$.txt"),
+            good.replace("powertamer-ui.exe", "com\u{b9}.dll"),
+            good.replace("powertamer-ui.exe", "a b.exe"),
+            good.replace("powertamer-ui.exe", "a*.exe"),
+            good.replace("powertamer-ui.exe", "a?.exe"),
+            good.replace("powertamer-ui.exe", "a<b.exe"),
+            good.replace("powertamer-ui.exe", "a|b.exe"),
+            good.replace("powertamer-ui.exe", "a\\\"b.exe"),
+            // Capabilities: lowercase hyphenated words, each declared once.
+            capabilities(&good, r#"["developer-mode","developer-mode"]"#),
+            capabilities(&good, r#"["Developer-Mode"]"#),
+            capabilities(&good, r#"["developer--mode"]"#),
+            capabilities(&good, r#"[""]"#),
+            capabilities(&good, r#""developer-mode""#),
         ] {
             assert_eq!(
                 parse(&bad, Channel::Dev).err(),
@@ -378,6 +527,66 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
                 "{bad}"
             );
         }
+    }
+
+    fn capabilities(manifest: &str, value: &str) -> String {
+        manifest.replace("\"label\"", &format!("\"capabilities\":{value},\"label\""))
+    }
+
+    #[test]
+    fn capabilities_are_optional_and_readable() {
+        let good = json("dev", "0.1.0-dev.5+abc1234");
+        let none = parse(&good, Channel::Dev).unwrap();
+        assert!(none.capabilities.is_empty());
+        assert!(!none.has_capability("developer-mode"));
+
+        let empty = parse(&capabilities(&good, "[]"), Channel::Dev).unwrap();
+        assert!(empty.capabilities.is_empty());
+
+        let declared = parse(
+            &capabilities(&good, r#"["developer-mode","x64-only2"]"#),
+            Channel::Dev,
+        )
+        .unwrap();
+        assert!(declared.has_capability("developer-mode"));
+        assert!(declared.has_capability("x64-only2"));
+        assert!(!declared.has_capability("developer"));
+    }
+
+    #[test]
+    fn device_lookalikes_stay_valid_file_names() {
+        let good = json("dev", "0.1.0-dev.5+abc1234");
+        for name in [
+            "console.dll",
+            "com10.dll",
+            "lpt0.dll",
+            "nul2.txt",
+            "auxiliary.exe",
+        ] {
+            let text = good.replace("powertamer-ui.exe", name);
+            assert!(parse(&text, Channel::Dev).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn error_codes_match_the_adrs() {
+        let codes: Vec<&str> = UpdateError::ALL.iter().map(|error| error.code()).collect();
+        assert_eq!(
+            codes,
+            [
+                "update_network_error",
+                "update_signature_invalid",
+                "update_checksum_mismatch",
+                "update_archive_invalid",
+                "update_rollback_blocked",
+                "update_rollback_triggered",
+                "update_other_session_active",
+                "update_in_progress",
+                "update_disk_full",
+                "update_file_error",
+                "update_mock_running",
+            ]
+        );
     }
 
     fn manifest(channel: &str, version: &str) -> Manifest {
@@ -539,6 +748,42 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
         );
         assert!(revert_target(Some("0.1.0-dev.4+0000000"), &retained).is_none());
         assert!(revert_target(None, &retained).is_none());
+    }
+
+    #[test]
+    fn accepting_raises_the_marks_and_never_lowers_them() {
+        let mut state = State::default();
+        state.accept(&manifest("dev", "0.1.0-dev.5+abc1234"));
+        assert_eq!(
+            state.highest_accepted_version.as_deref(),
+            Some("0.1.0-dev.5+abc1234")
+        );
+        assert_eq!(
+            state.highest_published_at_utc.as_deref(),
+            Some("2026-12-12T00:00:00Z")
+        );
+
+        let newer = json("dev", "0.1.0-dev.6+def5678")
+            .replace("2026-12-12T00:00:00Z", "2026-12-13T00:00:00Z");
+        state.accept(&parse(&newer, Channel::Dev).unwrap());
+        assert_eq!(
+            state.highest_accepted_version.as_deref(),
+            Some("0.1.0-dev.6+def5678")
+        );
+        assert_eq!(
+            state.highest_published_at_utc.as_deref(),
+            Some("2026-12-13T00:00:00Z")
+        );
+
+        state.accept(&manifest("dev", "0.1.0-dev.5+abc1234"));
+        assert_eq!(
+            state.highest_accepted_version.as_deref(),
+            Some("0.1.0-dev.6+def5678")
+        );
+        assert_eq!(
+            state.highest_published_at_utc.as_deref(),
+            Some("2026-12-13T00:00:00Z")
+        );
     }
 
     #[test]

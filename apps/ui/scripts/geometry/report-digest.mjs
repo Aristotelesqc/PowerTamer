@@ -75,7 +75,24 @@ export function formatDigest(value) {
   return lines.join('\n');
 }
 
-function indexOf(input) {
+// Scenario and invariant name a measurement; two reports that share both cannot be
+// told apart, so a comparison would silently keep one of them.
+export function duplicateKeys(input) {
+  const seen = new Set();
+  const duplicates = new Set();
+  for (const report of reportsOf(input)) {
+    for (const result of report.results) {
+      const key = `${report.scenario} / ${result.invariant}`;
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
+    }
+  }
+  return [...duplicates];
+}
+
+function indexOf(input, side) {
+  const duplicates = duplicateKeys(input);
+  if (duplicates.length) throw new TypeError(`duplicate scenario / invariant: ${duplicates.join(', ')} (in the ${side} run)`);
   const map = new Map();
   for (const report of reportsOf(input)) {
     for (const result of report.results) map.set(`${report.scenario}\u0000${result.invariant}`, { report, result });
@@ -87,8 +104,8 @@ function indexOf(input) {
 // worst measured shifts of two runs may differ before they are called different;
 // it defaults to the larger of the two tolerances.
 export function compare(left, right, { slack } = {}) {
-  const a = indexOf(left);
-  const b = indexOf(right);
+  const a = indexOf(left, 'left');
+  const b = indexOf(right, 'right');
   const matched = [];
   const differences = [];
   for (const [key, one] of a) {

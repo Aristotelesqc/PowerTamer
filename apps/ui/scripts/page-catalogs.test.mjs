@@ -1,14 +1,21 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
+import { languages } from './catalogs.mjs';
 import { realSettingsSnapshots } from './fixtures/settings-snapshots.js';
 import {
   codedKey, controlKeys, themeOf, themes, detectionSourceKeys, freshnessKeys, keepAwakeActiveKey, powerSourceKeys,
-  readOnlyReason, reasonKey, sectionNoticeKey, statusCauseKey, tierKeys,
+  readOnlyReason, reasonKey, sectionNoticeKey, sectionNoticeMessageKey, statusCauseKey, tierKeys,
 } from '../src/views/section-presentation.ts';
+import {
+  updatesContext, updatesMessageKeys, updatesMessageSignatures, updatesStatus,
+} from '../src/views/updates-presentation.ts';
+import {
+  lightingLoadKey, lightingLoadStates, lightingReasonKey, lightingReasons, plainText,
+} from '../src/views/lighting-presentation.ts';
 
-const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers'];
+const files = ['ui', 'ui-mock', 'status', 'general', 'keep-awake-settings', 'tiers', 'monitors', 'lighting'];
 
 const tiersSignatures = {
   'tiers-title': [],
@@ -78,6 +85,15 @@ const tiersSignatures = {
   'tiers-manual-unavailable': [],
 };
 
+// The arguments of a pattern in all its variants: plural forms differ between languages.
+function argumentsOf(part) {
+  if (part == null || typeof part !== 'object') return [];
+  if (Array.isArray(part)) return part.flatMap(argumentsOf);
+  if (part.type === 'var') return [part.name];
+  assert.notEqual(part.type, 'func', `${part.name}() is outside the Fluent subset of ADR 0010`);
+  return [part.selector, part.args, part.value, part.variants?.map(({ value }) => value)].flatMap(argumentsOf);
+}
+
 function signatures(locale) {
   const bundle = new FluentBundle(locale);
   const signatures = new Map();
@@ -88,12 +104,9 @@ function signatures(locale) {
     assert.deepEqual(resource.body.map((message) => message.id), ids, `${locale}/${file} parse`);
     assert.deepEqual(bundle.addResource(resource), []);
     for (const id of ids) {
-      // These page messages use simple text and named placeables.
       const pattern = bundle.getMessage(id).value;
       assert.ok(pattern, id);
-      const variables = typeof pattern === 'string'
-        ? []
-        : pattern.filter((part) => part.type === 'var').map((part) => part.name).sort();
+      const variables = [...new Set(argumentsOf(pattern))].sort();
       const errors = [];
       const args = Object.fromEntries(variables.map((name) => [name, 'example']));
       const formatted = bundle.formatPattern(pattern, args, errors);
@@ -109,8 +122,8 @@ function signatures(locale) {
   return signatures;
 }
 
-test('page catalogs parse and have matching English and French message keys and arguments', () => {
-  assert.deepEqual(signatures('fr'), signatures('en'));
+test('page catalogs parse and have the message keys and arguments of English', () => {
+  for (const locale of languages) assert.deepEqual(signatures(locale), signatures('en'), locale);
 });
 
 test('real Tiers distinguishes the saved preference and the unavailable runtime', () => {
@@ -164,7 +177,20 @@ test('real Status and General snapshots select the expected messages', () => {
   }
 });
 
-test('real Keep-awake values and evidence retain unknown request state in both catalogs', () => {
+test('an unreadable Monitors preference file says what still works', () => {
+  const { monitors, general } = realSettingsSnapshots();
+  const unreadable = (snapshot) => ({
+    ...snapshot, capability: { ...snapshot.capability, write_role: 'read_only_yielding', unavailable_reason: 'config_unreadable' },
+  });
+  assert.equal(sectionNoticeKey(unreadable(monitors)), 'monitors-view-unreadable');
+  assert.equal(sectionNoticeMessageKey(unreadable(monitors)), 'monitors-view-unreadable-message');
+  // Other sections keep the general notice and its reason.
+  assert.equal(sectionNoticeKey(unreadable(general)), 'ui-section-degraded');
+  assert.equal(sectionNoticeMessageKey(unreadable(general)), 'ui-reason-config-unreadable');
+  assert.equal(sectionNoticeMessageKey(monitors), undefined);
+});
+
+test('real Keep-awake values and evidence retain unknown request state in every catalog', () => {
   const { keepAwake } = realSettingsSnapshots();
   const context = keepAwake.observed_context;
   const [tool] = context.competing_keep_awake;
@@ -177,7 +203,7 @@ test('real Keep-awake values and evidence retain unknown request state in both c
   assert.equal(codedKey(tool.detection_source, detectionSourceKeys), 'keep-awake-detection-process-and-config');
   assert.equal(codedKey(tool.process.freshness, freshnessKeys), 'keep-awake-freshness-observed');
   assert.equal(codedKey(tool.setting.freshness, freshnessKeys), 'keep-awake-freshness-stale');
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const keys = signatures(locale);
     for (const [key, variables] of [
       ['status-tier-unavailable', []], ['status-mode-unavailable', []], ['status-power-short-term', []],
@@ -193,15 +219,118 @@ test('real Keep-awake values and evidence retain unknown request state in both c
   }
 });
 
-test('theme setting is read-only when yielded, falls back to system and has both catalogs', () => {
+test('theme setting is read-only when yielded, falls back to system and has every catalog', () => {
   const { general } = realSettingsSnapshots();
   assert.equal(readOnlyReason(general, general.desired_settings.values.theme, 'general.set_theme'), undefined);
   assert.equal(themeOf(undefined), 'system');
   assert.equal(themeOf('sepia'), 'system');
   assert.equal(themeOf('dark'), 'dark');
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const keys = signatures(locale);
     for (const key of ['general-theme', 'general-theme-description', 'general-theme-system-description',
       ...themes.map((theme) => `general-theme-${theme}`)]) assert.deepEqual(keys.get(key), [], `${locale}/${key}`);
   }
+});
+
+test('the updates status words every reported state and has every catalog', () => {
+  const { general } = realSettingsSnapshots();
+  const local = updatesContext(general);
+  assert.equal(local.installed.label, 'v0.1.0-local');
+  assert.deepEqual(updatesStatus(local), {
+    title: { key: 'general-updates-unavailable-non_release_build' },
+    detail: { key: 'general-updates-unavailable-non_release_build-detail' },
+  });
+  assert.deepEqual(updatesStatus({ ...local, unavailable_reason: 'install_location_unsupported' }).detail,
+    { key: 'general-updates-unavailable-install_location_unsupported-detail' });
+  const unknownReason = updatesStatus({ ...local, unavailable_reason: 'future_reason' });
+  assert.deepEqual(unknownReason, { title: { key: 'general-updates-unavailable' } });
+
+  const ready = { ...local, unavailable_reason: null };
+  const target = { version: '0.2.0-dev.42', label: 'v0.2.0-dev.42', channel: 'dev' };
+  assert.deepEqual(updatesStatus(ready), { title: { key: 'general-updates-phase-idle' }, detail: undefined });
+  assert.deepEqual(updatesStatus({ ...ready, phase: 'up_to_date', last_checked_at_utc: '2026-12-18T09:30:00Z' }).detail,
+    { key: 'general-updates-last-checked', args: { checked: '2026-12-18T09:30:00Z' } });
+  assert.deepEqual(updatesStatus({ ...ready, phase: 'downloading', target, progress: { received_bytes: 1, total_bytes: 3 } }).detail,
+    { key: 'general-updates-downloading-progress', args: { label: 'v0.2.0-dev.42', percent: 33 } });
+  // A missing or unusable total still names the build.
+  assert.deepEqual(updatesStatus({ ...ready, phase: 'downloading', target, progress: { received_bytes: 1, total_bytes: 0 } }).detail,
+    { key: 'general-updates-build', args: { label: 'v0.2.0-dev.42' } });
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target }).detail.key, 'general-updates-staged-detail');
+  // Held by a safety check.
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['lease'] }).detail.key,
+    'general-updates-staged-blocked');
+  assert.equal(updatesStatus({ ...ready, phase: 'staged', target, blocked_by: ['passive_yielded', 'journal'] }).detail.key,
+    'general-updates-staged-detail');
+  // A refused install keeps the build staged and says why.
+  const refused = (refusal_code, blocked_by = []) =>
+    updatesStatus({ ...ready, phase: 'staged', target, refusal_code, blocked_by }).detail.key;
+  assert.equal(refused('update_mock_running'), 'general-updates-update-mock-running');
+  assert.equal(refused('update_other_session_active', ['other_session_active']), 'general-updates-update-other-session-active');
+  assert.equal(refused('update_in_progress', ['lease']), 'general-updates-staged-blocked');
+  assert.equal(refused('update_in_progress'), 'general-updates-staged-refused');
+  // These checks do not hold back a confirmed install, so they cannot explain its refusal.
+  assert.equal(refused('update_in_progress', ['passive_yielded', 'journal']), 'general-updates-staged-refused');
+  assert.equal(refused('update_future'), 'general-updates-staged-refused');
+  assert.equal(updatesContext({
+    ...general, observed_context: { ...general.observed_context, updates: { ...general.observed_context.updates, refusal_code: 7 } },
+  }).refusal_code, null);
+  assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_network_error' }).detail.key,
+    'general-updates-update-network-error');
+  assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_disk_full' }).detail.key,
+    'general-updates-update-disk-full');
+  assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_file_error' }).detail.key,
+    'general-updates-update-file-error');
+  assert.equal(updatesStatus({ ...ready, phase: 'error', error_code: 'update_future' }).detail.key, 'general-updates-error-other');
+  assert.deepEqual(updatesStatus({ ...ready, phase: 'future_phase' }), { title: { key: 'general-updates-phase-unknown' } });
+  assert.equal(updatesContext({ ...general, observed_context: { locale_scope: 'all_surfaces' } }), undefined);
+  // A missing or malformed reason fails closed instead of reading as "the updater can act".
+  const malformed = (unavailable_reason) => ({
+    ...general, observed_context: { ...general.observed_context, updates: { ...general.observed_context.updates, unavailable_reason } },
+  });
+  assert.equal(updatesContext(malformed(undefined)).unavailable_reason, 'unknown');
+  assert.equal(updatesContext(malformed(42)).unavailable_reason, 'unknown');
+  assert.equal(updatesContext(malformed(null)).unavailable_reason, null);
+  // A malformed timestamp would make Intl.DateTimeFormat throw; it degrades to no date instead.
+  const checkedAt = (last_checked_at_utc) => updatesContext({
+    ...general, observed_context: { ...general.observed_context, updates: { ...general.observed_context.updates, last_checked_at_utc } },
+  }).last_checked_at_utc;
+  assert.equal(checkedAt('not a date'), null);
+  assert.equal(checkedAt('2026-12-18T09:30:00Z'), '2026-12-18T09:30:00Z');
+
+  for (const locale of languages) {
+    const keys = signatures(locale);
+    for (const key of updatesMessageKeys) assert.deepEqual(keys.get(key), [], `${locale}/${key}`);
+    for (const [key, variables] of Object.entries(updatesMessageSignatures)) {
+      assert.deepEqual(keys.get(key), [...variables].sort(), `${locale}/${key}`);
+    }
+  }
+});
+
+test('every Lighting reason and load state the core reports has a sentence in every catalog', () => {
+  const keys = [
+    ...lightingReasons.map(lightingReasonKey), lightingReasonKey('future_code'),
+    ...lightingLoadStates.map((state) => lightingLoadKey(state)), lightingLoadKey(undefined),
+    lightingLoadKey('future_code'), lightingLoadKey('io_error'), lightingLoadKey('protocol_error'),
+    lightingLoadKey('active_profile_differs', false),
+    // Literal keys of LightingPage.svelte.
+    'lighting-profile-missing', 'lighting-group-rules', 'lighting-group-openrgb', 'lighting-base-description-locked',
+    'lighting-status-background', 'lighting-status-background-detail',
+    'lighting-status-no-rule', 'lighting-status-no-rule-detail', 'lighting-capture-needs-server', 'lighting-status-restore-owed-detail',
+    'lighting-status-restore-owed-background-detail', 'lighting-status-restore-owed-waiting-detail',
+  ];
+  assert.equal(lightingLoadKey('io_error'), 'lighting-state-uncertain');
+  assert.equal(plainText('PowerTamer capture \u20681\u2069'), 'PowerTamer capture 1');
+  assert.ok(keys.includes('lighting-reason-not_listed') && keys.includes('lighting-reason-not_confirmed'));
+  for (const locale of languages) {
+    const known = signatures(locale);
+    for (const key of keys) assert.ok(known.has(key), `${locale}/${key}`);
+  }
+});
+
+test('French has no ordinary space before its punctuation and units', () => {
+  const folder = new URL('../../../locales/fr/', import.meta.url);
+  const breaks = / [;:!?»]|« |[\d}] (?:%|°C|tr\/min|Gio|min|ms|Hz|W|s|h)(?![\p{L}\d’])/u;
+  const breakable = readdirSync(folder).flatMap((file) => readFileSync(new URL(file, folder), 'utf8').split('\n')
+    .flatMap((line, index) => (!line.startsWith('#') && breaks.test(line) ? [`${file}:${index + 1}`] : [])));
+  assert.deepEqual(breakable, []);
 });

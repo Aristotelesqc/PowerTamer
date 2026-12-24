@@ -34,6 +34,7 @@ enum Method {
     List,
     Get,
     Patch(WriteEvidence),
+    Action(WriteEvidence),
 }
 
 struct WriteEvidence {
@@ -48,6 +49,15 @@ impl Method {
             Self::List => "section.list",
             Self::Get => "section.get",
             Self::Patch(_) => "section.patch",
+            Self::Action(_) => "section.action",
+        }
+    }
+
+    /// The write evidence of a method that changes core state.
+    fn write(&self) -> Option<&WriteEvidence> {
+        match self {
+            Self::Patch(evidence) | Self::Action(evidence) => Some(evidence),
+            _ => None,
         }
     }
 }
@@ -55,11 +65,22 @@ impl Method {
 impl Bridge {
     pub(crate) fn start(app: AppHandle, target: PipeTarget) -> Self {
         let (bridge, jobs, epoch) = Self::channel();
+        let exit = app.clone();
         tauri::async_runtime::spawn(async move {
             worker(
                 jobs,
                 epoch,
-                || connect(&target),
+                || async {
+                    let connected = connect(&target).await;
+                    // ADR 0038 §3: a UI started while an install drains exits at once, so its
+                    // shared `update.lock` does not stop the install.
+                    if let Err(error) = &connected
+                        && refused_for_update(error)
+                    {
+                        exit.exit(0);
+                    }
+                    connected
+                },
                 move |name, value| {
                     let _ = app.emit_to("main", name, value);
                 },
@@ -90,10 +111,7 @@ impl Bridge {
     }
 
     async fn call(&self, method: Method, params: impl Serialize) -> Result<Value> {
-        let expected_epoch = match &method {
-            Method::Patch(evidence) => Some(evidence.epoch.clone()),
-            _ => None,
-        };
+        let expected_epoch = method.write().map(|evidence| evidence.epoch.clone());
         let mut epoch = self.epoch.clone();
         if let Some(expected) = &expected_epoch
             && epoch.borrow().as_ref() != Some(expected)
@@ -169,6 +187,31 @@ pub(crate) async fn section_patch(bridge: State<'_, Bridge>, params: PatchInput)
     bridge.patch(params).await
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ActionInput {
+    #[serde(skip_serializing)]
+    connection_epoch: String,
+    section: Section,
+    action_id: String,
+    expected_revision: u64,
+    params: Value,
+}
+
+/// Runs a section action that is not a plain setting write (for example `lighting.refresh`).
+#[tauri::command]
+pub(crate) async fn section_action(
+    bridge: State<'_, Bridge>,
+    params: ActionInput,
+) -> Result<Value> {
+    let evidence = WriteEvidence {
+        epoch: params.connection_epoch.clone(),
+        section: params.section,
+        revision: params.expected_revision,
+    };
+    bridge.call(Method::Action(evidence), params).await
+}
+
 async fn worker<S, F>(
     mut jobs: mpsc::Receiver<Job>,
     epoch: watch::Sender<Option<String>>,
@@ -195,7 +238,7 @@ async fn next_connect_job(jobs: &mut mpsc::Receiver<Job>) -> Option<Job> {
         }
         // A patch may have been admitted just before disconnect. Require a read
         // and new evidence before sending writes on a new connection.
-        if matches!(job.method, Method::Patch(_)) {
+        if job.method.write().is_some() {
             let _ = job.reply.send(Err(write_interrupted("not_dispatched")));
             continue;
         }
@@ -244,7 +287,7 @@ async fn serve_connection(
         let mut sequence = 2;
         while let Some(job) = next {
             if !job.reply.is_closed() {
-                if let Method::Patch(write) = &job.method
+                if let Some(write) = job.method.write()
                     && let Err(error) = evidence.check(write)
                 {
                     let _ = job.reply.send(Err(error));
@@ -257,7 +300,7 @@ async fn serve_connection(
                     job.method.name(),
                     job.params,
                 );
-                in_flight = Some((job.reply, matches!(job.method, Method::Patch(_))));
+                in_flight = Some((job.reply, job.method.write().is_some()));
                 let result = timeout(CONTROL_TIMEOUT, async {
                     send(&mut writer, &request)
                         .await
@@ -305,6 +348,17 @@ async fn serve_connection(
     }
     epoch.send_replace(None);
     emit("sections-resynced", Value::Null);
+}
+
+/// The core refused this UI at its handshake because an install is draining (ADR 0038 §3).
+fn refused_for_update(error: &RpcError) -> bool {
+    error.error_code == ErrorCode::ActionUnavailable
+        && error
+            .details
+            .as_ref()
+            .and_then(|details| details.get("unavailable_reason"))
+            .and_then(Value::as_str)
+            == Some("update_in_progress")
 }
 
 async fn connect(target: &PipeTarget) -> Result<(NamedPipeClient, String)> {

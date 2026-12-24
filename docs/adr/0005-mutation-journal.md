@@ -43,6 +43,17 @@ ownership or journal entry; no automatic, scheduled, profile-, or tier-driven op
 non-position setting may use this exception. All existing monitor recovery records, fences, and
 strict recovery admission/dispatch priority over layout writes remain in force.*
 
+
+*Extended and partially superseded by [ADR 0035](0035-command-line-client.md) (2026-12-19): §4's
+explicit quit runs one quit routine shared by the tray, `WM_CLOSE`,
+`core.quit` and the updater, which reports its restoration outcome and, with `require_clean` (or
+the updater's in-process `require_swap_safe` level), may refuse to exit and keep running. A joined
+plain quit still exits and keeps unresolved records. The command names `powertamer --restore-owned`
+and `powertamer --forget` in §§2, 3 and 6 are superseded by `pwrtmr restore-owned` and `pwrtmr forget` with
+unchanged behavior (decision 1A); the uninstaller runs `pwrtmr restore-owned` after the installer
+hook has ended the core and before it takes the exclusive `update.lock` (ADR 0035 §5). Every other
+rule stands.*
+
 ## Decision
 
 ### 1. Ownership confidence, pre-write checks and yield

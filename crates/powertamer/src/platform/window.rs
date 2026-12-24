@@ -16,7 +16,7 @@ pub use crate::platform::messages::{
 };
 use crate::platform::messages::{
     TIMER_ID_TRAY_MENU, WM_APP_APPLY_KEEP_AWAKE, WM_APP_AUTOSTART_CHANGED,
-    WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
+    WM_APP_KEEP_AWAKE_LANGUAGE, WM_APP_QUIT, WM_APP_SYNC_LOCK_TIMER, WM_APP_SYNC_RESTORE_TIMER,
     WM_APP_TRAY_APPEARANCE, WM_APP_TRAY_MENU_READY, WM_APP_TRAY_STATUS, WM_TRAY_CALLBACK,
 };
 use crate::platform::tray::{
@@ -112,6 +112,10 @@ impl WindowNotifier {
     fn notify_locale_changed(&self, preference: LocalePreference, logger: &Logger) {
         *self.pending_locale.lock().unwrap() = Some(preference);
         self.post(WM_APP_KEEP_AWAKE_LANGUAGE, logger);
+    }
+
+    pub(crate) fn notify_quit(&self, attempt_id: usize, logger: &Logger) -> bool {
+        self.post_with_wparam(WM_APP_QUIT, attempt_id, logger)
     }
 
     #[cfg(powertamer_mock)]
@@ -265,20 +269,69 @@ impl ApplyQueue {
     }
 }
 
+type HandoffState = (
+    Arc<Mutex<Option<crate::updater::lock::UpdateLease>>>,
+    Arc<AtomicBool>,
+);
+
 /// Handoff to the window thread, which owns the resident power-request handle and tray.
 pub(crate) struct KeepAwakeApply {
+    quit: Arc<crate::quit::Coordinator>,
     notifier: WindowNotifier,
     queue: ApplyQueue,
     logger: Arc<Logger>,
+    /// The updater's handoff, bound to the quit attempt that admitted it. Only the
+    /// `WM_APP_QUIT` of that attempt runs it; a local stop never does (ADR 0038 §3).
+    pending_updater: Mutex<Option<(usize, crate::updater::handoff::PendingUpdaterHandoff)>>,
+    handoff_state: Mutex<Option<HandoffState>>,
 }
 
 impl KeepAwakeApply {
-    pub(crate) fn new(logger: Arc<Logger>) -> Self {
+    pub(crate) fn new(quit: Arc<crate::quit::Coordinator>, logger: Arc<Logger>) -> Self {
         Self {
+            quit,
             notifier: WindowNotifier::default(),
             queue: ApplyQueue::default(),
             logger,
+            pending_updater: Mutex::new(None),
+            handoff_state: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn set_handoff_state(
+        &self,
+        lease_slot: Arc<Mutex<Option<crate::updater::lock::UpdateLease>>>,
+        update_draining: Arc<AtomicBool>,
+    ) {
+        *self.handoff_state.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((lease_slot, update_draining));
+    }
+
+    fn handoff_state(&self) -> Option<HandoffState> {
+        self.handoff_state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    fn take_pending_updater(
+        &self,
+        attempt: usize,
+    ) -> Option<crate::updater::handoff::PendingUpdaterHandoff> {
+        let mut slot = self
+            .pending_updater
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        // A payload of another attempt is stale: drop it, which closes its reply channel (the
+        // updater reports `update_in_progress`) and releases its `staging.lock`.
+        match slot.take() {
+            Some((id, handoff)) if id == attempt => Some(handoff),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn mark_ready(&self) {
+        self.queue.set_ready(true);
     }
 
     fn close(&self) {
@@ -287,9 +340,48 @@ impl KeepAwakeApply {
     }
 }
 
+impl crate::updater::handoff::UpdaterQuitTrigger for KeepAwakeApply {
+    fn request_updater_quit(
+        &self,
+        handoff: crate::updater::handoff::PendingUpdaterHandoff,
+    ) -> Result<(), crate::updater::install::InstallRefusal> {
+        let blocked_by = crate::updater::machine::blocked_by(handoff.inputs.gates);
+        let swap_safe_only = handoff.swap_safe_only;
+        let refusal = || crate::updater::install::InstallRefusal {
+            error: crate::updater::manifest::UpdateError::InProgress,
+            blocked_by: blocked_by.clone(),
+            quit_outcome: None,
+        };
+        let mut pending = self
+            .pending_updater
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if pending.is_some() {
+            return Err(refusal());
+        }
+        // Store the payload with its attempt id before the message is posted, inside the
+        // coordinator's admission, so the window thread can never see the message first.
+        let mut handoff = Some(handoff);
+        let posted = self.quit.request_updater(swap_safe_only, |attempt| {
+            *pending = handoff.take().map(|handoff| (attempt, handoff));
+            if self.notifier.notify_quit(attempt, &self.logger) {
+                true
+            } else {
+                *pending = None;
+                false
+            }
+        });
+        if posted.is_err() {
+            *pending = None;
+            return Err(refusal());
+        }
+        Ok(())
+    }
+}
+
 impl SectionWindow for KeepAwakeApply {
     fn available(&self) -> bool {
-        self.queue.available()
+        !self.quit.quitting() && self.queue.available()
     }
 
     fn apply(&self, enabled: bool) -> ApplyOutcome {
@@ -308,6 +400,27 @@ impl SectionWindow for KeepAwakeApply {
         self.notifier
             .notify_locale_changed(preference, &self.logger);
     }
+
+    fn quitting(&self) -> bool {
+        self.quit.quitting()
+    }
+
+    fn updating_draining(&self) -> bool {
+        self.quit.updating_draining()
+    }
+
+    fn quit_allowed(&self) -> Result<(), &'static str> {
+        self.quit.pipe_quit_availability()
+    }
+
+    fn request_quit(
+        &self,
+        params: crate::quit::QuitParams,
+    ) -> Result<crate::quit::PipeQuitTicket, crate::quit::QuitRefusal> {
+        self.quit.request_pipe(params, |attempt| {
+            self.notifier.notify_quit(attempt, &self.logger)
+        })
+    }
 }
 
 pub(crate) type TrayKeepAwakeResult = (std::io::Result<bool>, OwnedSemaphorePermit);
@@ -321,7 +434,9 @@ pub enum WindowCommand {
 
 /// Callback interface allowing core modules to react to window events without blocking `WndProc`.
 pub trait WindowObserver {
-    /// Called immediately after notification registration on the hidden window.
+    fn set_lighting(&mut self, _lighting: Option<crate::lighting::runtime::LightingHandle>) {}
+
+    /// Called after registration and any pending update commit.
     fn on_window_ready(
         &mut self,
         logger: &Logger,
@@ -346,8 +461,17 @@ pub trait WindowObserver {
     /// Called on `WM_ENDSESSION(TRUE)` for bounded synchronous cleanup (`<= 1500 ms`).
     fn on_end_session_true(&mut self, logger: &Logger);
 
-    /// Called on explicit quit (`WM_CLOSE`).
-    fn on_explicit_quit(&mut self, logger: &Logger);
+    /// Called on explicit quit (`WM_CLOSE`), whoever posted it (the tray Quit item or the
+    /// installer).
+    fn on_explicit_quit(&mut self, logger: &Logger) -> crate::quit::MonitorOutcome;
+
+    fn on_quit_refused(&mut self);
+
+    /// Called once a quit decision commits to exit, before closing the loop.
+    fn on_quit_commit(&mut self) {}
+
+    /// Called only after committing to exit on an initiating user request.
+    fn on_user_quit(&mut self) {}
 
     fn tray_monitor_status(&self) -> MonitorStatus {
         MonitorStatus::default()
@@ -618,6 +742,329 @@ impl WindowContext<'_> {
         }
     }
 
+    fn admit_and_run_local_quit(&self, hwnd: HWND, req: crate::quit::QuitRequest) -> LRESULT {
+        self.admit_and_run_local_quit_with(hwnd, req, Self::execute_quit)
+    }
+
+    /// Admits a local stop, then runs `run_quit` for a fresh admission. The admission is bound
+    /// before the `match` so the `core` borrow ends before the quit routine borrows `core`
+    /// mutably; matching on `self.core.borrow().quit.admit_local(req)` keeps it alive through the
+    /// arms and aborts the release core (#448). `run_quit` is a parameter only so a test can stand
+    /// in for `execute_quit`, which closes the session's real settings window.
+    fn admit_and_run_local_quit_with(
+        &self,
+        hwnd: HWND,
+        req: crate::quit::QuitRequest,
+        run_quit: impl FnOnce(&Self, HWND) -> LRESULT,
+    ) -> LRESULT {
+        let admission = self.core.borrow().quit.admit_local(req);
+        match admission {
+            crate::quit::LocalAdmission::RunNow => run_quit(self, hwnd),
+            crate::quit::LocalAdmission::AlreadyRunning => 0,
+            crate::quit::LocalAdmission::AlreadyFinishing => {
+                if !self.quit_posted.replace(true) {
+                    self.cancel_tray_menu(hwnd, true);
+                    // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
+                    unsafe { PostQuitMessage(0) };
+                }
+                0
+            }
+        }
+    }
+
+    fn execute_quit(&self, hwnd: HWND) -> LRESULT {
+        self.cancel_tray_menu(hwnd, true);
+        let ui_pids = self
+            .section_pipe
+            .borrow()
+            .as_ref()
+            .map(Pipe::ui_client_pids)
+            .unwrap_or_default();
+        let action = {
+            let mut core = self.core.borrow_mut();
+            let mut observer = self.observer.borrow_mut();
+            let mut handoff = crate::core::NoKeepAwakeHandoff;
+            crate::core::run_quit(
+                &mut core,
+                &mut **observer,
+                self.logger,
+                &mut handoff,
+                || {
+                    crate::ui_launcher::close_real_ui(
+                        crate::quit::UI_CLOSE_TIMEOUT,
+                        &ui_pids,
+                        self.logger,
+                    )
+                },
+            )
+        };
+        match action {
+            EventAction::Quit => {
+                self.begin_section_shutdown(false);
+                if !self.quit_posted.replace(true) {
+                    // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
+                    unsafe { PostQuitMessage(0) };
+                }
+            }
+            EventAction::Continue => {
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+            }
+            EventAction::AllowEndSession => {}
+        }
+        0
+    }
+
+    fn execute_updater_quit(
+        &self,
+        hwnd: HWND,
+        handoff: crate::updater::handoff::PendingUpdaterHandoff,
+    ) -> LRESULT {
+        use crate::core::KeepAwakeQuitHook as _;
+        use crate::updater::handoff::{HandoffResult, LockLost, Phase2Outcome, phase2_handoff};
+        use crate::updater::install::{InstallRefusal, SupervisorKeepAwakeHook, spawn_supervisor};
+        use crate::updater::install_env::other_session_active;
+        use crate::updater::lock::{LockError, UpdateLock, update_lock_path};
+        use crate::updater::machine::blocked_by;
+        use crate::updater::manifest::UpdateError;
+        use crate::updater::stage::verify_staged;
+
+        self.cancel_tray_menu(hwnd, true);
+        let refused_before_routine =
+            |reply: tokio::sync::oneshot::Sender<HandoffResult>, refusal: InstallRefusal| {
+                // Resolve the attempt before answering the updater, so no new request races it.
+                // A plain user quit that joined becomes that quit and exits (ADR 0038 §3, D2).
+                let joined = self.core.borrow().quit.abandon_updater_before_routine();
+                let _ = reply.send(HandoffResult::Refused(refusal));
+                if joined {
+                    return self.execute_quit(hwnd);
+                }
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+                0
+            };
+        let Some((lease_slot, update_draining)) = self.keep_awake_apply.handoff_state() else {
+            let refusal = InstallRefusal {
+                error: UpdateError::InProgress,
+                blocked_by: blocked_by(handoff.inputs.gates),
+                quit_outcome: None,
+            };
+            return refused_before_routine(handoff.reply, refusal);
+        };
+
+        // Phase 1 step 5: fence, then re-admit with live state under the install's own policy.
+        self.core.borrow().quit.set_updating_draining(true);
+        update_draining.store(true, Ordering::Release);
+        if let Err(refusal) = (handoff.readmit)() {
+            update_draining.store(false, Ordering::Release);
+            drop(handoff.staging_lease);
+            return refused_before_routine(handoff.reply, refusal);
+        }
+
+        let ui_pids = self
+            .section_pipe
+            .borrow()
+            .as_ref()
+            .map(Pipe::ui_client_pids)
+            .unwrap_or_default();
+
+        // Phase 1 step 6: stop keep-awake, close the settings window and drain monitor workers
+        // under the existing shared update.lock and exclusive staging.lock.
+        let mut keep_awake_hook = SupervisorKeepAwakeHook::default();
+        let outcome = {
+            let mut core = self.core.borrow_mut();
+            let mut observer = self.observer.borrow_mut();
+            core.stop_keep_awake_for_quit(&mut keep_awake_hook);
+            let ui_exited = crate::ui_launcher::close_real_ui(
+                crate::quit::UI_CLOSE_TIMEOUT,
+                &ui_pids,
+                self.logger,
+            );
+            observer.on_explicit_quit(self.logger).with_ui(ui_exited)
+        };
+        // The cutoff before Phase 2 (ADR 0038 §3, D2). This thread was busy draining, so a
+        // `WM_CLOSE` that Windows queued meanwhile has not run yet: it counts as a request before
+        // Phase 2 and joins here. It stays queued and runs once the attempt ends.
+        if wm_close_queued(hwnd) {
+            let _ = self
+                .core
+                .borrow()
+                .quit
+                .admit_local(crate::quit::QuitRequest::unclassified_wm_close());
+        }
+        let decision = self.core.borrow().quit.decide(outcome);
+
+        // Commits the exit after the quit routine: answers joined requests, tears down and
+        // leaves the message loop. The staged build stays unless a supervisor took over.
+        let commit_exit = |decision: crate::quit::Decision| {
+            {
+                let mut core = self.core.borrow_mut();
+                let mut observer = self.observer.borrow_mut();
+                // A user quit that won over the updater restores the lighting (ADR 0032 §6).
+                let _ = crate::core::commit_quit_exit(
+                    &mut core,
+                    &mut **observer,
+                    self.logger,
+                    decision,
+                );
+            }
+            self.begin_section_shutdown(false);
+            if !self.quit_posted.replace(true) {
+                // SAFETY: PostQuitMessage(0) exits the thread's GetMessageW loop with code 0.
+                unsafe { PostQuitMessage(0) };
+            }
+        };
+
+        // `decide` read the joined flag atomically with the move to `Finishing`, so no quit can
+        // join after this point: it is the cutoff before Phase 2 (ADR 0038 §3, D2).
+        if decision.user_quit_joined && decision.exit {
+            drop(handoff.staging_lease);
+            let _ = handoff.reply.send(HandoffResult::Refused(InstallRefusal {
+                error: UpdateError::InProgress,
+                blocked_by: blocked_by(handoff.inputs.gates),
+                quit_outcome: Some(outcome),
+            }));
+            commit_exit(decision);
+            return 0;
+        }
+
+        if !decision.exit {
+            {
+                let mut core = self.core.borrow_mut();
+                let mut observer = self.observer.borrow_mut();
+                observer.on_quit_refused();
+                core.rearm_keep_awake_after_quit_refusal();
+                keep_awake_hook.on_refused();
+                let _ = core
+                    .quit
+                    .finish_and_flush(decision, std::time::Duration::ZERO);
+            }
+            update_draining.store(false, Ordering::Release);
+            let refusal = InstallRefusal {
+                error: UpdateError::InProgress,
+                blocked_by: blocked_by(handoff.inputs.gates),
+                quit_outcome: Some(outcome),
+            };
+            drop(handoff.staging_lease);
+            let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+            self.refresh_tray(hwnd, Refresh::StateChanged);
+            return 0;
+        }
+
+        // Phase 2: drop shared update.lock, acquire exclusive update.lock, prepare transaction,
+        // and spawn the known-good supervisor with zero-gap inheritance.
+        let lock = UpdateLock::open(&handoff.inputs.data_dir);
+        let phase2 = phase2_handoff(
+            &lease_slot,
+            &lock,
+            &handoff.inputs,
+            keep_awake_hook.handed_off,
+            other_session_active,
+            verify_staged,
+            spawn_supervisor,
+        );
+        match phase2 {
+            Phase2Outcome::AbortedKeepRunning(mut refusal) => {
+                refusal.quit_outcome = Some(outcome);
+                // A user quit held during Phase 2 now exits as one before Phase 2 would,
+                // keeping the staged build (ADR 0038 §3, D2). Bound first: the borrow must end
+                // before `commit_exit` borrows `core` mutably (#448).
+                let held_exit = self
+                    .core
+                    .borrow()
+                    .quit
+                    .end_phase2_recovered(decision, outcome);
+                if let Some(decision) = held_exit {
+                    let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                    commit_exit(decision);
+                    drop(handoff.staging_lease);
+                    return 0;
+                }
+                {
+                    let mut core = self.core.borrow_mut();
+                    let mut observer = self.observer.borrow_mut();
+                    observer.on_quit_refused();
+                    core.rearm_keep_awake_after_quit_refusal();
+                    keep_awake_hook.on_refused();
+                }
+                update_draining.store(false, Ordering::Release);
+                drop(handoff.staging_lease);
+                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                // A tray Quit or WM_CLOSE sent during Phase 2 waited in the message queue and
+                // now runs the ordinary quit against the idle coordinator.
+                self.refresh_tray(hwnd, Refresh::StateChanged);
+            }
+            Phase2Outcome::SpawnedSupervisor => {
+                let _ = handoff.reply.send(HandoffResult::CommittedAndExiting);
+                commit_exit(decision);
+                drop(handoff.staging_lease);
+            }
+            Phase2Outcome::ExitWithoutSupervisor(mut refusal, lost) => {
+                let (cause, os_error) = match lost {
+                    LockLost::Lock(LockError::Held) => ("sharing_violation", 0u64),
+                    LockLost::Lock(LockError::Io { code }) => ("io_error", u64::from(code)),
+                    LockLost::SessionEnd => ("session_end", 0u64),
+                };
+                let holders = update_lock_path(&handoff.inputs.data_dir);
+                let holders = crate::updater::lock::lock_holders(&holders).join(",");
+                self.logger.error(
+                    "update_lock_lost",
+                    &[
+                        ("cause", FieldValue::Str(cause)),
+                        ("os_error", FieldValue::U64(os_error)),
+                        ("holders", FieldValue::Str(&holders)),
+                    ],
+                );
+                refusal.quit_outcome = Some(outcome);
+                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                commit_exit(decision);
+                drop(handoff.staging_lease);
+            }
+            Phase2Outcome::ExitJournalUnreconciled(mut refusal) => {
+                // No process holds update.lock, but the journal is not this core's to remove:
+                // the next start reconciles it (ADR 0038 §3, ADR 0009 §3 step 6).
+                self.logger.error(
+                    "update_lock_lost",
+                    &[("cause", FieldValue::Str("journal_unreconciled"))],
+                );
+                refusal.quit_outcome = Some(outcome);
+                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                commit_exit(decision);
+                drop(handoff.staging_lease);
+            }
+            Phase2Outcome::ExitSupervisorUnresolved {
+                mut refusal,
+                supervisor,
+                session_end,
+            } => {
+                // update-tx.json stays: a live supervisor goes on once this core exits, and the
+                // next start reconciles it otherwise (ADR 0038 §3).
+                let holders = update_lock_path(&handoff.inputs.data_dir);
+                let holders = crate::updater::lock::lock_holders(&holders).join(",");
+                self.logger.error(
+                    "update_lock_lost",
+                    &[
+                        (
+                            "cause",
+                            FieldValue::Str(if session_end {
+                                "session_end"
+                            } else {
+                                "supervisor_unresolved"
+                            }),
+                        ),
+                        ("supervisor", FieldValue::Str(supervisor.reason)),
+                        ("holders", FieldValue::Str(&holders)),
+                    ],
+                );
+                refusal.quit_outcome = Some(outcome);
+                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                commit_exit(decision);
+                drop(handoff.staging_lease);
+                // The process handle stays open until this core exits.
+                std::mem::forget(supervisor);
+            }
+        }
+        0
+    }
+
     fn developer_mode(&self) -> bool {
         #[cfg(powertamer_mock)]
         {
@@ -639,6 +1086,9 @@ impl WindowContext<'_> {
     }
 
     fn open_app(&self, hwnd: HWND) {
+        if self.core.borrow().quit.quitting() {
+            return;
+        }
         let next_notice = crate::ui_launcher::launch_real_ui(self.logger).err();
         if self.ui_launch_notice.replace(next_notice) != next_notice {
             self.refresh_tray(hwnd, Refresh::StateChanged);
@@ -716,6 +1166,7 @@ impl WindowContext<'_> {
 
     fn request_tray_menu(&self, hwnd: HWND, request: MenuRequest) -> LRESULT {
         if self.quit_posted.get()
+            || self.core.borrow().quit.quitting()
             || self.open_tray_menu.borrow().is_some()
             || self.tray_menu_query.borrow().pending_tray_menu.is_some()
         {
@@ -928,6 +1379,9 @@ impl WindowContext<'_> {
         }
         item.log(self.logger);
         if let Some(observation) = item.observation() {
+            if matches!(item, MenuAction::Quit) {
+                return self.admit_and_run_local_quit(hwnd, crate::quit::QuitRequest::tray_quit());
+            }
             return dispatch_window_observation(self, hwnd, WM_CLOSE, observation);
         }
         match item {
@@ -935,6 +1389,9 @@ impl WindowContext<'_> {
                 self.open_app(hwnd);
             }
             MenuAction::SetKeepAwake(enabled) => {
+                if self.core.borrow().quit.quitting() {
+                    return 0;
+                }
                 let config = self.core.borrow().keep_awake_config();
                 if live.can_toggle_keep_awake
                     && live.keep_awake_enabled != enabled
@@ -966,6 +1423,9 @@ impl WindowContext<'_> {
                 }
             }
             MenuAction::ToggleAutostart => {
+                if self.core.borrow().quit.quitting() {
+                    return 0;
+                }
                 if let Some(action) = open.autostart.action() {
                     self.change_autostart(hwnd, action);
                 }
@@ -1057,7 +1517,7 @@ pub(crate) fn run_event_loop(
     log_path: Option<&Path>,
     language: WindowLanguage,
     keep_awake_apply: Arc<KeepAwakeApply>,
-    on_ready: impl FnOnce(&mut CoreState) -> Option<Pipe>,
+    on_ready: impl FnOnce(&mut CoreState, &mut dyn WindowObserver) -> Result<Option<Pipe>, &'static str>,
 ) -> Result<u8, &'static str> {
     // UI Automation and ShellExecute share this STA across every popup and nested dispatch.
     let _com = MessageThreadCom::enter();
@@ -1169,24 +1629,33 @@ pub(crate) fn run_event_loop(
     let ctx_ref = unsafe { &*ctx_ptr };
     ctx_ref.registrations.register(hwnd, logger);
     let display_registered = ctx_ref.registrations.display_state.get() != 0;
-    let init_cmds =
-        ctx_ref
-            .observer
-            .borrow_mut()
-            .on_window_ready(logger, display_registered, notifier.clone());
-    apply_window_commands(hwnd, logger, &init_cmds);
-    ctx_ref.refresh_tray(hwnd, Refresh::StateChanged);
-    if !ctx_ref.quit_posted.get() {
+    // Do not arm policy timers, publish a tray icon or pump any messages until
+    // the candidate has explicit confirmation of its durable update commit.
+    let mut loop_result = if ctx_ref.quit_posted.get() {
+        Err("startup_interrupted")
+    } else {
+        on_ready(
+            &mut ctx_ref.core.borrow_mut(),
+            *ctx_ref.observer.borrow_mut(),
+        )
+        .map(|pipe| {
+            ctx_ref.section_pipe.replace(pipe);
+        })
+    };
+    if loop_result.is_ok() {
+        let init_cmds = ctx_ref.observer.borrow_mut().on_window_ready(
+            logger,
+            display_registered,
+            notifier.clone(),
+        );
+        apply_window_commands(hwnd, logger, &init_cmds);
+        ctx_ref.refresh_tray(hwnd, Refresh::StateChanged);
         keep_awake_apply.queue.set_ready(true);
-        ctx_ref
-            .section_pipe
-            .replace(on_ready(&mut ctx_ref.core.borrow_mut()));
     }
 
     // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
-    let mut loop_result = Ok(());
-    loop {
+    while loop_result.is_ok() {
         // SAFETY: msg is a valid writable MSG; null hwnd retrieves all thread messages including WM_QUIT.
         let ret = unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) };
         if ret == 0 {
@@ -1545,6 +2014,16 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
         return 0;
     }
 
+    if msg == WM_APP_QUIT {
+        if ctx.core.borrow().quit.begin_run(wparam) {
+            if let Some(handoff) = ctx.keep_awake_apply.take_pending_updater(wparam) {
+                return ctx.execute_updater_quit(hwnd, handoff);
+            }
+            return ctx.execute_quit(hwnd);
+        }
+        return 0;
+    }
+
     if msg == WM_APP_APPLY_KEEP_AWAKE {
         if let Some(enabled) = ctx.keep_awake_apply.queue.begin(wparam) {
             let result = ctx.core.borrow_mut().apply_keep_awake(enabled);
@@ -1623,6 +2102,27 @@ fn handle_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESU
     dispatch_window_observation(ctx, hwnd, msg, obs)
 }
 
+/// Whether Windows queued a `WM_CLOSE` for `hwnd` while this thread was busy. The message stays
+/// queued. `PM_QS_POSTMESSAGE` asks for posted messages only; should Windows still dispatch a sent
+/// message here, no `RefCell` borrow is held by the caller.
+fn wm_close_queued(hwnd: HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PM_NOREMOVE, PM_QS_POSTMESSAGE, PeekMessageW,
+    };
+    // SAFETY: MSG is a plain C struct where zeroed initialization is valid.
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    // SAFETY: `hwnd` is this thread's window and `msg` outlives the call; the message stays queued.
+    unsafe {
+        PeekMessageW(
+            &mut msg,
+            hwnd,
+            WM_CLOSE,
+            WM_CLOSE,
+            PM_NOREMOVE | PM_QS_POSTMESSAGE,
+        ) != 0
+    }
+}
+
 fn dispatch_window_observation(
     ctx: &WindowContext<'_>,
     hwnd: HWND,
@@ -1632,11 +2132,11 @@ fn dispatch_window_observation(
     if observation_dismisses_tray_menu(obs) {
         ctx.cancel_tray_menu(hwnd, true);
     }
-    if matches!(
-        obs,
-        Observation::Close | Observation::EndSession { ending: true, .. }
-    ) {
-        ctx.begin_section_shutdown(matches!(obs, Observation::EndSession { ending: true, .. }));
+    if matches!(obs, Observation::EndSession { ending: true, .. }) {
+        ctx.begin_section_shutdown(true);
+    } else if matches!(obs, Observation::Close) {
+        return ctx
+            .admit_and_run_local_quit(hwnd, crate::quit::QuitRequest::unclassified_wm_close());
     }
     // Bind `action` and observer commands first so RefCell borrows are dropped before Win32 calls.
     let (action, cmds, keep_awake_changed) = {
@@ -1973,7 +2473,7 @@ fn startup_and_locale_notifications_use_the_same_language_for_tray_and_active_re
     let lock = Win32ConfigLock::new(crate::paths::monitors_config_lock_path(&dir));
     let config = Config::new(dir.clone(), lock.try_acquire_shared().unwrap().into());
     let logger = Arc::new(Logger::open(&dir).unwrap());
-    let bridge = KeepAwakeApply::new(logger.clone());
+    let bridge = KeepAwakeApply::new(Arc::default(), logger.clone());
     // SAFETY: STATIC is a system class. The message-only test window is owned by this thread.
     let hwnd = unsafe {
         CreateWindowExW(
@@ -2104,7 +2604,12 @@ fn failed_window_initialization_never_opens_pipe_admission() {
 
         fn on_end_session_true(&mut self, _: &Logger) {}
 
-        fn on_explicit_quit(&mut self, _: &Logger) {}
+        fn on_explicit_quit(&mut self, _: &Logger) -> crate::quit::MonitorOutcome {
+            unreachable!()
+        }
+        fn on_quit_refused(&mut self) {
+            unreachable!()
+        }
     }
 
     let dir =
@@ -2122,7 +2627,7 @@ fn failed_window_initialization_never_opens_pipe_admission() {
     class.lpfnWndProc = Some(DefWindowProcW);
     // SAFETY: The structure and class name live through registration. No window uses the class.
     assert_ne!(unsafe { RegisterClassExW(&class) }, 0);
-    let window = Arc::new(KeepAwakeApply::new(logger.clone()));
+    let window = Arc::new(KeepAwakeApply::new(Arc::default(), logger.clone()));
     let started = Cell::new(false);
     let result = run_event_loop(
         &logger,
@@ -2131,9 +2636,9 @@ fn failed_window_initialization_never_opens_pipe_admission() {
         None,
         WindowLanguage::startup(None, || None),
         window.clone(),
-        |_| {
+        |_, _| {
             started.set(true);
-            None
+            Ok(None)
         },
     );
     unregister_class(&class_name, module, &logger);
@@ -2269,4 +2774,179 @@ mod autostart_tests {
             assert_eq!(state.notice_key(), Some(key));
         }
     }
+}
+
+#[cfg(test)]
+mod local_quit_tests {
+    use super::*;
+
+    struct Observer;
+
+    impl WindowObserver for Observer {
+        fn on_window_ready(
+            &mut self,
+            _: &Logger,
+            _: bool,
+            _: WindowNotifier,
+        ) -> Vec<WindowCommand> {
+            Vec::new()
+        }
+
+        fn on_observation(
+            &mut self,
+            _: &Logger,
+            _: &CoreState,
+            _: Observation,
+        ) -> Vec<WindowCommand> {
+            Vec::new()
+        }
+
+        fn on_sync_lock_timer(&mut self, _: &Logger, _: &CoreState) -> Vec<WindowCommand> {
+            Vec::new()
+        }
+
+        fn on_sync_restore_timer(&mut self) -> Vec<WindowCommand> {
+            Vec::new()
+        }
+
+        fn on_end_session_true(&mut self, _: &Logger) {}
+
+        fn on_explicit_quit(&mut self, _: &Logger) -> crate::quit::MonitorOutcome {
+            unreachable!("the test closure stands in for the quit routine")
+        }
+
+        fn on_quit_refused(&mut self) {}
+    }
+
+    fn with_context(test: impl FnOnce(&WindowContext<'_>)) {
+        let dir = std::env::temp_dir()
+            .join(powertamer_contracts::windows_pipe::new_instance_id().unwrap());
+        std::fs::create_dir(&dir).unwrap();
+        let logger = Arc::new(Logger::open(&dir).unwrap());
+        let mut core = CoreState::default();
+        let mut observer = Observer;
+        let keep_awake_apply = Arc::new(KeepAwakeApply::new(Arc::default(), logger.clone()));
+        let ctx = WindowContext {
+            logger: &logger,
+            core: RefCell::new(&mut core),
+            observer: RefCell::new(&mut observer),
+            notifier: keep_awake_apply.notifier.clone(),
+            taskbar_created_msg: 0,
+            registrations: Registrations::default(),
+            window_destroyed: Cell::new(false),
+            quit_posted: Cell::new(false),
+            panicked: Cell::new(false),
+            keep_awake_language_pending: Cell::new(false),
+            language: Cell::new(WindowLanguage::startup(None, || None)),
+            tray: Presentation::default(),
+            tray_appearance_pending: Cell::new(false),
+            open_tray_menu: RefCell::default(),
+            tray_menu_query: RefCell::default(),
+            autostart_change: RefCell::default(),
+            ui_launch_notice: Cell::new(None),
+            keep_awake_toggle: RefCell::new(None),
+            keep_awake_apply: keep_awake_apply.clone(),
+            section_pipe: RefCell::default(),
+            log_path: None,
+        };
+        test(&ctx);
+        drop(ctx);
+        drop(keep_awake_apply);
+        drop(logger);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// #448: a tray Quit or `WM_CLOSE` must reach the quit routine with `core` free for its
+    /// `borrow_mut`. A closure stands in for `execute_quit`, which closes the session's real
+    /// settings window (`close_real_ui`).
+    #[test]
+    fn local_quit_runs_the_routine_with_core_free() {
+        with_context(|ctx| {
+            let mut runs = 0;
+            for req in [
+                crate::quit::QuitRequest::tray_quit(),
+                crate::quit::QuitRequest::unclassified_wm_close(),
+            ] {
+                let result =
+                    ctx.admit_and_run_local_quit_with(std::ptr::null_mut(), req, |ctx, _| {
+                        // Panics with `already borrowed` if the admission still holds `core`.
+                        let _core = ctx.core.borrow_mut();
+                        runs += 1;
+                        0
+                    });
+                assert_eq!(result, 0);
+            }
+            // The tray Quit runs the routine; the `WM_CLOSE` joins the routine already running.
+            assert_eq!(runs, 1);
+        });
+    }
+
+    /// ADR 0038 §3: a local stop that arrives while the updater's attempt waits in the queue
+    /// never runs the routine (and so never the updater's handoff); it joins as a plain quit.
+    #[test]
+    fn local_quit_during_an_updater_attempt_joins_instead_of_running() {
+        with_context(|ctx| {
+            let _wait = ctx
+                .core
+                .borrow()
+                .quit
+                .request_updater(false, |_| true)
+                .unwrap();
+            for req in [
+                crate::quit::QuitRequest::tray_quit(),
+                crate::quit::QuitRequest::unclassified_wm_close(),
+            ] {
+                let result =
+                    ctx.admit_and_run_local_quit_with(std::ptr::null_mut(), req, |_, _| {
+                        panic!("a local stop must not run the routine of an updater attempt")
+                    });
+                assert_eq!(result, 0);
+            }
+            assert!(ctx.keep_awake_apply.take_pending_updater(1).is_none());
+        });
+    }
+}
+
+/// ADR 0038 §3: a `WM_CLOSE` queued while the window thread drains is seen at the cutoff before
+/// Phase 2, and it stays queued so the ordinary quit still runs it afterwards. This covers the
+/// check only; its call in `execute_updater_quit` needs a staged install and is not driven here.
+#[cfg(test)]
+#[test]
+fn a_wm_close_queued_during_the_drain_is_seen_and_left_queued() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, HWND_MESSAGE, PM_REMOVE, PeekMessageW,
+    };
+    // SAFETY: STATIC is a system class. The message-only test window is owned by this thread.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            windows_sys::w!("STATIC"),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    assert!(!hwnd.is_null());
+    assert!(!wm_close_queued(hwnd));
+    // SAFETY: the window belongs to this thread.
+    assert_ne!(unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) }, 0);
+    assert!(wm_close_queued(hwnd));
+    assert!(wm_close_queued(hwnd), "peeking leaves the message queued");
+    let mut msg = MSG::default();
+    // SAFETY: the window belongs to this thread and msg has writable storage.
+    assert_ne!(
+        unsafe { PeekMessageW(&mut msg, hwnd, WM_CLOSE, WM_CLOSE, PM_REMOVE) },
+        0
+    );
+    assert_eq!(msg.message, WM_CLOSE);
+    assert!(!wm_close_queued(hwnd));
+    // SAFETY: the window belongs to this thread.
+    unsafe { DestroyWindow(hwnd) };
 }

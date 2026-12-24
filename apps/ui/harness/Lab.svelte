@@ -1,15 +1,14 @@
 <script lang="ts">
-  import Button from '../src/components/Button.svelte';
-  import InfoBar from '../src/components/InfoBar.svelte';
-  import Select from '../src/components/Select.svelte';
-  import SettingsCard from '../src/components/SettingsCard.svelte';
-  import SettingsCardV1 from '../src/components/settings-card/v1.svelte';
-  import SettingsCardV2 from '../src/components/settings-card/v2.svelte';
-  import Slider from '../src/components/Slider.svelte';
-  import ToggleSwitch from '../src/components/ToggleSwitch.svelte';
+  // The lab frame (#202): one real component, driven by the workbench over postMessage.
+  // The workbench posts { component, props, view }. The interactive view renders the
+  // component once with the posted values; the showcase matrix (#456) renders every
+  // state of its lab entry side by side, in light and dark, in the posted language and
+  // at the workbench's text size.
   import { createBundle, resolve } from '../src/i18n.svelte';
   import enSource from '../../../locales/en/ui-preview.ftl?raw';
   import frSource from '../../../locales/fr/ui-preview.ftl?raw';
+  import LabItem from './LabItem.svelte';
+  import { LAB_COMPONENTS, stateValues } from './lab-components';
 
   let { locale }: { locale: 'en' | 'fr' } = $props();
   const english = createBundle('en', enSource);
@@ -18,127 +17,56 @@
     return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
   }
 
-  // The gallery posts { component, props }. The component keeps its own interactive
-  // state (a toggled switch, a moved slider) until the next post replaces it.
   let component = $state('');
   let props = $state<Record<string, string | number | boolean>>({});
-  let checked = $state(false);
-  let selected = $state('balanced');
-  let slider = $state(45);
-  let open = $state(true);
+  let view = $state<'matrix' | 'interactive'>('interactive');
   let revision = $state(0);
+  const entry = $derived(LAB_COMPONENTS.find(({ id }) => id === component));
+  const matrix = $derived(view === 'matrix' && !!entry && entry.states.length > 0);
+  const schemes = ['light', 'dark'] as const;
 
   $effect(() => {
     const listen = (event: MessageEvent) => {
-      if (event.source !== window.parent || typeof event.data !== 'object' || event.data?.type !== 'pt-lab') return;
+      // Only the workbench that frames this page drives it: the browser preview is public (#455).
+      if (event.source !== window.parent || event.origin !== location.origin
+        || typeof event.data !== 'object' || event.data?.type !== 'pt-lab') return;
       component = event.data.component;
       props = event.data.props;
-      checked = props.checked === true;
-      selected = String(props.value ?? 'balanced');
-      slider = Number(props.value ?? 45);
-      open = true;
+      view = event.data.view === 'matrix' ? 'matrix' : 'interactive';
       revision += 1;
     };
     window.addEventListener('message', listen);
-    window.parent.postMessage({ type: 'pt-lab-ready' }, '*');
+    window.parent.postMessage({ type: 'pt-lab-ready' }, location.origin);
     return () => window.removeEventListener('message', listen);
   });
-
-  const selectOptions = $derived([
-    { value: 'balanced', label: text('preview-option-balanced') },
-    { value: 'efficient', label: text('preview-option-efficient') },
-    { value: 'unavailable', label: text('preview-option-unavailable'), disabled: true },
-  ]);
-  const cardVersions = [
-    { version: 'v1', Card: SettingsCardV1 },
-    { version: 'v2', Card: SettingsCardV2 },
-  ] as const;
-  const tone = $derived((props.tone as 'info' | 'success' | 'caution' | 'critical') ?? 'info');
 </script>
 
-{#snippet monitor()}
-  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-    <path d="M3.5 2A2.5 2.5 0 0 0 1 4.5v5A2.5 2.5 0 0 0 3.5 12h4v1.5h-2a.5.5 0 0 0 0 1h5a.5.5 0 0 0 0-1h-2V12h4A2.5 2.5 0 0 0 15 9.5v-5A2.5 2.5 0 0 0 12.5 2h-9ZM2 4.5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 9.5v-5Z" />
-  </svg>
-{/snippet}
-
-{#snippet noticeAction()}
-  <Button>{text('preview-notice-action')}</Button>
-{/snippet}
-
-<main lang={locale}>
+<main lang={locale} data-lab-view={matrix ? 'matrix' : 'interactive'}>
   {#key revision}
-    {#if component === 'ToggleSwitch'}
-      <SettingsCard title={text('preview-switch-off')} description={text('preview-switch-disabled-description')}>
-        {#snippet children(titleId, descriptionId)}
-          <ToggleSwitch
-            labelledBy={titleId}
-            describedBy={descriptionId}
-            {checked}
-            disabled={props.disabled === true}
-            busy={props.busy === true}
-            onLabel={text('preview-switch-label-on')}
-            offLabel={text('preview-switch-label-off')}
-            onRequestChange={(value) => (checked = value)}
-          />
-        {/snippet}
-      </SettingsCard>
-    {:else if component === 'Button'}
-      <Button variant={props.variant as 'standard' | 'accent' | 'subtle'} disabled={props.disabled === true}>
-        {text('preview-button-label')}
-      </Button>
-    {:else if component === 'InfoBar'}
-      <InfoBar
-        {tone}
-        title={text(`preview-notice-${tone}-title`)}
-        message={props.message === true ? text(`preview-notice-${tone}-message`) : undefined}
-        open={open}
-        action={props.action === true ? noticeAction : undefined}
-        dismiss={props.dismissible === true ? { label: text(`preview-notice-${tone}-dismiss`), onclick: () => (open = false) } : undefined}
-      />
-    {:else if component === 'Select'}
-      <SettingsCard title={text('preview-select-label')}>
-        {#snippet children()}
-          <Select
-            label={text('preview-select-label')}
-            hideLabel={props.hideLabel === true}
-            value={selected}
-            options={selectOptions}
-            disabled={props.disabled === true}
-            onRequestChange={(value) => (selected = value)}
-          />
-        {/snippet}
-      </SettingsCard>
-    {:else if component === 'Slider'}
-      <Slider
-        label={text('preview-slider-label')}
-        value={slider}
-        valueText={`${slider} %`}
-        min={0}
-        max={100}
-        step={5}
-        pageSteps={4}
-        disabled={props.disabled === true}
-        onRequestChange={(value) => (slider = value)}
-      />
-    {:else if component === 'SettingsCard'}
-      <div class="card-comparison">
-        {#each cardVersions.filter(({ version }) => props.version === 'compare' || props.version === version) as { version, Card } (version)}
-          <article>
-            <h2>{text(version === 'v1' ? 'preview-card-v1' : 'preview-card-v2')}</h2>
-            <Card
-              title={text('preview-card-title')}
-              description={props.description === true ? text('preview-card-description') : undefined}
-              icon={props.icon === true ? monitor : undefined}
-              variant={props.stacked === true ? 'stacked' : undefined}
-            >
-              {#snippet children(_titleId, descriptionId)}
-                <Button aria-describedby={descriptionId}>{text('preview-card-button')}</Button>
-              {/snippet}
-            </Card>
-          </article>
-        {/each}
-      </div>
+    {#if matrix && entry}
+      <table class="lab-matrix" data-lab-matrix={entry.id}>
+        <caption>{text('preview-lab-matrix')}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{text('preview-lab-state')}</th>
+            {#each schemes as scheme (scheme)}<th scope="col">{text(`preview-harness-theme-${scheme}`)}</th>{/each}
+          </tr>
+        </thead>
+        <tbody>
+          {#each entry.states as state (state.id)}
+            <tr data-lab-state={state.id}>
+              <th scope="row"><code>{state.id}</code></th>
+              {#each schemes as scheme (scheme)}
+                <td class="lab-cell" data-lab-scheme={scheme} style:color-scheme={scheme}>
+                  <LabItem component={entry.id} props={stateValues(entry, state)} {locale} />
+                </td>
+              {/each}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {:else if component}
+      <LabItem {component} {props} {locale} />
     {/if}
   {/key}
 </main>

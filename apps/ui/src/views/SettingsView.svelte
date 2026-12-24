@@ -2,7 +2,9 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { cssTimeMs } from '../css-time';
   import Button from '../components/Button.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -12,14 +14,19 @@
   import { isSettingsPage, resolveRoutes, type ExplorationModule } from '../routes';
   import GeneralPage from './GeneralPage.svelte';
   import KeepAwakePage from './KeepAwakePage.svelte';
+  import MonitorsPage from './MonitorsPage.svelte';
+  import LightingPage from './LightingPage.svelte';
   import SectionReset from './SectionReset.svelte';
   import { DROWSY_FIELDS } from './tiers-presets';
   import StatusPage from './StatusPage.svelte';
   import TiersPage from './TiersPage.svelte';
-  import { reasonKey, sectionNoticeKey, themeOf } from './section-presentation';
+  import { reasonKey, sectionNoticeKey, sectionNoticeMessageKey, themeOf } from './section-presentation';
 
-  let { systemLanguage, mockLaunch = false, exploration }: {
+  // initialPage and onPageChange exist for development hosts (the settings fixture
+  // keeps the open page in its URL so RenderRail can reopen it); the app passes neither.
+  let { systemLanguage, mockLaunch = false, exploration, initialPage, onPageChange }: {
     systemLanguage: string; mockLaunch?: boolean; exploration?: ExplorationModule;
+    initialPage?: string; onPageChange?: (page: string | undefined) => void;
   } = $props();
   const client = createSectionClient({ invoke, listen });
   const sections = client.state;
@@ -35,7 +42,12 @@
     badge: kind === 'exploratory' && exploration ? t(exploration.label) : undefined,
   })));
 
-  let page = $state('status');
+  // Only an integrated page can open first: an exploratory one needs an admitted session.
+  let page = $state<string>(untrack(() => initialPage && isSettingsPage(initialPage) ? initialPage : 'status'));
+  $effect(() => {
+    const current = isSettingsPage(page) ? page : undefined;
+    untrack(() => onPageChange?.(current));
+  });
   const route = $derived(routes.find(({ id }) => id === page) ?? routes[0]!);
   const section = $derived(isSettingsPage(route.id) ? route.id : undefined);
   const navPage = $derived(route.parent ?? route.id);
@@ -96,11 +108,8 @@
     }
     if (!snapshot) return { title: t('ui-section-missing') };
     if (sectionNotice) {
-      const reason = reasonKey(snapshot.capability.unavailable_reason ?? snapshot.capability.owner_hint);
-      return {
-        title: t(sectionNotice), message: reason === 'ui-reason-read-only' ? undefined : t(reason),
-        tone: 'caution' as const,
-      };
+      const message = sectionNoticeMessageKey(snapshot);
+      return { title: t(sectionNotice), message: message && t(message), tone: 'caution' as const };
     }
   });
   const themeSetting = $derived($sections.snapshots.general?.desired_settings.values.theme?.value);
@@ -186,6 +195,39 @@
     }
   });
 
+  // Windows Settings refreshes the page on a navigation pane selection: the whole page, title
+  // included, slides up into place as it fades in (motion.md: "Top-level pages slide up from
+  // the bottom"). The first page and moves between a page and its subpages appear without it.
+  const shownPage: { id?: string } = {};
+  // The page entrance in flight. A newer selection restarts it from the page shown now.
+  let entering: Animation[] = [];
+  $effect(() => {
+    const next = navPage;
+    const previous = shownPage.id;
+    shownPage.id = next;
+    if (previous === undefined || previous === next) return;
+    for (const animation of entering) animation.cancel();
+    entering = [];
+    if (prefersReducedMotion.current) return;
+    const parts = main.querySelectorAll<HTMLElement>(':scope > .page-header, :scope > .rows');
+    if (!parts.length) return;
+    const token = getComputedStyle(main);
+    const read = (name: string) => token.getPropertyValue(name).trim();
+    const keyframes = [
+      { opacity: 0, translate: `0 ${read('--page-enter-offset')}` },
+      { opacity: 1, translate: '0 0' },
+    ];
+    const duration = cssTimeMs(read('--motion-duration-slow'));
+    if (!(duration > 0)) return;
+    const options = { duration, easing: read('--motion-ease-decelerate') };
+    entering = [...parts].map((part) => part.animate(keyframes, options));
+  });
+
+  // Turning on reduced motion during a page entrance shows the page in place at once.
+  $effect(() => {
+    if (prefersReducedMotion.current) for (const animation of entering) animation.finish();
+  });
+
   async function selectPage(id: string): Promise<void> {
     const selected = routes.find((entry) => entry.id === id)?.id;
     if (!selected) return;
@@ -256,7 +298,7 @@
   {/if}
 {/snippet}
 
-<div class="shell">
+<div class="shell" data-settings-shell>
   <div class="navigation">
     <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </div>
@@ -274,7 +316,8 @@
     <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
   </dialog>
 
-  <main aria-labelledby={headingId} bind:this={main}>
+  <main aria-labelledby={headingId} bind:this={main}
+    data-workspace={admitted?.widePages?.includes(route.id) ? 'wide' : undefined}>
     <div class="page-header">
       <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
         {#if SettingsNavigation}
@@ -340,7 +383,7 @@
             {/key}
           {/if}
         {:else if page === 'general'}
-          <GeneralPage {snapshot} {busy} patch={client.patch} showAbout={!admitted} />
+          <GeneralPage {snapshot} {busy} action={client.action} patch={client.patch} showAbout={!admitted} showUpdates={!admitted} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
             { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
             { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
@@ -348,7 +391,12 @@
                 'tray_visibility_unimplemented' ? [] : [
               { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },
             ]),
+            ...(admitted ? [] : [{ title: t('general-updates-mode'), fields: ['update_mode'], action: 'updates.set_mode' }]),
           ]} />
+        {:else if page === 'monitors'}
+          <MonitorsPage {snapshot} {busy} patch={client.patch} />
+        {:else if page === 'lighting'}
+          <LightingPage {snapshot} {busy} patch={client.patch} action={client.action} />
         {:else if page === 'keepAwake'}
           <KeepAwakePage {snapshot} {busy} patch={client.patch} />
           <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
@@ -380,7 +428,11 @@
 <style>
   .shell {
     display: grid;
-    grid-template-columns: var(--nav-width) minmax(0, 1fr);
+
+    /* Give the page room first. Bound the space beside the menu on ultrawide displays. */
+    grid-template-columns:
+      clamp(var(--nav-width), 100% - var(--content-max), var(--nav-width) + 2 * var(--space-9))
+      minmax(0, 1fr);
     align-items: start;
   }
 
@@ -402,8 +454,13 @@
     box-sizing: border-box;
     inline-size: 100%;
     max-inline-size: var(--content-max);
+    justify-self: center;
     padding-inline: var(--space-9);
     padding-block: var(--space-6) var(--space-10);
+  }
+
+  main[data-workspace="wide"] {
+    max-inline-size: none;
   }
 
   .page-header {
@@ -412,6 +469,10 @@
     align-items: baseline;
     gap: var(--space-2);
     margin-block-end: var(--space-4);
+  }
+
+  main[data-workspace="wide"] .page-header {
+    margin-block-end: var(--space-2);
   }
 
   h1 {

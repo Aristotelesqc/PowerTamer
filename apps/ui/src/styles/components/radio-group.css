@@ -35,6 +35,13 @@
   overflow-wrap: anywhere;
 }
 
+/* RadioButtonsTopHeaderMargin (0,0,0,8): the header block, legend plus optional description, sits
+   8 px above the first option. */
+.pt-radio-legend:not(:has(+ .pt-radio-description)),
+.pt-radio-group > .pt-radio-description {
+  margin-block-end: var(--space-2);
+}
+
 .pt-radio-row:has(.pt-radio:disabled),
 .pt-radio-row:has(.pt-radio:disabled) .pt-radio-description {
   color: var(--text-disabled);

@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-capability",
-  "description": "Read shell state, report startup, and access core sections from the main window",
+  "description": "Read shell state, report startup, access core sections, and identify monitors from the main window",
   "windows": ["main"],
   "permissions": [
     "allow-get-shell-state", "allow-finish-startup", "allow-section-list", "allow-section-get",
-    "allow-section-patch", "core:event:allow-listen", "core:event:allow-unlisten",
+    "allow-section-patch", "allow-identify-monitors", "allow-open-display-settings", "allow-section-action",
+    "core:event:allow-listen", "core:event:allow-unlisten",
     "core:window:allow-set-title", "core:window:allow-set-theme"
   ]
 }

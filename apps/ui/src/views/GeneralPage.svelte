@@ -3,16 +3,22 @@
   import SettingsCard from '../components/SettingsCard.svelte';
   import AboutSection from './AboutSection.svelte';
   import { t } from '../i18n.svelte';
-  import type { PatchSetting, SectionSnapshot } from '../section-client';
+  import type { PatchSetting, RunAction, SectionSnapshot } from '../section-client';
   import { readOnlyReason, themeOf, themes } from './section-presentation';
   import SettingRow from './SettingRow.svelte';
+  import UpdatesSection from './UpdatesSection.svelte';
+  import { updatesContext } from './updates-presentation';
 
-  let { snapshot, busy, patch, showAbout = true }: {
+  let { snapshot, busy, patch, action, showAbout = true, showUpdates = true }: {
     snapshot: SectionSnapshot;
     busy: boolean;
     patch: PatchSetting;
+    action: RunAction;
     showAbout?: boolean;
+    /** The exploratory profile shows its own Updates page instead. */
+    showUpdates?: boolean;
   } = $props();
+  const updates = $derived(updatesContext(snapshot));
   const trayAction = $derived(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled'));
   const themeSetting = $derived(snapshot.desired_settings.values.theme);
   const themeReason = $derived(themeSetting
@@ -64,6 +70,11 @@
   </SettingRow>
 {/if}
 
+{#if showUpdates && updates}
+<h2>{t('general-updates')}</h2>
+<UpdatesSection {snapshot} context={updates} {busy} {action} />
+{/if}
+
 {#if showAbout}
 <h2>{t('general-about')}</h2>
 <AboutSection />
@@ -71,8 +82,11 @@
 {/if}
 
 <style>
+  /* Margin 1,30,0,6 of SettingsSectionHeaderTextBlockStyle, less the 4 px gap of the .rows grid. */
   h2 {
-    margin-block: var(--space-5) var(--space-2);
+    margin-block: calc(var(--section-heading-space-before) - var(--space-1))
+      calc(var(--section-heading-space-after) - var(--space-1));
+    margin-inline-start: var(--section-heading-inset);
     font-size: var(--text-size-body);
     font-weight: var(--weight-semibold);
   }

@@ -29,13 +29,14 @@ async (page, {
     url.searchParams.set('scenario', id);
     await page.setViewportSize({ width: 960, height });
     await page.goto(url.href);
-    await page.waitForLoadState('networkidle');
+    await page.waitForFunction((id) => document.documentElement.dataset.scenarioApplied === id, id, { timeout: 10_000 });
     await nav.waitFor();
   }
 
-  async function go(index, width) {
+  async function go(route, width) {
     await page.setViewportSize({ width: Math.max(width, 960), height });
-    await nav.getByRole('button').nth(index).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await heading.waitFor();
     if (width < 960) await page.setViewportSize({ width, height });
   }
@@ -55,13 +56,16 @@ async (page, {
         await open(id, lang);
         for (const width of widths) {
           for (const scale of textScales) {
-            for (const index of info[id].pages) {
+            for (const route of info[id].pages) {
               await setTextScale(1);
-              await go(index, width);
+              await go(route, width);
               // Open every expander: the scenario's content is in them.
               const collapsed = main.locator('.pt-expander [aria-expanded="false"]:visible');
               while (await collapsed.count()) await collapsed.first().click();
               await setTextScale(scale);
+              // The Monitors page draws its own layout (MonitorLayout's monitor tiles) instead of settings
+              // cards; profiles-monitors and monitors-layout.test.mjs measure its geometry.
+              if (await main.locator('[data-ui-component="monitor-layout"]').count()) continue;
               const cards = main.locator('[data-ui-component="settings-card"]:visible');
               const subjects = { cards: adapter.all(cards) };
               const invariants = [
@@ -83,8 +87,8 @@ async (page, {
               }
               reports.push(await adapter.run({
                 page,
-                scenario: `scenario-${id}-page${index}-${lang}-${width}${scale === 1 ? '' : `-text-${scale * 100}`}`,
-                component: `Settings page ${index} in scenario ${id}`,
+                scenario: `scenario-${id}-page-${route}-${lang}-${width}${scale === 1 ? '' : `-text-${scale * 100}`}`,
+                component: `Settings page ${route} in scenario ${id}`,
                 subjects,
                 states: [{ name: 'default' }],
                 invariants,
@@ -94,6 +98,42 @@ async (page, {
             }
           }
         }
+      }
+    }
+    // Exercise the integrated controls through the browser fixture. No system operation runs here.
+    if (chosen.includes('updates-staged')) {
+      await open('updates-staged', 'en');
+      await go('general', 960);
+      const status = main.locator('[data-update-phase="staged"]');
+      const install = status.getByRole('button', { name: 'Install and restart' });
+      if (!await install.isDisabled()) throw new Error('The fixture blocked installation, but the button is active');
+      await status.getByRole('button', { name: 'Check now' }).click();
+      const manual = main.getByRole('radio', { name: /Manual/ });
+      await manual.click();
+      if (!await manual.isChecked()) throw new Error('Manual mode was not applied');
+      await page.evaluate(() => window.settingsFixture.setUpdates({ phase: 'available', blocked_by: [] }));
+      await main.locator('[data-update-phase="available"]').getByRole('button', { name: 'Install and restart' }).click();
+      await page.getByRole('dialog').getByText(/download and verify/).waitFor();
+      await page.getByRole('button', { name: 'Cancel' }).click();
+      await page.evaluate(() => window.settingsFixture.setUpdates({ phase: 'staged' }));
+      await install.click();
+      const dialog = page.getByRole('dialog');
+      const confirm = dialog.getByRole('button', { name: 'Install and restart' });
+      await dialog.getByText(/v0.2.0-dev.42/).waitFor();
+      const target = { version: '0.2.0-dev.43', label: 'v0.2.0-dev.43', channel: 'dev' };
+      await page.evaluate((target) => window.settingsFixture.setUpdates({ target }), target);
+      await dialog.getByRole('alert').waitFor();
+      if (!await confirm.isDisabled()) throw new Error('A new target inherited confirmation');
+      await page.keyboard.press('Escape');
+      await install.click();
+      await dialog.getByText(/v0.2.0-dev.43/).waitFor();
+      await confirm.click();
+      const calls = await page.evaluate(() => window.settingsFixture.requests);
+      if (calls.length !== 3 || calls[0].action_id !== 'updates.check_now' ||
+          calls[1].action_id !== 'updates.set_mode' || calls[1].params.update_mode !== 'manual' ||
+          calls[2].action_id !== 'updates.install_and_restart' ||
+          Object.keys(target).some((key) => calls[2].params.target[key] !== target[key])) {
+        throw new Error('Wrong update action sequence or confirmation target');
       }
     }
   } finally {

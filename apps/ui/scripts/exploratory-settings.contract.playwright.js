@@ -12,9 +12,12 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     fr: ['Application', 'Modules', 'Mises à jour', 'Composant élevé', 'Données', 'À propos'],
   };
 
+  // The settings sub-pages in order, by route id; names[lang][index] is each one's heading.
+  const subPages = ['general', 'settings-modules', 'settings-updates', 'settings-elevated', 'settings-data', 'settings-about'];
   async function select(index) {
     const lang = await page.locator('html').getAttribute('lang');
-    await settings.getByRole('button').nth(index).click();
+    await settings.locator(`[data-route-id="${subPages[index]}"]`).click();
+    await settings.locator(`[data-route-id="${subPages[index]}"][aria-current="page"]`).waitFor();
     await main.getByRole('heading', { level: 1, name: names[lang][index], exact: true }).waitFor();
   }
 
@@ -44,7 +47,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   }
 
   await viewport(960, 100);
-  await nav.getByRole('button', { name: /^(Settings|Paramètres)$/ }).click();
+  await nav.locator('[data-route-id="general"]').click();
+  await nav.locator('[data-route-id="general"][aria-current="page"]').waitFor();
   await settings.waitFor();
   const initial = await locale.inputValue();
   for (const lang of ['fr', 'en']) {
@@ -122,7 +126,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   }
   await main.getByRole('switch', { name: 'Cooling' }).press('Enter');
   await unavailableModule.waitFor({ state: 'hidden' });
-  await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+  await nav.locator('[data-route-id="general"]').click();
+  await nav.locator('[data-route-id="general"][aria-current="page"]').waitFor();
   await select(2);
 
   const modes = main.getByRole('radiogroup', { name: 'Update mode' });
@@ -367,14 +372,17 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await installed.waitFor({ state: 'hidden' });
     if (await page.title() !== 'PowerTamer (Exploration)') throw new Error('Mock identity changed on disconnect');
     await page.evaluate(() => window.settingsFixture.resync());
-    await nav.getByRole('button', { name: 'Cooling' }).click();
+    await nav.locator('[data-route-id="cooling"]').click();
+    await nav.locator('[data-route-id="cooling"][aria-current="page"]').waitFor();
     await main.getByRole('switch', { name: 'Cooling' }).and(page.locator(':checked')).waitFor();
-    await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+    await nav.locator('[data-route-id="general"]').click();
+    await nav.locator('[data-route-id="general"][aria-current="page"]').waitFor();
     await select(2);
     await check.and(page.locator(':enabled')).waitFor();
     await installed.getByText(/0\.0\.0-dev\.209/).waitFor();
 
-    await nav.getByRole('button', { name: 'Power tiers', exact: true }).click();
+    await nav.locator('[data-route-id="tiers"]').click();
+    await nav.locator('[data-route-id="tiers"][aria-current="page"]').waitFor();
     const limits = main.getByRole('button', { name: /^Custom Drowsy limits/ });
     const expanded = limits.and(page.locator('[aria-expanded="true"]'));
     await limits.click();
@@ -396,7 +404,8 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     }
   }
 
-  await nav.getByRole('button', { name: 'Settings', exact: true }).click();
+  await nav.locator('[data-route-id="general"]').click();
+  await nav.locator('[data-route-id="general"][aria-current="page"]').waitFor();
   await select(0);
   if (initial !== 'en') await locale.selectOption(initial);
   const status = reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail';

@@ -6,22 +6,26 @@ use powertamer_contracts::windows_pipe::{self, PipeTarget};
 use powertamer_contracts::{MockPipeTag, MockProfile};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{HWND, LPARAM};
-use windows_sys::Win32::System::Threading::{
-    CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, GetLastError, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
+use windows_sys::Win32::System::Threading::{
+    CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, OpenMutexW, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject,
+};
+
+const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
 #[cfg(powertamer_mock)]
 use windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EnumWindows, GetPropW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    IsWindowVisible, PostMessageW, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE,
 };
 
 pub(crate) fn sibling_ui_exe(current_exe: &Path) -> PathBuf {
@@ -46,6 +50,16 @@ fn window_prop_name(target: &PipeTarget, session: Option<u32>) -> Option<Vec<u16
     )
 }
 
+fn instance_mutex_name(target: &PipeTarget, session: Option<u32>) -> Option<Vec<u16>> {
+    let key = windows_pipe::ui_instance_key(target, session).ok()?;
+    Some(
+        OsStr::new(&format!("Local\\{key}.Mutex"))
+            .encode_wide()
+            .chain([0])
+            .collect(),
+    )
+}
+
 /// Grants foreground activation right to a newly spawned UI child process.
 pub(crate) fn allow_foreground_for_child(child: &Child) {
     // SAFETY: Best-effort Win32 grant for the spawned child PID so it can focus cleanly.
@@ -61,12 +75,32 @@ pub(crate) fn allow_any_foreground() {
 
 /// Focuses an already-open sibling `powertamer-ui.exe` window matching `target`, verifying its image path.
 pub(crate) fn try_focus_existing_window(target: &PipeTarget, expected_ui_exe: &Path) -> bool {
-    let Some(prop_name) = window_prop_name(target, windows_pipe::session_id()) else {
+    let Some((window, pid)) = window_prop_name(target, windows_pipe::session_id())
+        .and_then(|prop_name| find_window(&prop_name, expected_ui_exe))
+    else {
         return false;
     };
-    let Ok(expected_canonical) = expected_ui_exe.canonicalize() else {
-        return false;
-    };
+    // SAFETY: `window` is a visible top-level window verified by `enum_proc`.
+    unsafe {
+        AllowSetForegroundWindow(pid);
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+    }
+    true
+}
+
+/// Whether a window of `expected_ui_exe` is open for `target`, whichever process opened it.
+#[cfg(powertamer_mock)]
+pub(crate) fn window_is_open(target: &PipeTarget, expected_ui_exe: &Path) -> bool {
+    window_prop_name(target, windows_pipe::session_id())
+        .is_some_and(|prop_name| find_window(&prop_name, expected_ui_exe).is_some())
+}
+
+/// The visible window marked with `prop_name` that belongs to `expected_ui_exe`, and its process.
+fn find_window(prop_name: &[u16], expected_ui_exe: &Path) -> Option<(HWND, u32)> {
+    let expected_canonical = expected_ui_exe.canonicalize().ok()?;
     let mut search = SearchState {
         prop_name: prop_name.as_ptr(),
         expected_canonical: &expected_canonical,
@@ -75,20 +109,7 @@ pub(crate) fn try_focus_existing_window(target: &PipeTarget, expected_ui_exe: &P
     };
     // SAFETY: `enum_proc` reads `SearchState` synchronously during `EnumWindows`.
     unsafe { EnumWindows(Some(enum_proc), (&raw mut search) as LPARAM) };
-    if search.found.is_null() {
-        return false;
-    }
-    // SAFETY: `search.found` is a visible top-level window verified by `enum_proc`.
-    unsafe {
-        if search.found_pid != 0 {
-            AllowSetForegroundWindow(search.found_pid);
-        }
-        if IsIconic(search.found) != 0 {
-            ShowWindow(search.found, SW_RESTORE);
-        }
-        SetForegroundWindow(search.found);
-    }
-    true
+    (!search.found.is_null()).then_some((search.found, search.found_pid))
 }
 
 struct SearchState<'a> {
@@ -117,11 +138,11 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
     0
 }
 
-fn process_matches_exe(pid: u32, expected_canonical: &Path) -> bool {
-    // SAFETY: Requests query-only handle to verify owning executable path before focusing.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+fn open_matching_process(pid: u32, expected_canonical: &Path, access: u32) -> Option<OwnedHandle> {
+    // SAFETY: Requests a handle for image verification (and optional wait).
+    let process = unsafe { OpenProcess(access, 0, pid) };
     if process.is_null() {
-        return false;
+        return None;
     }
     // SAFETY: `process` was returned by `OpenProcess` and is uniquely owned here.
     let process = unsafe { OwnedHandle::from_raw_handle(process) };
@@ -132,12 +153,17 @@ fn process_matches_exe(pid: u32, expected_canonical: &Path) -> bool {
         QueryFullProcessImageNameW(process.as_raw_handle(), 0, buffer.as_mut_ptr(), &mut len)
     } == 0
     {
-        return false;
+        return None;
     }
     let image = String::from_utf16_lossy(&buffer[..len as usize]);
     Path::new(&image)
         .canonicalize()
         .is_ok_and(|actual| actual == expected_canonical)
+        .then_some(process)
+}
+
+fn process_matches_exe(pid: u32, expected_canonical: &Path) -> bool {
+    open_matching_process(pid, expected_canonical, PROCESS_QUERY_LIMITED_INFORMATION).is_some()
 }
 
 /// How long a just-spawned UI process may take to show its window. Clicks in this window are
@@ -152,6 +178,36 @@ struct Pending {
 }
 
 static PENDING: Mutex<Vec<Pending>> = Mutex::new(Vec::new());
+/// Live real UI processes spawned by this core, retained beyond `STARTUP_GRACE`.
+static TRACKED_REAL_UI: Mutex<Vec<(u32, OwnedHandle)>> = Mutex::new(Vec::new());
+
+fn handle_still_running(handle: &OwnedHandle) -> bool {
+    // SAFETY: `handle` is a live process handle with `SYNCHRONIZE`.
+    unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_TIMEOUT }
+}
+
+fn record_real_ui(child: &Child) {
+    // SAFETY: `child` stays alive throughout this call, keeping the handle valid.
+    let borrowed = unsafe { BorrowedHandle::borrow_raw(child.as_raw_handle()) };
+    if let Ok(owned) = borrowed.try_clone_to_owned() {
+        let mut tracked = TRACKED_REAL_UI
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        tracked.retain(|(_, handle)| handle_still_running(handle));
+        tracked.push((child.id(), owned));
+    }
+}
+
+fn snapshot_tracked_real_ui() -> Vec<(u32, OwnedHandle)> {
+    let mut tracked = TRACKED_REAL_UI
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    tracked.retain(|(_, handle)| handle_still_running(handle));
+    tracked
+        .iter()
+        .filter_map(|(pid, handle)| handle.try_clone().ok().map(|h| (*pid, h)))
+        .collect()
+}
 
 /// Whether a launch for the same instance key is still starting.
 fn starting(pending: &mut Vec<Pending>, key: &str, now: Instant) -> bool {
@@ -198,6 +254,9 @@ fn launch_ui(
     {
         Ok(child) => {
             allow_foreground_for_child(&child);
+            if matches!(target, PipeTarget::Real) {
+                record_real_ui(&child);
+            }
             pending.push(Pending {
                 key,
                 child,
@@ -236,6 +295,219 @@ pub(crate) fn launch_mock_ui(
     let target = PipeTarget::Mock(tag.clone(), profile);
     let args = sibling_ui_args(tag, profile);
     launch_ui(&target, &args, "mock_ui_launch_failed", logger)
+}
+
+struct CloseScanState<'a> {
+    prop_name: &'a [u16],
+    expected_canonical: &'a Path,
+    windows: Vec<(HWND, u32)>,
+    unverifiable: bool,
+}
+
+unsafe extern "system" fn close_enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+    let state = unsafe { &mut *(lparam as *mut CloseScanState<'_>) };
+    // SAFETY: `state.prop_name` is nul-terminated UTF-16 throughout `EnumWindows`.
+    // Do NOT require IsWindowVisible: hidden startup windows already carry this property.
+    if unsafe { GetPropW(hwnd, state.prop_name.as_ptr()) }.is_null() {
+        return 1;
+    }
+    let mut pid = 0u32;
+    // SAFETY: `pid` receives the owning process ID for `hwnd`.
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    if pid == 0 {
+        state.unverifiable = true;
+        return 1;
+    }
+    if open_matching_process(
+        pid,
+        state.expected_canonical,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    )
+    .is_none()
+    {
+        // A marked window whose process we cannot inspect/match fails closed.
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if raw.is_null() {
+            state.unverifiable = true;
+        } else {
+            // SAFETY: Close the temporary handle owned only for this check.
+            drop(unsafe { OwnedHandle::from_raw_handle(raw) });
+        }
+        return 1;
+    }
+    state.windows.push((hwnd, pid));
+    1
+}
+
+enum MutexPresence {
+    Absent,
+    Present,
+    Unknown,
+}
+
+fn check_instance_mutex(mutex_name: &[u16]) -> MutexPresence {
+    // SAFETY: `mutex_name` is nul-terminated UTF-16.
+    let handle = unsafe { OpenMutexW(SYNCHRONIZE_ACCESS, 0, mutex_name.as_ptr()) };
+    if !handle.is_null() {
+        // SAFETY: Uniquely owned mutex handle returned by `OpenMutexW`.
+        drop(unsafe { OwnedHandle::from_raw_handle(handle) });
+        return MutexPresence::Present;
+    }
+    // SAFETY: GetLastError has no preconditions.
+    if unsafe { GetLastError() } == ERROR_FILE_NOT_FOUND {
+        MutexPresence::Absent
+    } else {
+        MutexPresence::Unknown
+    }
+}
+
+/// Whether a UI process for `target` holds its instance mutex, which it creates once it has its
+/// `update.lock` lease. A mutex this process may not open exists all the same.
+#[cfg(powertamer_mock)]
+pub(crate) fn ui_instance_exists(target: &PipeTarget) -> bool {
+    instance_mutex_name(target, windows_pipe::session_id())
+        .is_some_and(|name| !matches!(check_instance_mutex(&name), MutexPresence::Absent))
+}
+
+#[cfg_attr(test, allow(clippy::too_many_arguments))]
+fn close_ui_for_target(
+    prop_name: &[u16],
+    mutex_name: &[u16],
+    expected_ui_exe: &Path,
+    tracked: Vec<(u32, OwnedHandle)>,
+    extra_ui_pids: &[u32],
+    budget: Duration,
+    logger: &Logger,
+    #[cfg(test)] skip_wait_pid: Option<u32>,
+) -> bool {
+    let exe_missing = match std::fs::symlink_metadata(expected_ui_exe) {
+        Ok(_) => false,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => return false,
+    };
+    if exe_missing && tracked.is_empty() && extra_ui_pids.is_empty() {
+        return matches!(check_instance_mutex(mutex_name), MutexPresence::Absent);
+    }
+    let Ok(expected_canonical) = expected_ui_exe.canonicalize() else {
+        return false;
+    };
+    let mut handles: std::collections::HashMap<u32, OwnedHandle> = tracked.into_iter().collect();
+    for &pid in extra_ui_pids {
+        if let std::collections::hash_map::Entry::Vacant(slot) = handles.entry(pid)
+            && let Some(handle) = open_matching_process(
+                pid,
+                &expected_canonical,
+                PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE_ACCESS,
+            )
+        {
+            slot.insert(handle);
+        }
+    }
+    let mut posted: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let deadline = Instant::now() + budget;
+
+    loop {
+        let mut scan = CloseScanState {
+            prop_name,
+            expected_canonical: &expected_canonical,
+            windows: Vec::new(),
+            unverifiable: false,
+        };
+        // SAFETY: `scan` lives for the entire synchronous `EnumWindows` call.
+        unsafe { EnumWindows(Some(close_enum_proc), (&raw mut scan) as LPARAM) };
+        if scan.unverifiable {
+            logger.try_warn("ui_close_unverifiable", &[]);
+            return false;
+        }
+        for (hwnd, pid) in &scan.windows {
+            #[cfg(test)]
+            let track_pid = skip_wait_pid != Some(*pid);
+            #[cfg(not(test))]
+            let track_pid = true;
+            if track_pid
+                && let std::collections::hash_map::Entry::Vacant(slot) = handles.entry(*pid)
+                && let Some(handle) = open_matching_process(
+                    *pid,
+                    &expected_canonical,
+                    PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE_ACCESS,
+                )
+            {
+                slot.insert(handle);
+            }
+            if posted.insert(*hwnd as usize) {
+                // SAFETY: `hwnd` is a verified window of our UI image; async WM_CLOSE only.
+                unsafe { PostMessageW(*hwnd, WM_CLOSE, 0, 0) };
+            }
+        }
+
+        handles.retain(|_, handle| handle_still_running(handle));
+        let mutex_present = match check_instance_mutex(mutex_name) {
+            MutexPresence::Absent => false,
+            MutexPresence::Present => true,
+            MutexPresence::Unknown => return false,
+        };
+        if handles.is_empty() && scan.windows.is_empty() && !mutex_present {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            logger.try_warn(
+                "ui_close_timeout",
+                &[
+                    ("processes", FieldValue::U64(handles.len() as u64)),
+                    ("windows", FieldValue::U64(scan.windows.len() as u64)),
+                    ("mutex_present", FieldValue::Bool(mutex_present)),
+                ],
+            );
+            return false;
+        }
+        let slice = deadline
+            .saturating_duration_since(now)
+            .min(Duration::from_millis(50));
+        if let Some((_, first)) = handles.iter().next() {
+            // SAFETY: `first` is a live process handle with `SYNCHRONIZE`.
+            let wait = unsafe {
+                WaitForSingleObject(first.as_raw_handle(), slice.as_millis().min(50) as u32)
+            };
+            if wait == WAIT_OBJECT_0 {
+                continue;
+            }
+        } else {
+            std::thread::sleep(slice);
+        }
+    }
+}
+
+/// Posts `WM_CLOSE` asynchronously to any real sibling `powertamer-ui.exe` windows
+/// (without changing focus or terminating) and waits up to `budget` for exit.
+#[allow(
+    dead_code,
+    reason = "Wired into WindowContext::execute_quit in milestone 3B"
+)]
+pub(crate) fn close_real_ui(budget: Duration, extra_ui_pids: &[u32], logger: &Logger) -> bool {
+    let session = windows_pipe::session_id();
+    let (Some(prop_name), Some(mutex_name)) = (
+        window_prop_name(&PipeTarget::Real, session),
+        instance_mutex_name(&PipeTarget::Real, session),
+    ) else {
+        return false;
+    };
+    let Ok(current_exe) = std::env::current_exe() else {
+        return false;
+    };
+    let ui_exe = sibling_ui_exe(&current_exe);
+    let tracked = snapshot_tracked_real_ui();
+    close_ui_for_target(
+        &prop_name,
+        &mutex_name,
+        &ui_exe,
+        tracked,
+        extra_ui_pids,
+        budget,
+        logger,
+        #[cfg(test)]
+        None,
+    )
 }
 
 #[cfg(test)]
@@ -314,5 +586,283 @@ mod tests {
                 .collect();
             assert_eq!(mock_prop, expected_mock);
         }
+    }
+
+    fn wide_nul(text: &str) -> Vec<u16> {
+        OsStr::new(text).encode_wide().chain([0]).collect()
+    }
+
+    #[test]
+    fn a_marked_window_is_found_only_for_its_own_executable() {
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, RemovePropW, SetPropW, WS_POPUP, WS_VISIBLE,
+        };
+        let prop_name = wide_nul(&format!("PowerTamer.Test.UI.Find.{}", std::process::id()));
+        let class_name = wide_nul("Static");
+        let this_exe = std::env::current_exe().unwrap();
+        assert!(find_window(&prop_name, &this_exe).is_none());
+        // SAFETY: The names are nul-terminated; `Static` is a system class.
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                class_name.as_ptr(),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                1,
+                1,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        // SAFETY: `window` belongs to this thread and `prop_name` outlives the property.
+        unsafe { SetPropW(window, prop_name.as_ptr(), 1usize as HANDLE) };
+        let found = find_window(&prop_name, &this_exe);
+        let elsewhere = find_window(&prop_name, Path::new(r"C:\Windows\explorer.exe"));
+        // SAFETY: As above.
+        unsafe {
+            RemovePropW(window, prop_name.as_ptr());
+            DestroyWindow(window);
+        }
+        assert_eq!(found, Some((window, std::process::id())));
+        assert!(elsewhere.is_none());
+    }
+
+    #[test]
+    fn close_ui_returns_true_when_no_ui_runs_or_exe_missing() {
+        let dir =
+            std::env::temp_dir().join(format!("powertamer-ui-close-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let logger = Logger::open(&dir).unwrap();
+        let unique = format!(
+            "PowerTamer.Test.UI.None.{}.{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let prop = wide_nul(&format!("{unique}.Hwnd"));
+        let mutex = wide_nul(&format!("Local\\{unique}.Mutex"));
+        assert!(close_ui_for_target(
+            &prop,
+            &mutex,
+            &dir.join("missing-ui.exe"),
+            Vec::new(),
+            &[],
+            Duration::from_millis(200),
+            &logger,
+            None,
+        ));
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_ui_closes_marked_hidden_and_visible_windows_and_times_out_unresponsive() {
+        use windows_sys::Win32::Foundation::{HANDLE, LRESULT, WPARAM};
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
+            GetMessageW, MSG, PostQuitMessage, RegisterClassExW, RemovePropW, SW_SHOWNOACTIVATE,
+            SetPropW, TranslateMessage, UnregisterClassW, WM_DESTROY, WNDCLASSEXW, WS_OVERLAPPED,
+        };
+
+        unsafe extern "system" fn responsive_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if msg == WM_CLOSE {
+                unsafe { DestroyWindow(hwnd) };
+                return 0;
+            }
+            if msg == WM_DESTROY {
+                unsafe { PostQuitMessage(0) };
+                return 0;
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("powertamer-ui-close-win-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let logger = Logger::open(&dir).unwrap();
+        let current_exe = std::env::current_exe().unwrap();
+
+        for visible in [false, true] {
+            let unique = format!(
+                "PowerTamer.Test.UI.{}.{}.{visible}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            );
+            let prop_name = wide_nul(&format!("{unique}.Hwnd"));
+            let mutex_name = wide_nul(&format!("Local\\{unique}.Mutex"));
+            let class_name = wide_nul(&unique);
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel::<usize>();
+            let prop_for_thread = prop_name.clone();
+            let thread = std::thread::spawn(move || {
+                let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
+                let wc = WNDCLASSEXW {
+                    cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                    lpfnWndProc: Some(responsive_proc),
+                    hInstance: hinst,
+                    lpszClassName: class_name.as_ptr(),
+                    ..unsafe { std::mem::zeroed() }
+                };
+                unsafe { RegisterClassExW(&wc) };
+                let hwnd = unsafe {
+                    CreateWindowExW(
+                        0,
+                        class_name.as_ptr(),
+                        class_name.as_ptr(),
+                        WS_OVERLAPPED,
+                        0,
+                        0,
+                        100,
+                        100,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        hinst,
+                        std::ptr::null(),
+                    )
+                };
+                unsafe { SetPropW(hwnd, prop_for_thread.as_ptr(), 1usize as HANDLE) };
+                if visible {
+                    unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+                }
+                let _ = ready_tx.send(hwnd as usize);
+                let mut msg: MSG = unsafe { std::mem::zeroed() };
+                while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
+                    unsafe {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+                unsafe {
+                    RemovePropW(hwnd, prop_for_thread.as_ptr());
+                    UnregisterClassW(class_name.as_ptr(), hinst);
+                }
+            });
+            let _hwnd = ready_rx.recv().unwrap();
+            let fg_before = unsafe { GetForegroundWindow() };
+            assert!(close_ui_for_target(
+                &prop_name,
+                &mutex_name,
+                &current_exe,
+                Vec::new(),
+                &[],
+                Duration::from_secs(2),
+                &logger,
+                Some(std::process::id()),
+            ));
+            let fg_after = unsafe { GetForegroundWindow() };
+            assert_eq!(fg_before, fg_after);
+            thread.join().unwrap();
+        }
+
+        // Unresponsive window (ignores WM_CLOSE) times out without being terminated.
+        const WM_TEST_DESTROY: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+        unsafe extern "system" fn stubborn_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if msg == WM_CLOSE {
+                return 0;
+            }
+            if msg == WM_TEST_DESTROY {
+                unsafe { DestroyWindow(hwnd) };
+                return 0;
+            }
+            if msg == WM_DESTROY {
+                unsafe { PostQuitMessage(0) };
+                return 0;
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        let unique = format!(
+            "PowerTamer.Test.UI.Stubborn.{}.{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let prop_name = wide_nul(&format!("{unique}.Hwnd"));
+        let mutex_name = wide_nul(&format!("Local\\{unique}.Mutex"));
+        let class_name = wide_nul(&unique);
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<usize>();
+        let prop_for_thread = prop_name.clone();
+        let thread = std::thread::spawn(move || {
+            let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(stubborn_proc),
+                hInstance: hinst,
+                lpszClassName: class_name.as_ptr(),
+                ..unsafe { std::mem::zeroed() }
+            };
+            unsafe { RegisterClassExW(&wc) };
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    0,
+                    class_name.as_ptr(),
+                    class_name.as_ptr(),
+                    WS_OVERLAPPED,
+                    0,
+                    0,
+                    100,
+                    100,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    hinst,
+                    std::ptr::null(),
+                )
+            };
+            unsafe { SetPropW(hwnd, prop_for_thread.as_ptr(), 1usize as HANDLE) };
+            let _ = ready_tx.send(hwnd as usize);
+            let mut msg: MSG = unsafe { std::mem::zeroed() };
+            while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
+                unsafe {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            unsafe {
+                RemovePropW(hwnd, prop_for_thread.as_ptr());
+                UnregisterClassW(class_name.as_ptr(), hinst);
+            }
+        });
+        let hwnd_raw = ready_rx.recv().unwrap();
+        let started = Instant::now();
+        assert!(!close_ui_for_target(
+            &prop_name,
+            &mutex_name,
+            &current_exe,
+            Vec::new(),
+            &[],
+            Duration::from_millis(120),
+            &logger,
+            Some(std::process::id()),
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        // Cleanly tear down the stubborn test window.
+        unsafe {
+            PostMessageW(hwnd_raw as HWND, WM_TEST_DESTROY, 0, 0);
+        }
+        thread.join().unwrap();
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

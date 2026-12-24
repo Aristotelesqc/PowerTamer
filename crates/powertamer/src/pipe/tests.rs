@@ -216,6 +216,7 @@ shared_fixtures!(
     disconnect_reconnect,
     handshake_required,
     config_contract,
+    telemetry_signals_refused,
 );
 
 #[test]
@@ -344,7 +345,7 @@ fn failed_slot_is_replaced_while_healthy_clients_keep_their_connections() {
                 async move {
                     if let Some((fault, injected)) = fault {
                         assert!(matches!(
-                            race(fault, slot.serve_clients(session, &state)).await,
+                            race(fault, slot.serve_clients(session, &state, None)).await,
                             First::Left(Ok(()))
                         ));
                         let _ = injected.send(());
@@ -464,6 +465,8 @@ fn state_event_queue_coalesces_latest_revision_in_sequence_order() {
     link.output.lock().unwrap().subscription = Some(Subscription {
         subscription_id: "1".into(),
         topics: vec![Topic::SectionChanged],
+        accepted_interval_ms: None,
+        signals: Vec::new(),
     });
     let snapshot = MockStore::new(Scenarios::new())
         .get(GetParams {

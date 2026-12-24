@@ -5,10 +5,11 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   const reports = [];
   const screenshots = [];
 
-  async function visit(name) {
+  async function visit(route) {
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     await page.setViewportSize({ width: 960, height: 850 });
-    await nav.getByRole('button', { name }).click();
+    await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
   }
 
   async function measure(scenario, theme) {
@@ -36,11 +37,11 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   const language = main.locator('[data-setting="locale"]').getByRole('combobox');
   const french = (await page.locator('html').getAttribute('lang')) === 'fr';
-  await visit(french ? /^Paramètres$/ : /^Settings$/);
+  await visit('general');
   if (await language.inputValue() !== 'en') await language.selectOption('en');
   await page.waitForFunction(() => document.documentElement.lang === 'en');
 
-  await visit(/^Activity/);
+  await visit('activity');
   const control = main.getByRole('switch', { name: 'Observation mode' });
   await main.getByText('Observation is off', { exact: true }).waitFor();
   await control.press('Enter');
@@ -51,15 +52,15 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await decisions.locator('time[datetime]').waitFor();
   await measure('activity-observing-en-light', 'light');
 
-  await visit(/^Home$/);
+  await visit('status');
   await main.getByText('Observation is active', { exact: true }).waitFor();
   await main.getByRole('region', { name: 'Effective power tier' }).waitFor();
   await main.getByRole('button', { name: 'View decisions' }).click();
   await decisions.getByText('Would apply a light processor limit', { exact: true }).waitFor();
-  await visit(/^Home$/);
+  await visit('status');
   await main.getByRole('button', { name: 'Stop observing' }).click();
   await main.getByRole('button', { name: 'View decisions' }).waitFor({ state: 'hidden' });
-  await visit(/^Activity/);
+  await visit('activity');
   await main.getByText('Observation is off', { exact: true }).waitFor();
   await decisions.getByText('Would apply a light processor limit', { exact: true }).waitFor();
 
@@ -87,13 +88,13 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await main.getByText('Preparing to observe', { exact: true }).waitFor();
   await control.press('Enter');
   await main.getByText('Observation stopped · recovery unconfirmed').waitFor();
-  await visit(/^Home$/);
+  await visit('status');
   await main.getByText('Observation stopped · recovery unconfirmed').waitFor();
   await chooseScenario('external-control');
-  await visit(/^Settings$/);
+  await visit('general');
   await language.selectOption('fr');
   await page.waitForFunction(() => document.documentElement.lang === 'fr');
-  await visit(/^Activité/);
+  await visit('activity');
   await main.getByText('Observation arrêtée · récupération non confirmée').waitFor();
   const translatedControl = main.getByRole('switch', { name: 'Mode Observation' });
   await translatedControl.press('Enter');
@@ -103,9 +104,9 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   await main.getByText('Aucune décision n’a été consignée, car la récupération reste non résolue.', { exact: true }).waitFor();
   await translatedControl.press('Enter');
   await main.getByText('Observation arrêtée · récupération non confirmée').waitFor();
-  await visit(/^Accueil$/);
+  await visit('status');
   await main.getByText('Observation arrêtée · récupération non confirmée').waitFor();
-  await visit(/^Activité/);
+  await visit('activity');
   await main.getByText('Observation arrêtée · récupération non confirmée').waitFor();
   await page.setViewportSize({ width: 480, height: 850 });
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
@@ -116,7 +117,7 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
     await page.evaluate(() => window.settingsFixture.disconnect());
     await main.getByRole('switch', { name: 'Mode Observation' }).waitFor({ state: 'hidden' });
     await page.evaluate(() => window.settingsFixture.resync());
-    await visit(/^Activité/);
+    await visit('activity');
     await main.getByText('Observation désactivée', { exact: true }).waitFor();
 
     const url = new URL(page.url());

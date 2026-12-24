@@ -39,7 +39,7 @@ jobs:
             exit 0
           }
 
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
             if [ -z "$PR_BASE_SHA" ] || ! git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
               run_all
             fi
@@ -53,7 +53,7 @@ jobs:
             run_all
           fi
 
-          ui_regex='^(apps/ui/|locales/|crates/powertamer-contracts/|Cargo\.toml$|DESIGN\.md$|\.github/workflows/ci\.yml$|\.node-version$|rust-toolchain\.toml$|assets/icons/generated/app/app-32\.png$|assets/icons/generated/app/powertamer\.ico$|assets/icons/generated/app-mock/)'
+          ui_regex='^(apps/ui/|locales/|scripts/add-third-language\.py$|crates/powertamer-contracts/|Cargo\.toml$|DESIGN\.md$|\.github/workflows/ci\.yml$|\.node-version$|rust-toolchain\.toml$|assets/icons/generated/app/app-32\.png$|assets/icons/generated/app/powertamer\.ico$|assets/icons/generated/app-mock/)'
           icons_regex='^(assets/brand/|assets/icons/|\.github/workflows/ci\.yml$|rust-toolchain\.toml$)'
 
           if grep -Eq "$ui_regex" <<< "$changed"; then
@@ -66,6 +66,38 @@ jobs:
             echo "icons=true" >> "$GITHUB_OUTPUT"
           else
             echo "icons=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  machine-data:
+    name: Machine-specific data
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Unit tests
+        run: python3 -m unittest scripts/test_check_machine_data.py
+      - name: Scan new commits
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+            python3 scripts/check-machine-data.py range "$PR_BASE_SHA" "$PR_HEAD_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] \
+            && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+            python3 scripts/check-machine-data.py range "$PUSH_BEFORE_SHA" "$PUSH_SHA"
+          else
+            python3 scripts/check-machine-data.py tree HEAD
           fi
 
   rust:
@@ -83,9 +115,23 @@ jobs:
       - name: Lint with Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run tests
+        # Also runs the updater's WinHTTP tests, which fetch one file from github.com.
+        env:
+          POWERTAMER_NETWORK_TESTS: "1"
         run: cargo test --locked --workspace
       - name: Build release
         run: cargo build --locked --release
+      - name: Show the size of the executables
+        run: Get-ChildItem target/release/*.exe | Format-Table Name, Length
+      - name: Check the standalone CLI against the optimized core
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: cargo test --locked --release -p pwrtmr offline::tests::standalone_release_round_trip -- --ignored --exact
+      - name: Repeat the tests with a third language
+        run: |
+          python scripts/add-third-language.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --workspace
 
   ui:
     needs: changes
@@ -133,6 +179,10 @@ jobs:
         run: pnpm --dir apps/ui run test:frontend
       - name: Run geometry contracts
         run: pnpm --dir apps/ui run test:geometry
+      - name: Build the RenderRail browser preview
+        run: pnpm --dir apps/ui run build:renderrail
+      - name: Run the workbench contracts on the browser preview
+        run: pnpm --dir apps/ui run test:geometry -- --site ../../target/renderrail --out-dir ../../target/geometry/site --only harness-workbench --only harness-inspection
       - name: Upload geometry report
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -149,6 +199,14 @@ jobs:
         run: cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked
       - name: Build Windows executable
         run: pnpm --dir apps/ui exec tauri build --no-bundle '--' --locked
+      - name: Repeat the tests with a third language
+        run: |
+          python scripts/add-third-language.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --dir apps/ui run test:frontend
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The installer takes the NSIS name of a language, which no catalog holds.
+          cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked -- --skip installer_has_every_shipped_language
 
   icons:
     needs: changes
@@ -183,6 +241,8 @@ jobs:
           persist-credentials: false
       - name: Test the digest check
         run: bash scripts/test-check-adr-digest.sh
+      - name: Test the ADR rules check
+        run: python3 -m unittest scripts/test_check_adr_rules.py
       - name: Check the ADR digest
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -191,36 +251,63 @@ jobs:
         run: |
           set -euo pipefail
           # Pull requests only: HEAD is the merge commit GitHub checks out for the pull request.
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
             bash scripts/check-adr-digest.sh "$PR_BASE_SHA" "$PR_HEAD_SHA" HEAD
             python3 scripts/check-adr-digest-facts.py docs/adr
           else
             echo "Not a pull request; the digest check runs on pull requests."
           fi
+      - name: Check the ADR rules
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # HEAD is the merge commit GitHub checks out for the pull request.
+          status=0
+          python3 scripts/check-adr-rules.py tree HEAD || status=1
+          python3 scripts/check-adr-rules.py pr "$PR_BASE_SHA" "$PR_HEAD_SHA" || status=1
+          exit "$status"
+
+  backlog-index:
+    name: Backlog index
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the backlog index generator
+        run: python3 scripts/test_backlog_index.py
 
   gate:
     name: CI Gate
-    needs: [changes, rust, ui, icons, adr-digest]
+    needs: [changes, machine-data, rust, ui, icons, adr-digest, backlog-index]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
       CHANGES_RESULT: ${{ needs.changes.result }}
+      MACHINE_DATA_RESULT: ${{ needs.machine-data.result }}
       RUST_RESULT: ${{ needs.rust.result }}
       UI_TRIGGERED: ${{ needs.changes.outputs.ui }}
       UI_RESULT: ${{ needs.ui.result }}
       ICONS_TRIGGERED: ${{ needs.changes.outputs.icons }}
       ICONS_RESULT: ${{ needs.icons.result }}
       ADR_DIGEST_RESULT: ${{ needs.adr-digest.result }}
+      BACKLOG_INDEX_RESULT: ${{ needs.backlog-index.result }}
     steps:
       - name: Verify required job results
         run: |
           set -euo pipefail
 
-          echo "changes=${CHANGES_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED}) adr-digest=${ADR_DIGEST_RESULT}"
+          echo "changes=${CHANGES_RESULT} machine-data=${MACHINE_DATA_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED}) adr-digest=${ADR_DIGEST_RESULT} backlog-index=${BACKLOG_INDEX_RESULT}"
 
           [ "$CHANGES_RESULT" = "success" ] || exit 1
+          [ "$MACHINE_DATA_RESULT" = "success" ] || exit 1
           [ "$RUST_RESULT" = "success" ] || exit 1
           [ "$ADR_DIGEST_RESULT" = "success" ] || exit 1
+          [ "$BACKLOG_INDEX_RESULT" = "success" ] || exit 1
 
           if [ "$UI_TRIGGERED" = "true" ]; then
             [ "$UI_RESULT" = "success" ] || exit 1
