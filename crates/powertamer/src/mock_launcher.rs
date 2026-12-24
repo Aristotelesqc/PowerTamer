@@ -5,7 +5,7 @@ use crate::log::{FieldValue, Logger};
 use crate::mock_gate::{LaunchPermit, LaunchesClosed, MockGate};
 use crate::ui_launcher::{
     allow_foreground_for_child, sibling_ui_args, sibling_ui_exe, try_focus_existing_window,
-    ui_instance_exists,
+    ui_instance_exists, window_is_open,
 };
 use crate::updater::lock::{LockError, UpdateLease};
 use crate::updater::startup::acquire_installed_shared;
@@ -173,24 +173,27 @@ pub(crate) fn launch_mock_in_background(
 /// Refuses mock launches until the returned guard is dropped. Returns `None` while an installed
 /// mock core or window is starting or running (ADR 0038 §3).
 pub(crate) fn close_launches() -> Option<LaunchesClosed> {
-    GATE.close(installed_mock_core_running)
+    GATE.close(installed_mock_running)
 }
 
-/// Whether a mock core that runs from this folder serves a canonical pipe. It finds a mock that
-/// an earlier core left open; a worktree or Preview Manager mock with the same tag is another
-/// executable and does not count (ADR 0038 §2).
-fn installed_mock_core_running() -> bool {
+/// Whether a mock core of this folder serves a canonical pipe, or one of its windows is open. It
+/// finds the mocks this core has no handle on: those an earlier core left open, and a window that
+/// a mock reopened from its own tray icon. A worktree or Preview Manager mock with the same tag is
+/// another executable and does not count (ADR 0038 §2).
+fn installed_mock_running() -> bool {
     let (Some(session), Ok(current_exe)) = (windows_pipe::session_id(), std::env::current_exe())
     else {
         return false;
     };
     let core_exe = sibling_core_exe(&current_exe);
+    let ui_exe = sibling_ui_exe(&current_exe);
     [MockProfile::Conformance, MockProfile::Exploratory]
         .into_iter()
         .any(|profile| {
             let target = PipeTarget::Mock(canonical_tag(profile), profile);
-            windows_pipe::resolve_pipe_name(&target, Some(session))
-                .is_ok_and(|pipe_name| serves_pipe(&core_exe, &pipe_name))
+            window_is_open(&target, &ui_exe)
+                || windows_pipe::resolve_pipe_name(&target, Some(session))
+                    .is_ok_and(|pipe_name| serves_pipe(&core_exe, &pipe_name))
         })
 }
 
@@ -276,8 +279,13 @@ fn launch_mock_sync(profile: MockProfile, logger: &Logger) -> Option<Option<&'st
     }
 
     // Before the lease: an install closes the gate, then drops the core's own lease.
+    // A refused launch does not touch the lock, which that install then needs for itself.
     let permit = GATE.begin_launch();
-    let acquired = acquire_installed_shared();
+    let acquired = if permit.is_some() {
+        acquire_installed_shared()
+    } else {
+        Ok(None)
+    };
     if let Err(LockError::Io { code }) = &acquired {
         logger.warn(
             "mock_update_lock_failed",

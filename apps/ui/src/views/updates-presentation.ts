@@ -34,6 +34,8 @@ const errorCodes = [
 ];
 // Refusals of a staged build that name what the user has to end first.
 const actionableRefusals = ['update_mock_running', 'update_other_session_active'];
+// The safety checks that hold back an install the user confirmed; the others only hold Automatic.
+const confirmedInstallGates = ['lease', 'ddc_job', 'other_session_active'];
 
 export interface Message {
   key: string;
@@ -116,11 +118,14 @@ export function updatesStatus(context: UpdatesContext, mode?: string): { title: 
       const refusal = context.refusal_code;
       if (refusal && actionableRefusals.includes(refusal)) return { title, detail: { key: errorKey(refusal) } };
       if (!label) return { title };
+      if (refusal && !context.blocked_by.some((gate) => confirmedInstallGates.includes(gate))) {
+        return { title, detail: { key: 'general-updates-staged-refused', args: { label } } };
+      }
       return {
         title,
         // Only Automatic installs by itself once the safety checks pass; the other modes wait for the user.
         detail: {
-          key: !context.blocked_by.length ? (refusal ? 'general-updates-staged-refused' : 'general-updates-staged-detail')
+          key: !context.blocked_by.length ? 'general-updates-staged-detail'
             : mode === 'automatic' ? 'general-updates-staged-waiting' : 'general-updates-staged-blocked',
           args: { label },
         },

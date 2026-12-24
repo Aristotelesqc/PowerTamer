@@ -118,7 +118,7 @@ request or installation is enabled. The isolated mock never contacts a release s
 - `refusal_code` says why the last install was refused while its build stays `staged`, with one of
   the updater codes, such as `update_mock_running` while an installed mock is open (ADR 0036 §2,
   ADR 0038 §3). It is `null` before an install, once another check or install starts, and when
-  Automatic only waits.
+  Automatic is refused for a reason other than an open mock.
 
   The names of `target`, `progress`, `refusal_code` and `blocked_by` and its values are not fixed by
   an ADR. They are provisional until the service slice of #57 emits them.

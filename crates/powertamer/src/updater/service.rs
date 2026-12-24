@@ -397,8 +397,8 @@ impl Worker {
     }
 }
 
-/// The refusals worth showing: any answer to a confirmed install, and what holds an Automatic one
-/// that only the user can end. Automatic otherwise waits by itself and tries again.
+/// The refusals worth showing: any answer to a confirmed install, and a mock that holds back an
+/// Automatic one, since only the user can close it. Other Automatic refusals answer no request.
 fn reported_refusal(policy: InstallPolicy, error: UpdateError) -> Option<UpdateError> {
     (policy == InstallPolicy::UserConfirmed || error == UpdateError::MockRunning).then_some(error)
 }

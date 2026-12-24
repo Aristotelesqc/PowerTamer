@@ -266,6 +266,8 @@ test('the updates status words every reported state and has every catalog', () =
   assert.equal(refused('update_other_session_active', ['other_session_active']), 'general-updates-update-other-session-active');
   assert.equal(refused('update_in_progress', ['lease']), 'general-updates-staged-blocked');
   assert.equal(refused('update_in_progress'), 'general-updates-staged-refused');
+  // These checks do not hold back a confirmed install, so they cannot explain its refusal.
+  assert.equal(refused('update_in_progress', ['passive_yielded', 'journal']), 'general-updates-staged-refused');
   assert.equal(refused('update_future'), 'general-updates-staged-refused');
   assert.equal(updatesContext({
     ...general, observed_context: { ...general.observed_context, updates: { ...general.observed_context.updates, refusal_code: 7 } },
