@@ -4,7 +4,10 @@ use crate::build_info;
 use crate::log::{FieldValue, Logger};
 use crate::ui_launcher::{
     allow_foreground_for_child, sibling_ui_args, sibling_ui_exe, try_focus_existing_window,
+    ui_instance_exists,
 };
+use crate::updater::lock::{LockError, UpdateLease};
+use crate::updater::startup::acquire_installed_shared;
 use powertamer_contracts::windows_pipe::{self, Peer, PipeTarget};
 use powertamer_contracts::{
     CONTROL_TIMEOUT, Hello, HelloType, MAX_FRAME_BYTES, MockPipeTag, MockProfile, Mode, Response,
@@ -40,12 +43,15 @@ enum LaunchFailure {
     Timeout(&'static str),
     Unverified(&'static str),
     Failed(&'static str),
+    /// An install is replacing the files the mock would run from.
+    Updating,
 }
 
 impl LaunchFailure {
     const fn reason(self) -> &'static str {
         match self {
             Self::Timeout(reason) | Self::Unverified(reason) | Self::Failed(reason) => reason,
+            Self::Updating => "update_in_progress",
         }
     }
 
@@ -54,6 +60,7 @@ impl LaunchFailure {
             Self::Timeout(_) => "tray-mock-status-launch-timeout",
             Self::Unverified(_) => "tray-mock-status-launch-unverified",
             Self::Failed(_) => "tray-mock-status-launch-failed",
+            Self::Updating => "tray-mock-status-launch-updating",
         }
     }
 }
@@ -212,37 +219,52 @@ fn launch_mock_sync(profile: MockProfile, logger: &Logger) -> Option<Option<&'st
         ));
     }
 
-    Some(
-        match run_launch_protocol(session, profile, &core_exe, &ui_exe, logger) {
-            Ok(outcome) => {
-                logger.info(
-                    "mock_launch_ready",
-                    &[
-                        ("profile", FieldValue::Str(profile.as_str())),
-                        ("tag", FieldValue::Str(tag_key)),
-                        (
-                            "breakaway_limited",
-                            FieldValue::Bool(outcome.breakaway_limited),
-                        ),
-                    ],
-                );
-                outcome
-                    .breakaway_limited
-                    .then_some("tray-mock-status-breakaway-limited")
-            }
-            Err(failure) => {
-                logger.warn(
-                    "mock_launch_failed",
-                    &[
-                        ("profile", FieldValue::Str(profile.as_str())),
-                        ("tag", FieldValue::Str(tag_key)),
-                        ("reason", FieldValue::Str(failure.reason())),
-                    ],
-                );
-                Some(failure.notice_key())
-            }
-        },
-    )
+    let result = installed_lease(acquire_installed_shared()).and_then(|lease| {
+        let outcome = run_launch_protocol(session, profile, &core_exe, &ui_exe, logger);
+        // Held until the mock core and its window hold their own (ADR 0028 §4). The core's lease
+        // does not cover this: an install drops it, and this thread does not stop for one.
+        drop(lease);
+        outcome
+    });
+    Some(match result {
+        Ok(outcome) => {
+            logger.info(
+                "mock_launch_ready",
+                &[
+                    ("profile", FieldValue::Str(profile.as_str())),
+                    ("tag", FieldValue::Str(tag_key)),
+                    (
+                        "breakaway_limited",
+                        FieldValue::Bool(outcome.breakaway_limited),
+                    ),
+                ],
+            );
+            outcome
+                .breakaway_limited
+                .then_some("tray-mock-status-breakaway-limited")
+        }
+        Err(failure) => {
+            logger.warn(
+                "mock_launch_failed",
+                &[
+                    ("profile", FieldValue::Str(profile.as_str())),
+                    ("tag", FieldValue::Str(tag_key)),
+                    ("reason", FieldValue::Str(failure.reason())),
+                ],
+            );
+            Some(failure.notice_key())
+        }
+    })
+}
+
+/// Refuses the launch when the install lock cannot be shared (ADR 0028 §4).
+fn installed_lease(
+    acquired: Result<Option<UpdateLease>, LockError>,
+) -> Result<Option<UpdateLease>, LaunchFailure> {
+    acquired.map_err(|error| match error {
+        LockError::Held => LaunchFailure::Updating,
+        LockError::Io { .. } => LaunchFailure::Failed("update_lock"),
+    })
 }
 
 fn run_launch_protocol(
@@ -283,13 +305,24 @@ fn run_launch_protocol(
         }
 
         let ui_args = sibling_ui_args(&tag, profile);
-        let (ui_child, ui_limited) =
+        let (mut ui_child, ui_limited) =
             spawn_detached_with_breakaway(ui_exe, &ui_args, logger, "mock_ui")
                 .map_err(|_| LaunchFailure::Failed("ui_spawn"))?;
         allow_foreground_for_child(&ui_child);
         breakaway_limited |= ui_limited;
+        wait_for_started_ui(&mut ui_child, || ui_instance_exists(&target)).await;
         Ok(LaunchOutcome { breakaway_limited })
     })
+}
+
+/// Waits until the new window has taken its own `update.lock` lease, which it does before it
+/// creates its instance mutex, or until it ends. A slow start is not a failure: the window still
+/// refuses to open if an install has begun by then (ADR 0038 §2).
+async fn wait_for_started_ui(child: &mut Child, started: impl Fn() -> bool) {
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while !started() && matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+        sleep(PROBE_POLL_INTERVAL).await;
+    }
 }
 
 enum ProbeResult {
@@ -533,6 +566,53 @@ mod tests {
             42,
             MockProfile::Exploratory
         ));
+    }
+
+    #[test]
+    fn an_install_in_progress_refuses_the_launch_with_its_own_message() {
+        assert!(installed_lease(Ok(None)).unwrap().is_none());
+        let updating = installed_lease(Err(LockError::Held)).err().unwrap();
+        assert_eq!(updating, LaunchFailure::Updating);
+        assert_eq!(updating.reason(), "update_in_progress");
+        assert_eq!(updating.notice_key(), "tray-mock-status-launch-updating");
+        let broken = installed_lease(Err(LockError::Io { code: 5 }))
+            .err()
+            .unwrap();
+        assert_eq!(broken, LaunchFailure::Failed("update_lock"));
+    }
+
+    #[test]
+    fn the_launcher_waits_for_the_window_to_start_or_end() {
+        use std::cell::Cell;
+        use std::process::Stdio;
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let spawn = |program: &str, args: &[&str]| {
+            Command::new(program)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+
+        let polls = Cell::new(0);
+        let mut running = spawn("ping", &["-n", "30", "127.0.0.1"]);
+        runtime.block_on(wait_for_started_ui(&mut running, || {
+            polls.set(polls.get() + 1);
+            polls.get() == 3
+        }));
+        assert_eq!(polls.get(), 3);
+        assert!(matches!(running.try_wait(), Ok(None)));
+        running.kill().unwrap();
+        running.wait().unwrap();
+
+        let mut ended = spawn("cmd", &["/C", "exit 0"]);
+        runtime.block_on(wait_for_started_ui(&mut ended, || false));
+        assert!(matches!(ended.try_wait(), Ok(Some(_))));
     }
 
     #[test]

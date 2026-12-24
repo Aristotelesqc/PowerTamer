@@ -71,6 +71,38 @@ fn exit(error: LockError) -> ExitCode {
     }
 }
 
+/// The shared `update.lock` lease of an installed mock core, or of the launcher that starts one
+/// (ADR 0028 §4, ADR 0038 §2). `Ok(None)` when `exe` is not in the registered install folder.
+///
+/// Unlike [`enter`], it never reads or recovers `update-tx.json`: a mock touches no real state.
+#[cfg(powertamer_mock)]
+pub(crate) fn acquire_installed_shared() -> Result<Option<UpdateLease>, LockError> {
+    let io = |err: std::io::Error| LockError::Io {
+        code: err
+            .raw_os_error()
+            .and_then(|code| u32::try_from(code).ok())
+            .unwrap_or(0),
+    };
+    let exe = std::env::current_exe().map_err(io)?;
+    let data = crate::paths::default_data_dir().map_err(|_| LockError::Io { code: 0 })?;
+    acquire_installed_shared_at(&exe, &data, &HkcuUninstallRegistry)
+}
+
+#[cfg(powertamer_mock)]
+fn acquire_installed_shared_at(
+    exe: &Path,
+    data: &Path,
+    registry: &dyn install_env::UninstallRegistry,
+) -> Result<Option<UpdateLease>, LockError> {
+    if install_env::registered_folder_of(exe, registry).is_none() {
+        return Ok(None);
+    }
+    // A junction at `updates\` or `update.lock` would put the lock somewhere nobody else looks.
+    tx::check_under_root(data, &super::lock::update_lock_path(data))
+        .map_err(|_| LockError::Io { code: 0 })?;
+    UpdateLock::open(data).acquire_shared().map(Some)
+}
+
 pub(crate) fn enter(
     args: &crate::UpdateStartup,
     uses_default_dirs: bool,
@@ -146,5 +178,115 @@ pub(crate) fn enter(
             }
             Err(err) => return Err(exit(err)),
         }
+    }
+}
+
+#[cfg(all(test, powertamer_mock))]
+mod tests {
+    use super::*;
+    use std::io;
+
+    struct FixedRegistry(Option<PathBuf>);
+
+    impl install_env::UninstallRegistry for FixedRegistry {
+        fn read_install_location(&self) -> io::Result<Option<String>> {
+            Ok(self.0.as_ref().map(|dir| format!("\"{}\"", dir.display())))
+        }
+
+        fn write_display_version(&self, _display_version: &str) -> io::Result<()> {
+            panic!("a mock never writes the uninstall entry")
+        }
+    }
+
+    struct Fixture {
+        root: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let id = powertamer_contracts::windows_pipe::new_instance_id().unwrap();
+            let root = std::env::temp_dir().join(format!("powertamer-mock-lease-{id}"));
+            for dir in ["app", "elsewhere", "data"] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+            }
+            Self { root }
+        }
+
+        fn data(&self) -> PathBuf {
+            self.root.join("data")
+        }
+
+        fn acquire(&self, folder: &str) -> Result<Option<UpdateLease>, LockError> {
+            acquire_installed_shared_at(
+                &self.root.join(folder).join("powertamer.exe"),
+                &self.data(),
+                &FixedRegistry(Some(self.root.join("app"))),
+            )
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn an_installed_mock_blocks_a_swap_until_it_ends() {
+        let fixture = Fixture::new();
+        let lease = fixture.acquire("app").unwrap().expect("installed");
+        let lock = UpdateLock::open(&fixture.data());
+        assert_eq!(lock.acquire_exclusive().err(), Some(LockError::Held));
+        assert!(lock.acquire_shared().is_ok());
+        drop(lease);
+        assert!(lock.acquire_exclusive().is_ok());
+    }
+
+    #[test]
+    fn a_swap_in_progress_refuses_an_installed_mock() {
+        let fixture = Fixture::new();
+        let lock = UpdateLock::open(&fixture.data());
+        let swap = lock.acquire_exclusive().unwrap();
+        assert_eq!(fixture.acquire("app").err(), Some(LockError::Held));
+        // A copy outside the install folder is not affected (ADR 0029 §4).
+        assert!(fixture.acquire("elsewhere").unwrap().is_none());
+        drop(swap);
+        assert!(fixture.acquire("app").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_build_that_is_not_installed_creates_no_lock() {
+        let fixture = Fixture::new();
+        assert!(fixture.acquire("elsewhere").unwrap().is_none());
+        let exe = fixture.root.join("app").join("powertamer.exe");
+        assert!(
+            acquire_installed_shared_at(&exe, &fixture.data(), &FixedRegistry(None))
+                .unwrap()
+                .is_none()
+        );
+        assert!(!fixture.data().join("updates").exists());
+    }
+
+    #[test]
+    fn an_unusable_lock_path_refuses_an_installed_mock() {
+        let fixture = Fixture::new();
+        // `updates` is a file, so `updates\update.lock` can be neither created nor opened.
+        std::fs::write(fixture.data().join("updates"), b"").unwrap();
+        assert!(matches!(fixture.acquire("app"), Err(LockError::Io { .. })));
+    }
+
+    #[test]
+    fn a_junction_in_place_of_updates_refuses_an_installed_mock() {
+        let fixture = Fixture::new();
+        let linked = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(fixture.data().join("updates"))
+            .arg(fixture.root.join("elsewhere"))
+            .output()
+            .unwrap();
+        assert!(linked.status.success(), "{linked:?}");
+        assert!(matches!(fixture.acquire("app"), Err(LockError::Io { .. })));
+        assert!(!fixture.root.join("elsewhere").join("update.lock").exists());
+        std::fs::remove_dir(fixture.data().join("updates")).unwrap();
     }
 }
