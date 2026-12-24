@@ -588,6 +588,33 @@ mod tests {
         }
     }
 
+    fn describe(hwnd: HWND) -> String {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros();
+        if hwnd.is_null() {
+            return format!("at={at} none");
+        }
+        let mut class = [0u16; 256];
+        let len = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), 256) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        let mut image = vec![0u16; 4096];
+        let mut size = image.len() as u32;
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        let ok = !process.is_null()
+            && unsafe { QueryFullProcessImageNameW(process, 0, image.as_mut_ptr(), &mut size) } != 0;
+        let image = if ok { String::from_utf16_lossy(&image[..size as usize]) } else { "?".into() };
+        format!(
+            "at={at} hwnd={hwnd:?} class={} pid={pid} own={} image={}",
+            String::from_utf16_lossy(&class[..len.max(0) as usize]),
+            pid == std::process::id(),
+            image.rsplit('\\').next().unwrap()
+        )
+    }
+
     fn wide_nul(text: &str) -> Vec<u16> {
         OsStr::new(text).encode_wide().chain([0]).collect()
     }
@@ -600,6 +627,8 @@ mod tests {
         };
         let prop_name = wide_nul(&format!("PowerTamer.Test.UI.Find.{}", std::process::id()));
         let class_name = wide_nul("Static");
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        let d0 = describe(unsafe { GetForegroundWindow() });
         let this_exe = std::env::current_exe().unwrap();
         assert!(find_window(&prop_name, &this_exe).is_none());
         // SAFETY: The names are nul-terminated; `Static` is a system class.
@@ -625,10 +654,13 @@ mod tests {
         let found = find_window(&prop_name, &this_exe);
         let elsewhere = find_window(&prop_name, Path::new(r"C:\Windows\explorer.exe"));
         // SAFETY: As above.
+        let d1 = describe(unsafe { GetForegroundWindow() });
         unsafe {
             RemovePropW(window, prop_name.as_ptr());
             DestroyWindow(window);
         }
+        let d2 = describe(unsafe { GetForegroundWindow() });
+        eprintln!("PROOF neighbour window={window:?}\nPROOF   0 {d0}\nPROOF   1 {d1}\nPROOF   2 {d2}");
         assert_eq!(found, Some((window, std::process::id())));
         assert!(elsewhere.is_none());
     }
@@ -755,6 +787,7 @@ mod tests {
             });
             let _hwnd = ready_rx.recv().unwrap();
             let fg_before = unsafe { GetForegroundWindow() };
+            let c0 = describe(fg_before);
             assert!(close_ui_for_target(
                 &prop_name,
                 &mutex_name,
@@ -766,6 +799,8 @@ mod tests {
                 Some(std::process::id()),
             ));
             let fg_after = unsafe { GetForegroundWindow() };
+            let c1 = describe(fg_after);
+            eprintln!("PROOF close visible={visible} own={_hwnd:x}\nPROOF   before {c0}\nPROOF   after  {c1}");
             assert_eq!(fg_before, fg_after);
             thread.join().unwrap();
         }

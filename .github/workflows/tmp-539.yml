@@ -1,0 +1,67 @@
+name: "Temporary: #539"
+# Measures how often one test fails. Never merged.
+on:
+  push:
+    branches: [tmp/539-foreground-proof]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - name: Build the test program
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p powertamer --no-run --message-format=json > build.json
+          mkdir out
+          jq -r 'select(.executable != null and .profile.test and (.target.kind | index("bin"))) | .executable' build.json | tr -d '\r' | sort -u | tee names.txt
+          [ "$(wc -l < names.txt)" -eq 1 ]
+          cp "$(cat names.txt)" out/tests.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests
+          path: out/
+          retention-days: 3
+  repeat:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests
+          path: out
+      - name: Repeat the tests
+        shell: bash
+        working-directory: crates/powertamer
+        run: |
+          failed=0; other=0
+          name=close_ui_closes_marked_hidden_and_visible_windows_and_times_out_unresponsive
+          for i in $(seq 1 60); do
+            ../../out/tests.exe --nocapture > log.txt 2>&1
+            result=$(grep -a '^test result' log.txt)
+            if grep -aq "^    ui_launcher::tests::$name" log.txt; then
+              failed=$((failed+1)); echo "== run $i FAILED: $result"
+              grep -a 'PROOF\|panicked\|left:\|right:\|closing activated' log.txt
+            elif ! grep -aq 'test result: ok' log.txt; then
+              other=$((other+1)); echo "== run $i other failure: $result"; grep -a 'panicked' log.txt; tail -5 log.txt
+            elif [ "$i" -le 2 ]; then
+              echo "== run $i passed: $result"; grep -a 'PROOF' log.txt
+            fi
+            grep -aA1 'PROOF neighbour' log.txt | head -0
+            w=$(grep -a 'PROOF neighbour' log.txt | sed 's/.*window=//' | tr -d '\r')
+            if [ -n "$w" ] && grep -a 'PROOF   1' log.txt | grep -aq "hwnd=$w "; then took=$((took+1)); fi
+          done
+          echo "SUMMARY runs=60 failed=$failed other=$other neighbour_took_foreground=${took:-0}"
