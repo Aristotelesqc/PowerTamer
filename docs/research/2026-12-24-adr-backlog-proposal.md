@@ -6,12 +6,14 @@
 **Provenance**
 
 - **Model:** Claude (Claude Code), at the owner's request, 2026-12-24.
-- **Revision examined:** `dev` at `eb916c5`; issue texts read on 2026-12-24 at 11:20 UTC.
+- **Revision examined:** `dev` at `eb916c5`, and the parts cited here again at `ab439dc`; issue texts
+  read on 2026-12-24 at 13:10 UTC.
 - **Prompt:** no separate prompt. The owner asked which accepted ADRs had been forgotten, then asked for a
   pull request that records the backlog changes first, so that they can be audited.
 - **Method:** each accepted ADR was compared with the code, the issues and the plans. Two other
   agents tried to disprove 49 findings: about half held, the others were reworded or lowered, and one
-  was rejected. Two more agents then reviewed this document.
+  was rejected. Two more agents then reviewed this document, and an
+  independent review by GPT-6.2 was checked point by point and applied where it held.
 - **Not done:** nothing was built or run, and nothing was checked on Windows.
 
 ## Summary
@@ -19,8 +21,8 @@
 | What | Count |
 |---|---|
 | Issues to create | 9 |
-| Existing issues to correct | 40 |
-| of which the text says something an ADR contradicts | 15 |
+| Existing issues to correct | 41 |
+| of which the text says something an ADR contradicts | 16 |
 | of which an ADR rule is missing | 22 |
 | of which the reference to an ADR is out of date or points to nothing | 3 |
 | Decisions for the owner, not settled in an issue | 5 |
@@ -39,8 +41,7 @@ Code paths without a folder start at `crates/powertamer/src/`; an issue body giv
   is missing from the issue that must carry it, or when it refers to an ADR wrongly. Nothing is rewritten in full,
   except #21. The other thin issues are listed at the end and left alone.
 - The updater is not covered, except the uninstall rules of #56. Its plan is on #354. On 2026-12-24 at
-  11:03 UTC the owner approved starting it; the ADR it needs (#517) and every merge still wait for the
-  owner. It already added its scope to #56, #297, #300, #342, #352, #353, #355 and #450, and opened #513 to #516.
+  11:03 UTC the owner approved starting it; the ADR it needs (#517) is not accepted yet. It already added its scope to #56, #297, #300, #342, #352, #353, #355 and #450, and opened #513 to #516.
 - Priorities are the owner's. No label below sets one. Suggestions are in their own table.
 
 ## Two items first
@@ -49,7 +50,8 @@ The [product vision](../product-vision.md), section 3, makes recovery a central 
 touch it, so they come first. The order is a recommendation, not a decision of the owner.
 
 1. **[N1](#n1): protection that stays off** after a Remote Desktop connection or a user switch.
-2. **[#56](#56): uninstall without checking that the monitors are back on.**
+2. **[#56](#56): uninstall without checking that the monitors are back on.** It needs **[N4](#n4)**
+   first, or uninstall could trust a false "verified".
 
 ## Issues to create
 
@@ -63,7 +65,7 @@ touch it, so they come first. The order is a recommendation, not a decision of t
 | [N6](#n6) | Mock core: keep-awake from the tray does nothing, and the paused icon is wrong | #180 | ADR 0006 §§1, 3, 0018 §3 |
 | [N7](#n7) | CI: build and test the core and the window as a stable build | #5 | ADR 0018, 0028 §1 |
 | [N8](#n8) | Bring docs/spec.md up to date with ADRs 0013, 0015 and 0016 | #5 | ADR 0013, 0015, 0016 |
-| [N9](#n9) | Show which accepted ADR rules are done, planned or without an issue | #5 | none: a safeguard |
+| [N9](#n9) | Show which accepted ADRs have no tracked work | #5 | none: a safeguard |
 
 ### N1
 
@@ -91,13 +93,16 @@ Found by reading `dev` at `eb916c5` (`crates/powertamer/src/workers/reconcile.rs
 ## Scope
 
 - Confirm it on Windows: connect by Remote Desktop, come back to the console, lock, and read the log (`ddc_off_skipped`, reason `relinquished`).
-- When this session holds the console again, clear the flag of every monitor that has no unresolved record. ADR 0004 §2 ends `Passive / Yielded` at "an own-session event or resume".
+- When this session is verified to hold the console again, clear the flag of each monitor that it blocked, once nothing is left to resolve: no unresolved record, and no monitor command still running or not yet recorded. ADR 0004 §2 ends `Passive / Yielded` at "an own-session event or resume".
+- An unknown or unreadable console state clears nothing. A flag set for another reason stays.
 - A monitor with a `relinquished` record stays blocked, as ADR 0005 §1 asks. The tray and the Monitors page say so and name the way out.
 
 ## Acceptance
 
 - [ ] Test with fake session events: a monitor turned off then restored once, console lost while it is on, console regained; the next lock sends Off again.
 - [ ] Test: a monitor with a `relinquished` record still gets no automatic write after the console returns.
+- [ ] Test: an Off that ends late, after the console was lost, keeps its monitor blocked until its result is recorded.
+- [ ] Tests of the three states apart: console lost, unknown, and regained.
 - [ ] Native check with Remote Desktop and with a second Windows user (log excerpt).
 
 ## ADRs
@@ -136,7 +141,7 @@ The owner wants to arrange monitors on the Monitors page as in Windows Settings 
 ## Acceptance
 
 - [ ] Unit tests of the geometry rules of ADR 0030 §3: overlap, connected edges, negative coordinates, overflow, primary at the origin.
-- [ ] Tests of each refusal, and that a pending recovery always goes first.
+- [ ] Tests of each refusal of ADR 0030 §2, and of a recovery, a suspend or a shutdown that arrives before validation, between validation and apply, and during apply. No new apply starts once a recovery is pending. A Windows call already running is not assumed cancellable.
 - [ ] Mock scenarios: apply verified, mismatch, stale draft, refused.
 - [ ] Keyboard moves announced to Narrator.
 - [ ] Before layout writes are enabled: native check on the reference PC that monitor recovery keeps its priority over a layout edit (ADR 0030 §2), and the "Windows behaviour to verify" list of ADR 0030, with one monitor left of the primary.
@@ -161,6 +166,8 @@ Body:
 Parent #295
 
 ## Need
+
+This is a known limit that the ADRs accept, not a broken rule.
 
 With the pre-timeout Off at lock, PowerTamer turns a protected monitor off before Windows does. On the reference PC, about 66 s pass before Windows turns the other displays off (measured in PR #96). During that time, the mouse and the keyboard do not bring the monitor back.
 
@@ -190,7 +197,7 @@ ADR 0011 §4 wants a verified wake event for this moment. ADR 0039 §4 lets the 
 
 - **Labels:** bug, area:core, area:monitors, status:backlog. **Parent:** #16.
 - **ADR:** ADR 0005 §6 ("Verified complete: every owned monitor verified `On`"; "Incomplete" otherwise).
-- **Evidence:** `journal/store.rs:348-370` moves an unreadable journal aside and starts an empty one that counts as healthy. `cli.rs:208-227` and `:415-422` then find nothing to restore and answer `VerifiedComplete`.
+- **Evidence:** `journal/store.rs:348-370` moves an unreadable journal aside and starts an empty one that counts as healthy. `cli.rs:208-227` and `:415-422` then find nothing to restore and answer `VerifiedComplete`. `journal/reconcile.rs:231-258` does the same for the journal of another, inactive session. A file that cannot be read or set aside is already reported as incomplete.
 - **Uncertain:** Rare: the file is replaced atomically. The likelier cause is an older build reading a newer format. ADR 0005 §6 does not name this case: *incomplete* is a reading of "every owned monitor verified `On`".
 
 Body:
@@ -202,17 +209,18 @@ Parent #16
 
 If the monitor journal cannot be read, the core sets it aside and starts an empty one. The offline restore then finds nothing to do and reports that everything is verified, though a monitor may still be off. The offline uninstall gives the same answer, and the installer's uninstall is to rely on it (#56).
 
-Found by reading `dev` at `eb916c5` (`crates/powertamer/src/journal/store.rs:348-370`, `cli.rs:208-227` and `:415-422`).
+Found by reading `dev` at `eb916c5` (`crates/powertamer/src/journal/store.rs:348-370`, `journal/reconcile.rs:231-258`, `cli.rs:208-227` and `:415-422`).
 
 ## Scope
 
-- Offline restore and uninstall report *incomplete* when a journal was set aside, in this run or an earlier one (`.corrupt-*` and `.unsupported-*` files), and say why.
-- The files set aside are kept until the user discards them explicitly (ADR 0005 §6, ADR 0016 §4). `forget all` discards them too and says so; today it only clears journal entries.
-- The core may still start with an empty journal (ADR 0005 §3).
+- Offline restore and uninstall report *incomplete* when a journal was set aside, in this run or an earlier one, for this session or an inactive one (`.corrupt-*` and `.unsupported-*` files), and say why. The same when these files cannot be listed or kept.
+- The files set aside are kept until the user discards them explicitly (ADR 0005 §6, ADR 0016 §4). `forget all` discards them too, under the same session and gate rules, and says what it discarded; today it only clears journal entries. Recovery itself never deletes them, and never replays them.
+- The core may still start with an empty journal and work normally (ADR 0005 §3).
+- This comes before, or with, the installer's uninstall of #56, which relies on the answer.
 
 ## Acceptance
 
-- [ ] Tests: corrupt journal, newer schema, and a file set aside by an earlier run each give *incomplete*.
+- [ ] Tests: corrupt journal, newer schema (as after going back to an older build), a file set aside by an earlier run, and one from an inactive session each give *incomplete*.
 - [ ] Test: a journal that was read and is empty still gives *verified complete*.
 
 ## ADRs
@@ -239,13 +247,14 @@ When another Windows session holds the console, PowerTamer stops changing monito
 
 ## Scope
 
-- Fill `passive_yielded` from the console test that the tray already uses (own session against console session, `crates/powertamer/src/workers/pool.rs:62-67`). Not from the tray's wider read-only state, which also covers a stream lease and a relinquished monitor (ADR 0006 §3).
-- The Status page already has the message in English and French. It only waits for this value.
+- Fill `passive_yielded` from the console authority that the workers use to allow a write (`crates/powertamer/src/monitors/policy.rs:147-155`). Not from the tray's read-only state, which also covers a stream lease and a relinquished monitor (ADR 0006 §3).
+- When the console state is unknown, writes stay refused, but the page does not say that another session holds the console. The tray's own test (`workers/pool.rs:62-67`) treats *unknown* as *not another session*, so the two are made to agree.
+- The Status page already has the message for another session, in English and French. It only waits for this value.
 
 ## Acceptance
 
-- [ ] Test: console lost then regained changes the field and sends `section.changed`.
-- [ ] The tray and the pipe use one shared console test. A relinquished monitor or a stream lease alone does not set the field.
+- [ ] Tests: console lost, regained and unknown each give their own state, and a change sends `section.changed`.
+- [ ] The tray and the pipe use one shared source. A relinquished monitor or a stream lease alone does not set the field.
 
 ## ADRs
 
@@ -358,12 +367,12 @@ Documentation only. No new decision: each change names the ADR section it follow
 
 ### N9
 
-**Show which accepted ADR rules are done, planned or without an issue**
+**Show which accepted ADRs have no tracked work**
 
 - **Labels:** enhancement, area:governance, area:docs, area:platform, status:backlog. **Parent:** #5.
-- **ADR:** AGENTS.md, "Sources of truth". No ADR requires this: it is a proposal so that the same omission does not come back.
+- **ADR:** AGENTS.md, "Sources of truth"; [issue rules](../agents/issues-and-labels.md), "GitHub issues are the only tracking system". No ADR requires this: it is a proposal so that the same omission does not come back.
 - **Evidence:** `scripts/check-adr-rules.py` checks the form of ADRs, `scripts/backlog-index.py` reads issues only. Nothing links the two. ADR 0029 was left out of the updater plan, ADR 0030 has no issue, and ADR 0024 never got its acceptance pull request.
-- **Uncertain:** The issue rules and the ADR index say that progress lives only in GitHub issues. This file would be a second record, so the owner decides whether it is an accepted exception, or whether the page is generated from the issues instead. A script can see that a line exists, not that it is true.
+- **Uncertain:** A script sees that an issue names an ADR, not that the work is complete. A reviewer still compares them. An earlier version of this item proposed a file kept by hand; two reviews found that it would be a second progress record beside the issues, so it was dropped.
 
 Body:
 
@@ -376,20 +385,19 @@ An accepted ADR can be forgotten: nothing links it to the work that is left. It 
 
 ## Scope
 
-A plan first, for the owner's approval. Proposed content, with scripts and GitHub Actions only:
+A short plan first, for the owner's approval. Proposed content:
 
-- `docs/adr/coverage.md`: one line per numbered section of each accepted ADR, or per decision item where an ADR has no numbered section: `done`, `issue #N`, or `deferred` with its reason.
-- On a pull request, CI fails when a section of an accepted ADR has no line, or when a `done` line names a file that does not exist.
-- When issues change, a report lists the lines whose issue is closed or does not name the ADR.
-- `BACKLOG.md` shows, under each workstream, the ADRs it carries and what is left.
-- A plan lists the coverage lines of the ADRs it touches, and its reviewer checks that. This is what ADR 0029 needed: it had issues, but the plan left it out.
-- A report lists `adr/*` branches that are not in `dev` and have no pull request.
+- An issue that carries work of an ADR names the ADR and its sections. Most recent issues already do.
+- The existing backlog script adds a generated section to `BACKLOG.md`: for each accepted ADR, the open and closed issues that name it, and the ADRs that no issue names. Nothing is kept by hand.
+- A plan for a workstream lists the accepted ADRs that govern it, with their amendments, and its reviewer checks that list. This is what ADR 0029 needed: it had issues, but the plan left it out.
+
+No new check blocks a pull request, and existing issues are not rewritten in bulk.
 
 ## Acceptance
 
 - [ ] The owner approved the plan.
-- [ ] Tests of each rule with a missing line, a closed issue and a missing file.
-- [ ] Run on `dev`, it reports ADR 0030 and ADR 0024 when their fixes are removed.
+- [ ] Tests of the generated section: an ADR with open issues, with closed issues only, and with none.
+- [ ] Run on the backlog of 2026-12-24, it lists ADR 0030 as named by no issue that has it to do, or the plan says why a script cannot see that.
 
 ## ADRs
 
@@ -400,7 +408,7 @@ None. Refs #149, #150.
 
 | Issue | Title today | Reason | Follows |
 |---|---|---|---|
-| [#56](#56) | User-session autostart and clean uninstall with restoration | Rule missing | ADR 0035, 0005, 0016 |
+| [#56](#56) | User-session autostart and clean uninstall with restoration | Rule missing | ADR 0035, 0005, 0016, 0021, 0034 |
 | [#342](#342) | CLI slice 1: core.quit in the real core and a quit command | Rule missing | ADR 0035 |
 | [#343](#343) | CLI slice 2: generic get, set, reset and do commands with a generated reference | Contradicts an ADR | ADR 0035 |
 | [#344](#344) | CLI slice 3: shortcut commands for frequent tasks | Contradicts an ADR | ADR 0035 |
@@ -413,14 +421,15 @@ None. Refs #149, #150.
 | [#464](#464) | Monitors: per-monitor mode, evidence-based eligibility, persistent override and removal of the quirks table | Rule missing | ADR 0039 |
 | [#465](#465) | Monitors page: protection state, mode and override for the selected monitor | Rule missing | ADR 0039, 0005, 0006 |
 | [#466](#466) | pwrtmr: monitor commands (list, opt-in, mode, override, reset learning) | Rule missing | ADR 0035 |
-| [#16](#16) | Monitors module | Contradicts an ADR | ADR 0039 |
+| [#16](#16) | Monitors module | Contradicts an ADR | ADR 0039, 0021 |
 | [#17](#17) | DDC/CI power control by hardware ID | Contradicts an ADR | ADR 0039 |
 | [#80](#80) | USB devices on a monitor's hub: per-monitor off mode (Windows Hello webcam, keyboards, mice) | Contradicts an ADR | ADR 0039, 0011 |
 | [#178](#178) | Learn per-monitor Off behavior and propose a safer command | Contradicts an ADR | ADR 0039, 0011 |
-| [#75](#75) | Remote streaming with the monitors off (Sunshine, Apollo, Parsec) | Contradicts an ADR | ADR 0039, 0011 |
+| [#75](#75) | Remote streaming with the monitors off (Sunshine, Apollo, Parsec) | Contradicts an ADR | ADR 0039, 0011, 0004, 0006 |
+| [#23](#23) | GPU module (optional, admin) | Contradicts an ADR | ADR 0007 |
 | [#52](#52) | Pages, wave 2: Monitors | Contradicts an ADR | ADR 0039 |
 | [#21](#21) | Drowsy power plan derived from the user's plan | Contradicts an ADR | ADR 0016, 0007 |
-| [#40](#40) | Persistent per-app process rules and optional Process Lasso migration | Contradicts an ADR | ADR 0008 |
+| [#40](#40) | Persistent per-app process rules and optional Process Lasso migration | Contradicts an ADR | ADR 0008, 0007 |
 | [#24](#24) | Elevated helper through a scheduled task | Rule missing | ADR 0007 |
 | [#13](#13) | Tier engine (event-driven) | Rule missing | ADR 0004 |
 | [#37](#37) | Reference-PC energy and responsiveness validation protocol | Rule missing | ADR 0004 |
@@ -445,10 +454,62 @@ None. Refs #149, #150.
 
 [User-session autostart and clean uninstall with restoration](https://github.com/Aristotelesqc/PowerTamer/issues/56)
 
-- **Why:** The body leaves the installer's own uninstall for "Later". That was right when only a ZIP existed. `setup.exe` is in use now, and ADR 0035 §5 decides what its uninstaller does. Today it stops the app and never checks that the monitors are back on.
-- **ADR:** ADR 0035 §5 ("At uninstall, once the core has ended …"); ADR 0005 §6 (three outcomes); ADR 0016 §§4, 6.
-- **Evidence:** `apps/ui/src-tauri/installer-hooks.nsh`, `NSIS_HOOK_PREUNINSTALL`: no restore, and the sign-in task stays behind.
-- **Uncertain:** ADR 0035 names #342 and #367 for this. One home is enough, and #56 is the uninstall issue. The updater plan (#354, PR 7) already lists these rules in a comment here; this puts them in the body.
+- **Why:** The body leaves the installer's own uninstall for "Later". That was right when only a ZIP existed. `setup.exe` is in use now, and ADR 0035 §5 decides what its uninstaller does. Today it stops the app and never checks that the monitors are back on. The rest of the section describes a headless `v0.1.0` whose scope ADR 0021 abolished, in a folder that ADR 0034 replaced.
+- **ADR:** ADR 0035 §5 ("At uninstall, once the core has ended …"); ADR 0005 §6 (three outcomes); ADR 0016 §§4, 6; ADR 0021 §§4, 5; ADR 0034 §1.
+- **Evidence:** `apps/ui/src-tauri/installer-hooks.nsh`, `NSIS_HOOK_PREUNINSTALL`: no restore, and the sign-in task stays behind. `docs/releasing.md:85-86`: a ZIP goes in any folder outside `%LOCALAPPDATA%\PowerTamer\`.
+- **Uncertain:** ADR 0035 names #342 and #367 for this. One home is enough, and #56 is the uninstall issue. The updater plan (#354, PR 7) already lists these rules in a comment here; this puts them in the body. **Depends on N4:** without it, uninstall could trust a false *verified*.
+
+Current:
+
+~~~~markdown
+## Release split (v0.1.0 vs later)
+
+- **P0 (`v0.1.0` headless baseline, ADR 0009):**
+~~~~
+
+Proposed:
+
+~~~~markdown
+## What the daily installation needs first, and what comes later (ADR 0021 §§4, 5)
+
+- **Trusted dogfood baseline (`priority:p0`, no release scope):**
+~~~~
+
+Current:
+
+~~~~markdown
+scoped to the `v0.1.0` portable ZIP workflow (`docs/releasing.md`): extract/run in `%LOCALAPPDATA%\PowerTamer\bin\`, unelevated `--autostart on/off/status`
+~~~~
+
+Proposed:
+
+~~~~markdown
+for the installer (group below) and for the portable ZIP, which is the other way to run it (`docs/releasing.md`). For the ZIP: run from a folder of the user's choice, unelevated `--autostart on/off/status`
+~~~~
+
+Current:
+
+~~~~markdown
+and reporting verified / restored-unverified / incomplete outcomes and remaining data paths.
+~~~~
+
+Proposed:
+
+~~~~markdown
+and reporting verified / restored-unverified / incomplete outcomes and remaining data paths. These options become `pwrtmr` commands with #358.
+~~~~
+
+Current:
+
+~~~~markdown
+- **Later (`P1+`, not a `v0.1.0` blocker):**
+~~~~
+
+Proposed:
+
+~~~~markdown
+- **Later:**
+~~~~
 
 Current:
 
@@ -462,19 +523,22 @@ Proposed:
   - The rest of installer-driven install and upgrade, and Start Menu shortcuts (`#33`, `#57`).
 ~~~~
 
-Add after this text:
+Current:
 
 ~~~~markdown
-no elevated module ships in `v0.1.0`).
+(`#24`, `#47`, proposed ADR 0007; no elevated module ships in `v0.1.0`).
 ~~~~
 
-Added:
+Proposed:
 
 ~~~~markdown
-- **Installer's uninstall (`setup.exe` is in use; ADR 0035 §5):**
-  - once the core has ended and before the exclusive `update.lock`, run `pwrtmr restore-owned` (#358) and apply the three outcomes of ADR 0005 §6, also after a forced stop (test with a fake `pwrtmr` for each outcome);
-  - say in English and French what is left, and keep the recovery record while something is unresolved (ADR 0016 §§4, 6);
-  - remove the user sign-in task.
+(`#24`, `#47`, ADR 0007; no elevated module exists yet).
+- **Installer's uninstall (`setup.exe` is in use; ADR 0035 §5), after or with N4:**
+  - once the core has ended and before the exclusive `update.lock`, run `pwrtmr restore-owned` (#358) and apply the three outcomes of ADR 0005 §6, also after a forced stop;
+  - a refusal, a failure, a missing `pwrtmr` or an unknown answer counts as *incomplete*, never as success;
+  - say in English and French what is left, and keep the recovery record and any journal set aside while something is unresolved, unless the user discards them explicitly (ADR 0016 §§4, 6);
+  - remove the user sign-in task;
+  - tests with a fake `pwrtmr` for each outcome, each failure above, and a journal set aside.
 ~~~~
 
 ### #342
@@ -753,8 +817,8 @@ Added:
 
 [Monitors module](https://github.com/Aristotelesqc/PowerTamer/issues/16)
 
-- **Why:** The body still describes the model table, and puts its removal after the first release. ADR 0039 removes it before.
-- **ADR:** ADR 0039 §1 ("The removal happens before the first official release").
+- **Why:** The body still describes the model table, and puts its removal after the first release. ADR 0039 removes it before. Its headings also describe a headless `v0.1.0` whose scope ADR 0021 abolished.
+- **ADR:** ADR 0039 §1 ("The removal happens before the first official release"); ADR 0021 §§4, 5.
 - **Evidence:** #459 and #464 do the work.
 
 Current:
@@ -767,6 +831,34 @@ Proposed:
 
 ~~~~markdown
 leave the others to Windows standby. What PowerTamer may do depends on the user's choice and on what was observed on that monitor, never on a model list (ADR 0011, ADR 0039).
+~~~~
+
+Current:
+
+~~~~markdown
+## Release split (v0.1.0 vs later)
+
+- **P0 (`v0.1.0` headless baseline, ADR 0009):**
+~~~~
+
+Proposed:
+
+~~~~markdown
+## What the daily installation needs first, and what comes later (ADR 0021 §§4, 5)
+
+- **Trusted dogfood baseline (`priority:p0`, no release scope):**
+~~~~
+
+Current:
+
+~~~~markdown
+- **Later (`P1+`, not a `v0.1.0` blocker):**
+~~~~
+
+Proposed:
+
+~~~~markdown
+- **Later:**
 ~~~~
 
 Current:
@@ -900,9 +992,10 @@ Proposed:
 
 [Remote streaming with the monitors off (Sunshine, Apollo, Parsec)](https://github.com/Aristotelesqc/PowerTamer/issues/75)
 
-- **Why:** Same cause: the body records what is measured in the model table.
-- **ADR:** ADR 0039 §1; ADR 0011 §2.
-- **Evidence:** Text of the body.
+- **Why:** The body records what is measured in the model table. It also gives one lease the rules of two: the lease of a script expires on its own, the lease of a running program does not. And it treats a virtual screen as an automatic lease.
+- **ADR:** ADR 0039 §1; ADR 0011 §2; ADR 0004 §2 (bound and unbound leases, local input, virtual-only display as an extension after #13); ADR 0006 §2 (`lease.acquire`).
+- **Evidence:** Text of the body, written while ADR 0004 was proposed.
+- **Uncertain:** The owner questions of the issue are left as they are.
 
 Current:
 
@@ -926,6 +1019,98 @@ Proposed:
 
 ~~~~markdown
 - Each owned monitor has its keep-signal, `0xD6` value and re-wake behaviour recorded as evidence for that monitor and connection, from the test protocol.
+~~~~
+
+Current:
+
+~~~~markdown
+### Tier side (ADR 0004, PR #74, proposed)
+~~~~
+
+Proposed:
+
+~~~~markdown
+### Tier side (ADR 0004 §2, ADR 0006 §2)
+~~~~
+
+Current:
+
+~~~~markdown
+  - holds Away (full compute) and inhibits Drowsy;
+~~~~
+
+Proposed:
+
+~~~~markdown
+  - keeps full compute and inhibits Drowsy: Away, or Active once someone uses the PC, until the last lease ends. Only the user's debug override can force Drowsy;
+~~~~
+
+Current:
+
+~~~~markdown
+  - is kept in memory only, released when the watched host process exits, and has a renewable time limit.
+~~~~
+
+Proposed:
+
+~~~~markdown
+  - is kept in memory only, and is one of two kinds: *bound* to a long-running host program (no time limit, ends with that program), or *unbound* for a script such as the `do`/`undo` hooks (renewable time limit, 30 minutes by default and 4 hours at most, ended by `undo`). A hook always uses the second.
+~~~~
+
+Current:
+
+~~~~markdown
+- **Extension:** treat a virtual-only topology (`WM_DISPLAYCHANGE` plus `QueryDisplayConfig`) as a lease.
+~~~~
+
+Proposed:
+
+~~~~markdown
+- **Later extension, once verified (ADR 0004 §2):** treat a virtual-only topology (`WM_DISPLAYCHANGE` plus `QueryDisplayConfig`) as a lease, never without a defined limit and a way to release it.
+~~~~
+
+Current:
+
+~~~~markdown
+  - never enters Drowsy while leased.
+~~~~
+
+Proposed:
+
+~~~~markdown
+  - never enters Drowsy while leased, unless the user forces it.
+~~~~
+
+### #23
+
+[GPU module (optional, admin)](https://github.com/Aristotelesqc/PowerTamer/issues/23)
+
+- **Why:** "No UAC prompt after setup" promises more than ADR 0007 gives. Changing or removing the protected copy also asks.
+- **ADR:** ADR 0007 §§1, 2 (enrollment and protected maintenance need the administrator; task launches have "no recurring UAC prompt", Claims to verify).
+- **Evidence:** Text of the body. #24 already says "no recurring prompt".
+
+Current:
+
+~~~~markdown
+set up once with one UAC prompt.
+~~~~
+
+Proposed:
+
+~~~~markdown
+set up with the administrator's consent (UAC).
+~~~~
+
+Current:
+
+~~~~markdown
+- No UAC prompt after setup.
+~~~~
+
+Proposed:
+
+~~~~markdown
+- No recurring UAC prompt in normal use. Setup, and maintenance or removal of the protected helper, can ask (ADR 0007 §§1, 2).
 ~~~~
 
 ### #52
@@ -990,10 +1175,10 @@ Give the Drowsy tier its Windows power settings (`PERFBOOSTMODE`, `PERFEPP`, `HE
 
 ## Acceptance
 
-- On first enable, the scheme is created from the active one, with a stable PowerTamer name. PowerTamer writes only the settings its modules own. Every other setting (sleep, display, lid, USB) stays the user's.
-- The module is active exactly when the PowerTamer scheme is the active Windows scheme. Turning it off goes back to the previous scheme, or to a built-in one if that was deleted.
-- A switch away by anyone else turns the module off, with a notification and a banner. Selecting the PowerTamer scheme again turns it back on.
-- Intent is journaled before each write. At start, unresolved settings go back to their base values.
+- On first enable, the scheme is created from the active one, with a stable PowerTamer name. PowerTamer writes only the settings its enabled modules own, as tiers and profiles change. Each owned setting belongs to one module and has a base value, restored when that module stops. Every other setting (sleep, display, lid, USB) stays the user's.
+- The module is active exactly when the PowerTamer scheme is the active Windows scheme. Turning it off goes back to the scheme that was active just before the last activation, or to a built-in one if that was deleted.
+- A switch away by anyone else turns the module off, with a notification and a banner. PowerTamer ignores the notifications of its own switches. Selecting the PowerTamer scheme again turns it back on, except during a safe start or while another session holds the console.
+- Intent is journaled before each write. At start, once this session holds the console and the machine gate, and before any new policy work, unresolved settings go back to their base values. After a crash with no such start, the last values stay active; this risk is documented.
 - Uninstall: if the PowerTamer scheme is active, switch to the recorded prior scheme (or a built-in one if it was deleted) and check it; leave any other active scheme alone. Delete the PowerTamer scheme only once it is verified inactive, otherwise report incomplete recovery.
 - One PowerTamer instance drives the scheme at a time, under the machine gate and from the eligible console. Until that gate passes its cross-account tests on a stock install, PowerTamer writes nothing (ADR 0016 §§4, 7).
 - Settings for hybrid CPUs apply only when the detected CPU has them; symmetric CPUs are supported.
@@ -1008,9 +1193,9 @@ Parent #20
 
 [Persistent per-app process rules and optional Process Lasso migration](https://github.com/Aristotelesqc/PowerTamer/issues/40)
 
-- **Why:** The body allows the command line as a match and a silent fallback to the file name. ADR 0008 excludes the first and allows the second only as an explicit choice after a preview.
-- **ADR:** ADR 0008 §1.
-- **Evidence:** A comment of 2026-12-05 corrects the file-name part only.
+- **Why:** Six sentences go further than ADR 0008: how a program is matched, I/O priority, the default placement, more than 64 processors, what happens when something changes a setting back, and which programs the elevated helper reaches.
+- **ADR:** ADR 0008 §1 (match), §2 ("There is no I/O priority write in this decision"), §3 (CPU Sets by default, hard affinity limited at first to one processor group), §4 (scope, drift, privilege); ADR 0007 §1 (one enrolled administrator).
+- **Evidence:** Text of the body. Comments of 2026-11-29 and 2026-12-05 correct the I/O priority and the file name, not the body.
 
 Current:
 
@@ -1021,7 +1206,67 @@ Current:
 Proposed:
 
 ~~~~markdown
-- Match by executable (ADR 0008 §1): by full path. A rule on the file name alone exists only when the user chooses it after a preview; PowerTamer never falls back to it, and an imported one stays inactive until then. Command lines are not used to match. Show the match a rule would make before it is saved.
+- Match by executable (ADR 0008 §1): by full path. A rule on the file name alone exists only when the user chooses it after a preview; PowerTamer never falls back to it, and an imported one stays inactive until then. A path rule wins over a file-name rule, also for the fields it leaves to Windows, and a file-name match still needs the verified path. Command lines are not used to match. Show the match a rule would make before it is saved.
+~~~~
+
+Current:
+
+~~~~markdown
+  - I/O priority and memory priority, where the documented APIs allow it;
+~~~~
+
+Proposed:
+
+~~~~markdown
+  - memory priority. I/O priority is shown as unavailable: Windows documents no way to set it for another process (ADR 0008 §2);
+~~~~
+
+Current:
+
+~~~~markdown
+  - CPU placement: **CPU Sets** (soft, preferred) or hard affinity, chosen per rule. Presets
+~~~~
+
+Proposed:
+
+~~~~markdown
+  - CPU placement: **CPU Sets** (soft, the default) or hard affinity by explicit choice. Presets
+~~~~
+
+Current:
+
+~~~~markdown
+Processor groups beyond 64 logical processors are handled.
+~~~~
+
+Proposed:
+
+~~~~markdown
+Beyond 64 logical processors, CPU Sets across groups are qualified first, and hard affinity stays limited to one group; a wider request is reported as unsupported (ADR 0008 §3).
+~~~~
+
+Current:
+
+~~~~markdown
+PID reuse, and processes that change their own settings.
+~~~~
+
+Proposed:
+
+~~~~markdown
+PID reuse. When a process or another tool changes a setting back, PowerTamer reports it and stops managing that setting for that process; it does not fight (ADR 0008 §4).
+~~~~
+
+Current:
+
+~~~~markdown
+- Processes of the user's own account are handled by the unelevated core where Windows allows it. Elevated or other users' processes go through the elevated helper (ADR 0007), and are otherwise reported as "access denied", never silently skipped. Protected processes are listed as unsupported.
+~~~~
+
+Proposed:
+
+~~~~markdown
+- The unelevated core acts only on verified processes of the same user and session that are not elevated. Other processes are a later, separate opt-in through the elevated helper, only where process events and the helper's own checks are qualified (ADR 0008 §4, ADR 0007). Until then they are reported as "access denied", never silently skipped. Processes known to be protected are listed as unsupported; a denied access alone does not prove it.
 ~~~~
 
 ### #24
@@ -1185,7 +1430,7 @@ saturation across several connections and sources with no leaked demand; indepen
 Added:
 
 ~~~~markdown
-- A reading is stale at twice the source's accepted interval, even when the subscriber asked for a slower one (ADR 0040 §4) (test).
+- A **telemetry** reading is stale at twice the source's accepted interval, even when the subscriber asked for a slower one. A failed source is unavailable, never stale. The tier engine keeps its own rules (ADR 0004). Tested with the example of ADR 0040 §4: a source read every 1 s, a subscriber at 5 s, then a slower source.
 ~~~~
 
 ### #470
@@ -1426,10 +1671,10 @@ needs one only if the answer is yes. D5 waits for the next ADR on its subject.
 
 | Id | Question | Today | Recommendation |
 |---|---|---|---|
-| D1 | At lock, does the monitor turn off even when a video or a call asks to keep the screen on? | ADR 0011 §4 says to respect such requests. The owner decided the opposite for the lock on 2026-12-06, in #17 only, pending evidence in #109. The code follows the owner. ADR 0039 §3 leaves room ("the inhibitor rules in force for the Off trigger"). | Write the owner's decision in an ADR **before #464**. Otherwise whoever builds #464 from the ADRs does the opposite. |
-| D2 | May SVG icons be written inline in the components? | ADR 0017 §3 and ADR 0002 ask for one shared `.pt-icon` rule. The components use inline SVGs, and `DESIGN.md:638` names two files that do not exist. | Accept the current practice in a short ADR, and correct `DESIGN.md` with it. |
-| D3 | How does `pwrtmr undo` find the stream lease that `do` opened? | Releasing a lease needs its token (ADR 0006 §2). #346 says that an ADR decides where `pwrtmr` keeps it. None does. | Find it through the core's lease list, by an owner label that must match exactly one lease, so that `pwrtmr` writes no file. That needs an exception in the ADR: today only the tray and the window may release a lease without its token. The other option, a token file for the user, needs an exception too: ADR 0035 §2 says that `pwrtmr` never writes a file. Decide it with #75. |
-| D4 | Should "only the session on screen drives the lights" be a setting? | ADR 0032 §11 leaves the question open. | No. Two sessions would send opposite profiles to the same OpenRGB. |
+| D1 | At lock, does the monitor turn off even when a video or a call asks to keep the screen on? | ADR 0011 §4 says to respect such requests. The owner decided the opposite for the lock on 2026-12-06, in #17 only, pending evidence in #109. The code follows the owner. ADR 0039 §3 leaves room ("the inhibitor rules in force for the Off trigger"). | Write the owner's decision in an ADR **before #464**, for the lock only, and with the owner's condition: it reopens if the evidence of #109 contradicts it. Unlocked, requests are still respected. Otherwise whoever builds #464 from the ADRs does the opposite. |
+| D2 | May SVG icons be written inline in the components? | ADR 0017 §3 and ADR 0002 ask for one shared `.pt-icon` rule. The components use inline SVGs, and `DESIGN.md:638` names two files that do not exist. | Accept inline SVGs in a short ADR where a component needs them, with the same sources, sizes, colors and accessibility rules, and correct `DESIGN.md` with it. Common icons keep one shared way, as ADR 0017 §3 wants for all of them today. |
+| D3 | How does `pwrtmr undo` find the stream lease that `do` opened? | Releasing a lease needs its token (ADR 0006 §2). #346 says that an ADR decides where `pwrtmr` keeps it. None does. | Keep the token, and decide with #75 how `do` hands it to `undo`. The token stops one program from ending another's stream. Finding the lease by its label is simpler, but a label is visible to every program, so it protects nothing. If `pwrtmr` stores the token in a file, that needs an exception: ADR 0035 §2 says that it never writes one. |
+| D4 | Should "only the session on screen drives the lights" be a setting? | ADR 0032 §11 leaves the question open. | No: keep it as a fixed protection. Two sessions would send opposite profiles to the same OpenRGB. |
 | D5 | Two small texts that no longer match accepted code | ADR 0010 does not allow `_` in message names, and 27 names have one (4 of them in the exploration catalog). ADR 0004 §2 and its §3 table differ on Remote Desktop with someone at the PC; the code follows §2. | Correct each text in the next ADR on the same subject. Not worth an ADR alone. |
 
 **ADR 0024** (tray menu) is not a question: the owner accepted it on 2026-12-17. The pull request
@@ -1441,8 +1686,8 @@ For the owner only. Nothing is applied from this table.
 
 | Suggestion | Items | Reason |
 |---|---|---|
-| `priority:p0` | N1 | Protection that the daily installation needs. #56 is `p0` already. |
-| `priority:p1` | N4, N7 | A false "verified" at uninstall; needed before a first release. |
+| `priority:p0` | N1, N4 | Protection that the daily installation needs. #56 is `p0` already, and N4 comes before its uninstall. |
+| `priority:p1` | N7 | Needed before a first release. |
 | `priority:p2` | N2, N3, N5, N8, N9 | Useful, nothing unsafe meanwhile. N3 goes with #464. |
 | `priority:p3` | N6 | Development builds only. |
 
@@ -1458,8 +1703,8 @@ For the owner only. Nothing is applied from this table.
 
 ## After approval
 
-1. Read each issue again. If its text changed since 2026-12-24T11:20Z, show the new difference first.
-2. Create N1 to N9, then apply the corrections. Those of #206 and #491 wait for the ADR 0024 pull request.
+1. Read each issue again. If its text changed since 2026-12-24T13:10Z, show the new difference first.
+2. Create N1 to N9 and replace "N4" in #56 by its number, then apply the corrections. Those of #206 and #491 wait for the ADR 0024 pull request.
 3. Write the new issue numbers in this file. The owner decides whether it is then merged as a dated
    record or closed unmerged. GitHub issues stay the only tracking system.
 4. Open the pull request that records ADR 0024 as accepted, from `adr/accept-tray-menu-composition`
