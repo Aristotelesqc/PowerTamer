@@ -114,6 +114,14 @@ pub(crate) struct SchemaCeilings {
     pub(crate) journal: u32,
 }
 
+impl SchemaCeilings {
+    /// Whether this build reads the config and journal versions already on disk. A build that
+    /// reads newer versions than the running one is a normal upgrade (ADR 0009 §3).
+    fn read(&self, (config, journal): (u32, u32)) -> bool {
+        self.config >= config && self.journal >= journal
+    }
+}
+
 /// Verifies the detached Minisign signature against the compiled-in key list. Must succeed
 /// before any manifest field is read.
 pub(crate) fn verify_signature(
@@ -315,18 +323,13 @@ pub(crate) fn decide(
     running: &SemVer,
     state: &State,
     stable_base_floor: &SemVer,
-    supported_ceilings: (u32, u32),
+    on_disk_schemas: (u32, u32),
     confirmed_channel_switch: bool,
 ) -> Result<Decision, UpdateError> {
     let candidate = manifest.semver().ok_or(UpdateError::ArchiveInvalid)?;
     let floor =
         SemVer::parse(&manifest.min_supported_upgrade_from).ok_or(UpdateError::ArchiveInvalid)?;
     if running < &floor {
-        return Err(UpdateError::ArchiveInvalid);
-    }
-    if manifest.schema_ceilings.config > supported_ceilings.0
-        || manifest.schema_ceilings.journal > supported_ceilings.1
-    {
         return Err(UpdateError::ArchiveInvalid);
     }
     if manifest.channel == Channel::Stable && &candidate < stable_base_floor {
@@ -347,6 +350,10 @@ pub(crate) fn decide(
         return Err(UpdateError::RollbackBlocked);
     }
     if &candidate > running || (confirmed_channel_switch && candidate != *running) {
+        // Only for a build that would be installed: nothing is offered to one already up to date.
+        if !manifest.schema_ceilings.read(on_disk_schemas) {
+            return Err(UpdateError::ArchiveInvalid);
+        }
         Ok(Decision::Available)
     } else {
         Ok(Decision::UpToDate)
@@ -394,9 +401,7 @@ pub(crate) fn decide_downgrade(
     if manifest.channel == Channel::Stable && &candidate < stable_base_floor {
         return Err(UpdateError::RollbackBlocked);
     }
-    if manifest.schema_ceilings.config < on_disk_schemas.0
-        || manifest.schema_ceilings.journal < on_disk_schemas.1
-    {
+    if !manifest.schema_ceilings.read(on_disk_schemas) {
         return Err(UpdateError::ArchiveInvalid);
     }
     Ok(())
@@ -657,17 +662,32 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
             run(&m, "0.0.9", &State::default(), false),
             Err(UpdateError::ArchiveInvalid)
         );
-        assert_eq!(
+        let decide_on = |running, manifest: &Manifest, on_disk| {
             decide(
-                &m,
-                &sv("0.1.0-dev.4"),
+                manifest,
+                &sv(running),
                 &State::default(),
                 &sv("0.1.0"),
-                (0, 1),
-                false
-            ),
-            Err(UpdateError::ArchiveInvalid)
-        );
+                on_disk,
+                false,
+            )
+        };
+        let with_disk = |manifest: &Manifest, on_disk| decide_on("0.1.0-dev.4", manifest, on_disk);
+        // Data newer than the target reads is refused, whichever part it is.
+        assert_eq!(with_disk(&m, (2, 1)), Err(UpdateError::ArchiveInvalid));
+        assert_eq!(with_disk(&m, (1, 2)), Err(UpdateError::ArchiveInvalid));
+        assert_eq!(with_disk(&m, (1, 1)), Ok(Decision::Available));
+        assert_eq!(with_disk(&m, (0, 0)), Ok(Decision::Available));
+        // The running build itself is offered nothing, so newer data is not an error.
+        assert_eq!(decide_on("0.1.0-dev.5", &m, (2, 2)), Ok(Decision::UpToDate));
+        // The first build that raises a version still reads the older data.
+        let mut raised = manifest("dev", "0.1.0-dev.5+abc1234");
+        raised.schema_ceilings = SchemaCeilings {
+            config: 2,
+            journal: 2,
+        };
+        assert_eq!(with_disk(&raised, (1, 1)), Ok(Decision::Available));
+        assert_eq!(with_disk(&raised, (2, 2)), Ok(Decision::Available));
     }
 
     #[test]

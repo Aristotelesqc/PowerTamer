@@ -14,7 +14,7 @@ use crate::updater::sha256::{Sha256, to_hex};
 use std::io;
 use std::path::Path;
 
-const SCHEMA_VERSION: u64 = 1;
+pub(crate) const SCHEMA_VERSION: u64 = 1;
 
 /// Random bytes mixed into every hash. Not `Debug`, so it cannot reach a log by accident.
 #[derive(Clone)]
