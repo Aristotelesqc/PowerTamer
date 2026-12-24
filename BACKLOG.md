@@ -14,10 +14,10 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
 | [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 6 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 39 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 40 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 1 |
-| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 188 |
+| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 187 |
 | unclassified | 1 |
 
 ## Priority
@@ -624,6 +624,7 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353) Updater: install, swap and rollback | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
+| [#533](https://github.com/Aristotelesqc/PowerTamer/issues/533) Add a skill that lets other agent hosts delegate scoped work to the Claude Code CLI | in-progress | — | — | — | enhancement |
 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol | backlog | p0 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#24](https://github.com/Aristotelesqc/PowerTamer/issues/24) Elevated helper through a scheduled task | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
@@ -657,7 +658,6 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#507](https://github.com/Aristotelesqc/PowerTamer/issues/507) Small follow-ups from the reviews of the language foundations (\#494 to \#497) | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
 | [#529](https://github.com/Aristotelesqc/PowerTamer/issues/529) CI: build and test the core and the window as a stable build | backlog | — | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work | backlog | — | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
-| [#533](https://github.com/Aristotelesqc/PowerTamer/issues/533) Add a skill that lets other agent hosts delegate scoped work to the Claude Code CLI | backlog | — | — | — | enhancement |
 
 ## Area: docs
 
@@ -701,10 +701,10 @@ Label [area:governance](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%
 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) Repository and delivery foundation | in-progress | p0 | — | — | — |
 | [#189](https://github.com/Aristotelesqc/PowerTamer/issues/189) Restore UI-first product design and preserve validated UX through implementation | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#191](https://github.com/Aristotelesqc/PowerTamer/issues/191) Activate dev before the first public release and decouple development from release numbering | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
+| [#533](https://github.com/Aristotelesqc/PowerTamer/issues/533) Add a skill that lets other agent hosts delegate scoped work to the Claude Code CLI | in-progress | — | — | — | enhancement |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#151](https://github.com/Aristotelesqc/PowerTamer/issues/151) Third-party licenses, THIRD\_PARTY\_NOTICES.md, release SBOM, and integration license review | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work | backlog | — | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
-| [#533](https://github.com/Aristotelesqc/PowerTamer/issues/533) Add a skill that lets other agent hosts delegate scoped work to the Claude Code CLI | backlog | — | — | — | enhancement |
 
 ## Area: none
 
