@@ -94,6 +94,10 @@ async (page, {
             await menu.click();
             await drawer.waitFor();
           } else await menu.focus();
+          // The window is drawn once before it changes again, as for a person.
+          await page.evaluate(() => new Promise((done) => {
+            requestAnimationFrame(() => requestAnimationFrame(done));
+          }));
           await widen();
           const settled = await page.waitForFunction(() => {
             const focus = document.activeElement;
