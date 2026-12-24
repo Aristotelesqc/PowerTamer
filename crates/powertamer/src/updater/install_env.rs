@@ -82,17 +82,16 @@ pub(crate) fn path_is_inside(candidate: &Path, root: &Path) -> bool {
     cand.starts_with(&base) && cand.as_bytes().get(base.len()) == Some(&b'\\')
 }
 
-fn is_on_updates_volume(install_final: &Path, data_dir: &Path) -> bool {
+/// Whether the install folder is on the volume of `updates\`, which a swap by rename needs
+/// (ADR 0034 §1). An error means that Windows could not tell.
+pub(super) fn is_on_updates_volume(install_final: &Path, data_dir: &Path) -> io::Result<bool> {
     let updates = updates_dir(data_dir);
     let updates_anchor = if updates.exists() {
         updates.as_path()
     } else {
         data_dir
     };
-    let Ok(updates_final) = final_path(updates_anchor) else {
-        return false;
-    };
-    matches!(same_volume(install_final, &updates_final), Ok(true))
+    same_volume(install_final, &final_path(updates_anchor)?)
 }
 
 /// Resolves the registered install folder from HKCU `InstallLocation` and checks volume
@@ -111,7 +110,9 @@ pub(crate) fn resolve_registered_install_dir(
         return None;
     }
     let install_final = final_path(install_dir).ok()?;
-    is_on_updates_volume(&install_final, data_dir).then_some(install_final)
+    is_on_updates_volume(&install_final, data_dir)
+        .unwrap_or(false)
+        .then_some(install_final)
 }
 
 /// The registered install folder, when `exe_path` sits directly in it (ADR 0034 §1).
@@ -145,7 +146,7 @@ pub(crate) fn check_install_folder_with_probe(
     let Some(install_final) = registered_folder_of(exe_path, registry) else {
         return InstallEligibility::Unavailable("not_installed");
     };
-    if !is_on_updates_volume(&install_final, data_dir) {
+    if !is_on_updates_volume(&install_final, data_dir).unwrap_or(false) {
         return InstallEligibility::Unavailable("install_location_unsupported");
     }
     if require_writable && !is_dir_writable(&install_final) {

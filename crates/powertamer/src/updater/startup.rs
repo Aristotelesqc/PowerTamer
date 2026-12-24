@@ -100,13 +100,13 @@ fn acquire_installed_shared_at(
     data: &Path,
     registry: &dyn install_env::UninstallRegistry,
 ) -> Result<Option<UpdateLease>, LockError> {
-    if install_env::registered_folder_of(exe, registry).is_none() {
+    let Some(root) = install_env::registered_folder_of(exe, registry) else {
         return Ok(None);
-    }
+    };
     // A junction at `updates\` or `update.lock` would put the lock somewhere nobody else looks.
     tx::check_under_root(data, &super::lock::update_lock_path(data)).map_err(io_error)?;
     let lease = UpdateLock::open(data).acquire_shared()?;
-    if tx::tx_path(data).try_exists().map_err(io_error)? {
+    if tx::tx_path(data).try_exists().map_err(io_error)? && may_hold_a_swap(&root, data) {
         return Err(LockError::Held);
     }
     Ok(Some(lease))
@@ -132,35 +132,59 @@ pub(crate) fn enter(
     // Custom config, journal or log paths do not isolate installed binaries.
     // Portable binaries are excluded by the registered image comparison below.
     let data = crate::paths::default_data_dir().map_err(|_| ExitCode::FAILURE)?;
-    let Some(root) = registered_root(&data) else {
+    let Ok(exe) = std::env::current_exe() else {
+        return Ok(None);
+    };
+    let Some(root) = install_env::registered_folder_of(&exe, &HkcuUninstallRegistry) else {
         return Ok(None);
     };
     if !is_current(&root.join("powertamer.exe")) {
         return Ok(None);
     }
-    let lock = UpdateLock::open(&data);
+    enter_installed(&data, &root, may_hold_a_swap(&root, &data)).map(Some)
+}
+
+/// Whether a transaction left in `updates\` may be about this install folder. Only a proven other
+/// volume rules that out, since a swap is a rename (ADR 0034 §1).
+fn may_hold_a_swap(root: &Path, data: &Path) -> bool {
+    install_env::is_on_updates_volume(root, data).unwrap_or(true)
+}
+
+/// Takes the shared lease of an installed core, after repairing an interrupted swap.
+///
+/// An install on another volume than `updates\` holds the lock like any other (ADR 0034 §1). With
+/// `may_hold_a_swap` false, a transaction left there belongs to another install folder, so it is
+/// neither repaired nor a reason not to start.
+fn enter_installed(
+    data: &Path,
+    root: &Path,
+    may_hold_a_swap: bool,
+) -> Result<UpdateLease, ExitCode> {
+    let lock = UpdateLock::open(data);
+    if !may_hold_a_swap {
+        return lock.acquire_shared().map_err(exit);
+    }
     let mut retries_left = 3u32;
     loop {
         let shared = lock.acquire_shared().map_err(exit)?;
-        if !tx::tx_path(&data)
+        if !tx::tx_path(data)
             .try_exists()
             .map_err(|_| ExitCode::FAILURE)?
         {
-            cleanup_stale_supervisor(&data, &root);
-            return Ok(Some(shared));
+            cleanup_stale_supervisor(data, root);
+            return Ok(shared);
         }
         drop(shared);
         match lock.acquire_exclusive() {
             Ok(exclusive) => {
-                if let Some(record) = tx::load_tx(&data, &root).map_err(|_| ExitCode::FAILURE)? {
+                if let Some(record) = tx::load_tx(data, root).map_err(|_| ExitCode::FAILURE)? {
                     match record.phase {
                         TxPhase::Committed | TxPhase::Staging => {
-                            tx::recover_incomplete_tx(&data, &root)
-                                .map_err(|_| ExitCode::FAILURE)?;
+                            tx::recover_incomplete_tx(data, root).map_err(|_| ExitCode::FAILURE)?;
                         }
                         _ => {
                             if !tx::verified_supervisor(&record)
-                                || install_env::other_session_active(&root)
+                                || install_env::other_session_active(root)
                             {
                                 return Err(ExitCode::FAILURE);
                             }
@@ -172,14 +196,14 @@ pub(crate) fn enter(
                 }
                 drop(exclusive);
                 let shared = lock.acquire_shared().map_err(exit)?;
-                if tx::tx_path(&data)
+                if tx::tx_path(data)
                     .try_exists()
                     .map_err(|_| ExitCode::FAILURE)?
                 {
                     return Err(ExitCode::FAILURE);
                 }
-                cleanup_stale_supervisor(&data, &root);
-                return Ok(Some(shared));
+                cleanup_stale_supervisor(data, root);
+                return Ok(shared);
             }
             Err(LockError::Held) if retries_left > 0 => {
                 retries_left -= 1;
@@ -274,6 +298,41 @@ mod tests {
         let lock = UpdateLock::open(&fixture.data());
         assert!(lock.acquire_exclusive().is_ok());
         assert_eq!(std::fs::read(&record).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn a_core_on_another_volume_holds_the_lock_and_leaves_a_foreign_transaction() {
+        let fixture = Fixture::new();
+        let data = fixture.data();
+        let app = fixture.root.join("app");
+        let lock = UpdateLock::open(&data);
+        let record = tx::tx_path(&data);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(&record, b"{}").unwrap();
+
+        // On the same volume, it must not run over a swap it cannot read.
+        assert!(enter_installed(&data, &app, true).is_err());
+        let lease = enter_installed(&data, &app, false).unwrap();
+        assert_eq!(lock.acquire_exclusive().err(), Some(LockError::Held));
+        assert_eq!(std::fs::read(&record).unwrap(), b"{}");
+        drop(lease);
+
+        let installer = lock.acquire_exclusive().unwrap();
+        assert!(enter_installed(&data, &app, false).is_err());
+        drop(installer);
+        std::fs::remove_file(&record).unwrap();
+        assert!(enter_installed(&data, &app, true).is_ok());
+    }
+
+    #[test]
+    fn a_volume_that_cannot_be_read_never_hides_an_interrupted_swap() {
+        let fixture = Fixture::new();
+        let app = fixture.root.join("app");
+        assert!(may_hold_a_swap(&app, &fixture.data()));
+        // Nothing to compare with yet, as at a first start: treated like the same volume.
+        let missing = fixture.root.join("missing");
+        assert!(install_env::is_on_updates_volume(&app, &missing).is_err());
+        assert!(may_hold_a_swap(&app, &missing));
     }
 
     #[test]

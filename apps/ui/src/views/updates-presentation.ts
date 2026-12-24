@@ -23,7 +23,9 @@ export interface UpdatesContext {
 export const updateModes = ['automatic', 'ask', 'manual'] as const;
 
 const phases = ['idle', 'checking', 'up_to_date', 'available', 'downloading', 'verifying', 'staged', 'error'];
-const unavailableReasons = ['non_release_build', 'module_unimplemented', 'not_installed', 'update_unconfigured'];
+const unavailableReasons = [
+  'non_release_build', 'module_unimplemented', 'not_installed', 'install_location_unsupported', 'update_unconfigured',
+];
 const errorCodes = [
   'update_network_error', 'update_signature_invalid', 'update_checksum_mismatch', 'update_archive_invalid',
   'update_rollback_blocked', 'update_rollback_triggered', 'update_other_session_active', 'update_in_progress',
@@ -83,7 +85,7 @@ const errorKey = (code: string) => `general-updates-${code.replaceAll('_', '-')}
  * What the status card says: a headline that names the state and an optional detail. The core decides
  * eligibility (ADR 0006); this only words the state it reports.
  */
-export function updatesStatus(context: UpdatesContext, mode?: string): { title: Message; detail?: Message } {
+export function updatesStatus(context: UpdatesContext): { title: Message; detail?: Message } {
   const reason = context.unavailable_reason;
   if (reason !== null) {
     if (unavailableReasons.includes(reason)) {
@@ -118,15 +120,13 @@ export function updatesStatus(context: UpdatesContext, mode?: string): { title: 
       const refusal = context.refusal_code;
       if (refusal && actionableRefusals.includes(refusal)) return { title, detail: { key: errorKey(refusal) } };
       if (!label) return { title };
-      if (refusal && !context.blocked_by.some((gate) => confirmedInstallGates.includes(gate))) {
-        return { title, detail: { key: 'general-updates-staged-refused', args: { label } } };
-      }
+      // Every mode waits for the user, until Automatic can install by itself (#514).
+      const held = context.blocked_by.some((gate) => confirmedInstallGates.includes(gate));
       return {
         title,
-        // Only Automatic installs by itself once the safety checks pass; the other modes wait for the user.
         detail: {
-          key: !context.blocked_by.length ? 'general-updates-staged-detail'
-            : mode === 'automatic' ? 'general-updates-staged-waiting' : 'general-updates-staged-blocked',
+          key: held ? 'general-updates-staged-blocked'
+            : refusal ? 'general-updates-staged-refused' : 'general-updates-staged-detail',
           args: { label },
         },
       };
@@ -160,7 +160,6 @@ export const updatesMessageSignatures: Readonly<Record<string, readonly string[]
   'general-updates-downloading-progress': ['label', 'percent'],
   'general-updates-verifying-detail': ['label'],
   'general-updates-staged-detail': ['label'],
-  'general-updates-staged-waiting': ['label'],
   'general-updates-staged-blocked': ['label'],
   'general-updates-staged-refused': ['label'],
 };

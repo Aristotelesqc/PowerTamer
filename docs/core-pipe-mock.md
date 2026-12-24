@@ -91,8 +91,9 @@ request or installation is enabled. The isolated mock never contacts a release s
   `non_release_build` for `local` and `pr` builds, which never update themselves, and
   `module_unimplemented` for the isolated mock on release builds. The resident reports
   `update_unconfigured` when no signing key is compiled in. The service adds
-  `not_installed` for a copy that runs outside its installed folder (ADR 0009 §3, ADR 0034). It
-  is `null` once the updater can act.
+  `not_installed` for a copy that runs outside its installed folder (ADR 0009 §3, ADR 0034), and
+  `install_location_unsupported` for an installed folder on another volume than PowerTamer's data,
+  or one that the user cannot write to (ADR 0034 §1). It is `null` once the updater can act.
 - `observed_context.updates.installed` is the running build: `version` (SemVer), `label` and
   `channel`. `previous` has the same shape for the build kept for a revert, and is `null` when
   there is none.
@@ -104,8 +105,8 @@ request or installation is enabled. The isolated mock never contacts a release s
     download in the other modes).
   - `downloading` and `verifying`: the archive is being fetched, then its signature and hashes
     are checked.
-  - `staged`: the build is verified and staged, and waits for the user (Ask me), or for the hard
-    gates in `blocked_by` (Automatic). Installing it restarts the core.
+  - `staged`: the build is verified and staged, and waits for the user in every mode. Automatic
+    does not install by itself yet (#514). Installing it restarts the core.
   - `error`: the last step failed, with the reason in `error_code`.
 
   `target` describes the build being offered or staged (same shape as `installed`), `progress`
