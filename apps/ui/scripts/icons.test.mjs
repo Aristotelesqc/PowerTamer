@@ -27,7 +27,10 @@ test('every symbol is in the pinned list of the Windows font', () => {
   }
   assert.equal(new Set(symbols.map(([, symbol]) => symbol)).size, symbols.length, 'a symbol has two names');
   assert.equal(new Set(ICON_NAMES).size, ICON_NAMES.length, 'a name is in one list only');
-  for (const name of DIRECTIONAL_ICONS) assert.ok(ICON_NAMES.includes(name), name);
+  for (const name of DIRECTIONAL_ICONS) {
+    assert.ok(ICON_NAMES.includes(name), name);
+    assert.ok(!(name in SYMBOLS), `${name}: Icon mirrors nothing in a stable build, remove its __PT_EXPLORATION__ guard first`);
+  }
 });
 
 test('every drawing has one name, one variable and one file', () => {
@@ -46,7 +49,7 @@ test('a component or a page shows a symbol by name, with <Icon>', () => {
   for (const path of files) {
     const source = read(path);
     if (path !== 'src/icons.ts') {
-      assert.doesNotMatch(source, /[\uE000-\uF8FF]|(?:\\u\{?|&#x|\\)(?:e[0-9a-f]|f[0-8])[0-9a-f]{2}(?![0-9a-f])/i, `${path} writes a symbol by hand`);
+      assert.doesNotMatch(source, /[\uE000-\uF8FF]|(?:\\u\{?|&#x|0x|\\)0*(?:e[0-9a-f]|f[0-8])[0-9a-f]{2}(?![0-9a-f])|&#(?:5[789]|6[0-3])\d{3};/i, `${path} writes a symbol by hand`);
     }
     if (path !== 'src/styles/components/icon.css') assert.ok(!source.includes('var(--font-symbol)'), `${path} uses the symbol font`);
   }

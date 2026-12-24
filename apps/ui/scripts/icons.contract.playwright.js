@@ -38,17 +38,26 @@ async (page, { artifactDir } = {}) => {
   const session = await page.context().newCDPSession(page);
   await session.send('DOM.enable');
   await session.send('CSS.enable');
+  // The probe asks for the font without our stylesheet: it says whether this host has it.
+  await page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.id = 'font-probe';
+    probe.style.fontFamily = '"Segoe Fluent Icons"';
+    probe.textContent = '\uE70D';
+    document.body.append(probe);
+  });
   const { root } = await session.send('DOM.getDocument');
-  const { nodeIds } = await session.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '[data-lab-icon] .pt-symbol > span' });
+  const nodesOf = async (selector) => (await session.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector })).nodeIds;
+  const fontOf = async (nodeId) => (await session.send('CSS.getPlatformFontsForNode', { nodeId })).fonts.map(({ familyName }) => familyName).join(' + ') || 'none';
+  const probed = await fontOf((await nodesOf('#font-probe'))[0]);
+  await page.evaluate(() => document.querySelector('#font-probe').remove());
+  const nodeIds = await nodesOf('[data-lab-icon] .pt-symbol > span');
   const fonts = new Set();
-  for (const nodeId of nodeIds) {
-    const { fonts: used } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
-    fonts.add(used.map(({ familyName }) => familyName).join(' + ') || 'none');
-  }
+  for (const nodeId of nodeIds) fonts.add(await fontOf(nodeId));
   const layers = Object.values(symbols).join('').length;
-  if ([...fonts].some((family) => family === 'Segoe Fluent Icons')) {
-    expect(nodeIds.length === layers && fonts.size === 1, `the ${layers} characters are drawn by ${[...fonts].join(', ')}`);
-  } else notes.push(`this host has no Segoe Fluent Icons (${[...fonts].join(', ')}): the symbols are not judged here`);
+  if (probed === 'Segoe Fluent Icons') {
+    expect(nodeIds.length === layers && fonts.size === 1 && fonts.has(probed), `the ${layers} characters are drawn by ${[...fonts].join(', ')}`);
+  } else notes.push(`this host has no Segoe Fluent Icons (${probed}): the symbols are not judged here`);
 
   for (const dir of ['ltr', 'rtl']) {
     const mirrored = await page.evaluate((dir) => {
@@ -214,6 +223,9 @@ async (page, { artifactDir } = {}) => {
       await checked.hover();
       await judge('.pt-menu', `open menu, ${theme}, pointer on the checked item`);
       if (artifactDir) await page.screenshot({ path: `${artifactDir}/icons-open-menu-${colorScheme}-${forcedColors}.png` });
+      await page.keyboard.press('Home');
+      await page.keyboard.press((await checked.locator('.pt-menu-label').textContent()).trim()[0]);
+      expect(await checked.evaluate((node) => node === document.activeElement), `open menu, ${theme}: the first letter of the checked item reaches it`);
       await page.keyboard.press('Escape');
     }
   }

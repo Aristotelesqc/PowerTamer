@@ -62,12 +62,12 @@
 </SettingsCard>
 {#if trayAction?.unavailable_reason === 'tray_visibility_unimplemented'}
   <SettingsCard title={t('general-tray-icon')} description={t('ui-reason-tray-visibility-unimplemented')}>
-    {#snippet icon()}<Icon name="bell" />{/snippet}
+    {#snippet icon()}<Icon name="notification" />{/snippet}
   </SettingsCard>
 {:else if trayAction && typeof snapshot.desired_settings.values.tray_icon_enabled?.value === 'boolean'}
   <SettingRow {snapshot} {busy} {patch} name="tray_icon_enabled" title={t('general-tray-icon')}
     description={t('general-tray-description')} field={{ kind: 'switch', action: 'general.set_tray_enabled' }}>
-    {#snippet icon()}<Icon name="bell" />{/snippet}
+    {#snippet icon()}<Icon name="notification" />{/snippet}
   </SettingRow>
 {/if}
 

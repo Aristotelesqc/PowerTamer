@@ -23,7 +23,7 @@ export const SYMBOLS = {
   clock: '\uE917', // Clock
   pause: '\uE769', // Pause
   globe: '\uE774', // Globe
-  bell: '\uE7E7', // ActionCenterNotification
+  notification: '\uE7E7', // ActionCenterNotification
   code: '\uE943', // Code
   diagnostic: '\uE9D9', // Diagnostic
   sync: '\uE895', // Sync
@@ -55,5 +55,6 @@ export const EXPLORATORY_DRAWINGS = ['fan', 'curve-graph', 'curve-mix', 'sensor-
 
 export type IconName = keyof typeof SYMBOLS | keyof typeof EXPLORATORY_SYMBOLS | (typeof EXPLORATORY_DRAWINGS)[number];
 
-/** The icons that show an inline direction: a right-to-left page mirrors them (ADR 0043 §4). */
-export const DIRECTIONAL_ICONS: readonly IconName[] = ['chevron-right', 'curve-mix'];
+/** The icons that show an inline direction: a right-to-left page mirrors them (ADR 0043 §4).
+ *  All are exploratory, so `Icon` leaves the mirroring out of stable builds: a check fails if one joins SYMBOLS. */
+export const DIRECTIONAL_ICONS: readonly IconName[] = ['chevron-right', 'bulleted-list', 'curve-mix'];

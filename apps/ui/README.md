@@ -319,7 +319,7 @@ stays a Latin letter in `ja-XC`. No pseudo-language is offered to users.
 
 `createLanguageChecks` in `geometry/language-checks.mjs` checks the regions of a page. `textDefects` finds text
 that is cut, crossed by another text or not translated, accessible names included. Symbols of an icon font
-stacked on each other are one icon and cross nothing. `mirroringDefects`
+stacked in one element are one icon and cross nothing. `mirroringDefects`
 compares the layouts of the same text in both directions: every element must be at the mirrored place,
 and what a drawing of physical space holds must keep its own. They see neither the text inside a native
 `select`, nor the direction of an icon, nor a character that no font has.
