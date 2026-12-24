@@ -13,8 +13,8 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 8 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 37 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 7 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 38 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 1 |
 | [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 189 |
@@ -62,7 +62,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#527](https://github.com/Aristotelesqc/PowerTamer/issues/527) Report over the pipe that another Windows session holds the console · backlog · no priority
 
 - [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) Monitors module · in-progress · p0 · 3/9 sub-issues closed
-  - [#17](https://github.com/Aristotelesqc/PowerTamer/issues/17) DDC/CI power control by hardware ID · review · p0
+  - [#17](https://github.com/Aristotelesqc/PowerTamer/issues/17) DDC/CI power control by hardware ID · in-progress · p0
   - [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) · in-progress · no priority
   - [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294) Screens that stay on while the session is locked: show who prevents it, report on return, optional enforcement · backlog · p0
   - [#262](https://github.com/Aristotelesqc/PowerTamer/issues/262) Partial monitor enumeration is reported as a complete snapshot · backlog · no priority
@@ -424,10 +424,10 @@ Label [area:monitors](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
-| [#17](https://github.com/Aristotelesqc/PowerTamer/issues/17) DDC/CI power control by hardware ID | review | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
 | [#52](https://github.com/Aristotelesqc/PowerTamer/issues/52) Pages, wave 2: Monitors | review | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) | — |
 | [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | review | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) | — |
 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) Monitors module | in-progress | p0 | — | — | — |
+| [#17](https://github.com/Aristotelesqc/PowerTamer/issues/17) DDC/CI power control by hardware ID | in-progress | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) System mutation ownership, rollback and crash recovery | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) | in-progress | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) | — |
 | [#109](https://github.com/Aristotelesqc/PowerTamer/issues/109) Validate connector-scoped monitor recovery after deep sleep on the reference PC | ready | p0 | — | — | — |
@@ -730,7 +730,6 @@ Open pull requests that say `No issue:`:
 
 Label and link problems against the issue rules (docs/agents/issues-and-labels.md). They are mechanical checks, not verdicts: fix the issue, or ignore a false positive.
 
-- [#17](https://github.com/Aristotelesqc/PowerTamer/issues/17): status:review but no open pull request names it.
 - [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57): status:review but no open pull request names it.
 - [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70): status:review but no open pull request names it.
 - [#296](https://github.com/Aristotelesqc/PowerTamer/issues/296): status:backlog but an open pull request names it.
