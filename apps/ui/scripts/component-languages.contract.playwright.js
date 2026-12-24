@@ -10,6 +10,8 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
   // names no component or check, or repeats another: the list only shrinks. With `artifactDir` it saves screenshots.
   const { languages: { PSEUDO_LANGUAGES }, languageChecks } = geometry;
   const PHYSICAL = '[data-ui-slot="diagram"], [data-ui-slot="screen"], [data-ui-component="curve-preview"] svg';
+  // The title of a notice stands beside its message on the same line: two messages, no sentence.
+  const SEPARATE = '.pt-infobar-title';
   const url = new URL(page.url());
   const passes = [];
   const failing = new Map(); // component -> its lines, so that a report names every component
@@ -67,7 +69,7 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
   for (const { tag, untranslated } of PSEUDO_LANGUAGES) {
     await open(tag);
     for (const entry of entries) {
-      await judge(entry.id, tag, async () => languageChecks.textDefects(page, { selector: await show(tag, entry), untranslated }));
+      await judge(entry.id, tag, async () => languageChecks.textDefects(page, { selector: await show(tag, entry), untranslated, separate: SEPARATE }));
       if (artifactDir) await page.screenshot({ path: `${artifactDir}/component-languages-${entry.id}-${tag}.png`, fullPage: true });
     }
   }

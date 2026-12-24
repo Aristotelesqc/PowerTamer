@@ -36,6 +36,8 @@ async (page, { geometry } = {}) => {
     expect(`${tag} crossed`, await defects('crossed'), /^crossed/);
     expect(`${tag} glued`, await defects('glued'), /not translated/);
     expect(`${tag} glued elements`, await defects('glued-elements'), /not translated in p/);
+    expect(`${tag} title and message`, await defects('title-and-message'), /not translated in p/);
+    expect(`${tag} separate title`, await languageChecks.textDefects(page, { selector: region('title-and-message'), untranslated, separate: 'strong' }));
   }
 
   await open('he');
@@ -45,6 +47,8 @@ async (page, { geometry } = {}) => {
   expect('mirroring sound', await mirroring('sound'));
   expect('mirroring unmirrored', await mirroring('unmirrored'), /^does not turn: 0 p\.indented/);
   expect('mirroring left-aligned', await mirroring('left-aligned'), /^does not turn: 1 text of p, line 1/);
+  expect('mirroring left-aligned inline', await mirroring('left-aligned-inline'), /^does not turn: 1 text of p, line 1/);
+  expect('mirroring beside a tall box', await mirroring('beside-a-box'), /^does not turn: \d+ text of div, line 1/);
   expect('mirroring last line', await mirroring('last-line'), /^does not turn: \d+ text of p, line [2-9]/);
   if (await page.evaluate(() => document.documentElement.dir) !== 'ltr') failures.push('mirroring leaves the page in another direction');
   expect('mirroring curve', await mirroring('curve'));

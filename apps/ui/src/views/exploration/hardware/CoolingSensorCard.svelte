@@ -280,7 +280,7 @@
     <ul class="member-list" aria-label={t('cooling-sensor-sources-list', { name: displayName })}>
       {#each memberInfos as member (member.id)}
         <li class="member-item">
-          <span class="member-name" title={member.name}><bdi>{member.name}</bdi></span>
+          <span class="member-name" dir="auto" title={member.name}>{member.name}</span>
           <span class="member-value u-tabular">
             {readingText(member.reading, (val) => celsius(Math.round(val * 10) / 10))}
           </span>
@@ -440,8 +440,11 @@
     line-height: var(--leading-caption);
   }
 
+  /* The name is cut at its own end (dir="auto") and stays at the start of the row. */
   .member-name {
+    justify-self: start;
     min-inline-size: 0;
+    max-inline-size: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
