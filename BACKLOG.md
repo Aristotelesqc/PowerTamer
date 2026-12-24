@@ -24,11 +24,11 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 
 | Priority | Open issues |
 | --- | ---: |
-| [p0](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap0) | 15 |
-| [p1](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap1) | 47 |
-| [p2](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap2) | 21 |
-| [p3](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap3) | 9 |
-| none | 147 |
+| [p0](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap0) | 17 |
+| [p1](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap1) | 49 |
+| [p2](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap2) | 24 |
+| [p3](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap3) | 11 |
+| none | 138 |
 
 ## Workstreams
 
@@ -41,9 +41,9 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol · backlog · p0
   - [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide · backlog · p1
   - [#151](https://github.com/Aristotelesqc/PowerTamer/issues/151) Third-party licenses, THIRD\_PARTY\_NOTICES.md, release SBOM, and integration license review · backlog · p1
-  - [#529](https://github.com/Aristotelesqc/PowerTamer/issues/529) CI: build and test the core and the window as a stable build · backlog · no priority
-  - [#530](https://github.com/Aristotelesqc/PowerTamer/issues/530) Bring docs/spec.md up to date with ADRs 0013, 0015 and 0016 · backlog · no priority
-  - [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work · backlog · no priority
+  - [#529](https://github.com/Aristotelesqc/PowerTamer/issues/529) CI: build and test the core and the window as a stable build · backlog · p1
+  - [#530](https://github.com/Aristotelesqc/PowerTamer/issues/530) Bring docs/spec.md up to date with ADRs 0013, 0015 and 0016 · backlog · p1
+  - [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work · backlog · p3
 
 - [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) Core process · in-progress · p0 · 6/20 sub-issues closed
   - [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14) Tray icon and native menu · in-progress · p0
@@ -58,16 +58,16 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#135](https://github.com/Aristotelesqc/PowerTamer/issues/135) Observation mode: record what PowerTamer would do without applying it · backlog · p1
   - [#137](https://github.com/Aristotelesqc/PowerTamer/issues/137) Invariant property tests and pipe protocol fuzzing · backlog · p1
   - [#76](https://github.com/Aristotelesqc/PowerTamer/issues/76) Keep-awake schedules: awake on a timetable, Windows sleep otherwise · backlog · p2
+  - [#527](https://github.com/Aristotelesqc/PowerTamer/issues/527) Report over the pipe that another Windows session holds the console · backlog · p2
   - [#513](https://github.com/Aristotelesqc/PowerTamer/issues/513) Tray menu: support one level of submenu · backlog · no priority
-  - [#527](https://github.com/Aristotelesqc/PowerTamer/issues/527) Report over the pipe that another Windows session holds the console · backlog · no priority
 
 - [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) Monitors module · in-progress · p0 · 3/9 sub-issues closed
   - [#17](https://github.com/Aristotelesqc/PowerTamer/issues/17) DDC/CI power control by hardware ID · in-progress · p0
   - [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) · in-progress · no priority
   - [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294) Screens that stay on while the session is locked: show who prevents it, report on return, optional enforcement · backlog · p0
+  - [#523](https://github.com/Aristotelesqc/PowerTamer/issues/523) Monitor protection stays off after a Remote Desktop connection or a user switch · backlog · p0
+  - [#526](https://github.com/Aristotelesqc/PowerTamer/issues/526) Restore and uninstall report "verified" after the monitor journal was unreadable · backlog · p0
   - [#262](https://github.com/Aristotelesqc/PowerTamer/issues/262) Partial monitor enumeration is reported as a complete snapshot · backlog · no priority
-  - [#523](https://github.com/Aristotelesqc/PowerTamer/issues/523) Monitor protection stays off after a Remote Desktop connection or a user switch · backlog · no priority
-  - [#526](https://github.com/Aristotelesqc/PowerTamer/issues/526) Restore and uninstall report "verified" after the monitor journal was unreadable · backlog · no priority
 
 - [#20](https://github.com/Aristotelesqc/PowerTamer/issues/20) CPU drowsy profile · backlog · p1 · 0/2 sub-issues closed
   - [#21](https://github.com/Aristotelesqc/PowerTamer/issues/21) PowerTamer power scheme for the Drowsy tier (ADR 0016 §7) · backlog · p1
@@ -192,10 +192,10 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
 - [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) Isolated mock core and tray instance for parallel UI debugging · in-progress · p1 · 0/6 sub-issues closed
   - [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297) Build Manager: standalone pt-build CLI, \[profile.preview\], and sealed multi-key cache · in-progress · no priority
   - [#449](https://github.com/Aristotelesqc/PowerTamer/issues/449) Installed mock cores take no update.lock and mocks can launch during an install · in-progress · no priority
+  - [#528](https://github.com/Aristotelesqc/PowerTamer/issues/528) Mock core: keep-awake from the tray does nothing, and the paused icon is wrong · backlog · p3
   - [#298](https://github.com/Aristotelesqc/PowerTamer/issues/298) Developer Preview Manager: multi-source discovery catalog and isolated preview launcher · backlog · no priority
   - [#299](https://github.com/Aristotelesqc/PowerTamer/issues/299) Developer Preview Manager: in-app on-demand compilation, approval gate, and progress UI · backlog · no priority
   - [#515](https://github.com/Aristotelesqc/PowerTamer/issues/515) Mock launcher in the settings window (ADR 0028) · backlog · no priority
-  - [#528](https://github.com/Aristotelesqc/PowerTamer/issues/528) Mock core: keep-awake from the tray does nothing, and the paused icon is wrong · backlog · no priority
 
 - [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) RenderRail: consolidate the UI component library and build an extractable, project-agnostic graphical development harness · backlog · p1 · 15/31 sub-issues closed
   - [#213](https://github.com/Aristotelesqc/PowerTamer/issues/213) Stop validation feedback from shifting the Tiers custom-limits editor · blocked · p1
@@ -227,8 +227,8 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
 - [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) Monitors module, phase 2 · backlog · p1 · 0/4 sub-issues closed
   - [#19](https://github.com/Aristotelesqc/PowerTamer/issues/19) Per-monitor timeouts · backlog · p1
   - [#80](https://github.com/Aristotelesqc/PowerTamer/issues/80) USB devices on a monitor's hub: per-monitor off mode (Windows Hello webcam, keyboards, mice) · backlog · p1
-  - [#524](https://github.com/Aristotelesqc/PowerTamer/issues/524) Monitors page: move monitors in the Windows layout (ADR 0030) · backlog · no priority
-  - [#525](https://github.com/Aristotelesqc/PowerTamer/issues/525) Monitors: wake a protected monitor at the lock screen before Windows turns the displays off · backlog · no priority
+  - [#524](https://github.com/Aristotelesqc/PowerTamer/issues/524) Monitors page: move monitors in the Windows layout (ADR 0030) · backlog · p2
+  - [#525](https://github.com/Aristotelesqc/PowerTamer/issues/525) Monitors: wake a protected monitor at the lock screen before Windows turns the displays off · backlog · p2
 
 - [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core · backlog · no priority · 0/21 sub-issues closed
   - [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command · review · no priority
@@ -299,6 +299,8 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#471](https://github.com/Aristotelesqc/PowerTamer/issues/471) ADR 0040: telemetry subscriptions next to a connection's other topics (extends ADR 0006 and ADR 0037) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) | verified | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
 | [#12](https://github.com/Aristotelesqc/PowerTamer/issues/12) Keep-awake with readable reasons | backlog | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
+| [#523](https://github.com/Aristotelesqc/PowerTamer/issues/523) Monitor protection stays off after a Remote Desktop connection or a user switch | backlog | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | bug |
+| [#526](https://github.com/Aristotelesqc/PowerTamer/issues/526) Restore and uninstall report "verified" after the monitor journal was unreadable | backlog | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | bug |
 | [#13](https://github.com/Aristotelesqc/PowerTamer/issues/13) Tier engine (event-driven) | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#24](https://github.com/Aristotelesqc/PowerTamer/issues/24) Elevated helper through a scheduled task | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#38](https://github.com/Aristotelesqc/PowerTamer/issues/38) Versioned settings storage and module lifecycle | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
@@ -321,8 +323,12 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#175](https://github.com/Aristotelesqc/PowerTamer/issues/175) Optional alert rules on measured state | backlog | p2 | — | — | enhancement |
 | [#185](https://github.com/Aristotelesqc/PowerTamer/issues/185) Reduce repeated lines in core.log | backlog | p2 | [#49](https://github.com/Aristotelesqc/PowerTamer/issues/49) | — | enhancement |
 | [#206](https://github.com/Aristotelesqc/PowerTamer/issues/206) Tray menu: composition rendering with the XAML menu look | backlog | p2 | [#170](https://github.com/Aristotelesqc/PowerTamer/issues/170) | — | enhancement |
+| [#524](https://github.com/Aristotelesqc/PowerTamer/issues/524) Monitors page: move monitors in the Windows layout (ADR 0030) | backlog | p2 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | enhancement |
+| [#525](https://github.com/Aristotelesqc/PowerTamer/issues/525) Monitors: wake a protected monitor at the lock screen before Windows turns the displays off | backlog | p2 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | — |
+| [#527](https://github.com/Aristotelesqc/PowerTamer/issues/527) Report over the pipe that another Windows session holds the console | backlog | p2 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | bug |
 | [#65](https://github.com/Aristotelesqc/PowerTamer/issues/65) Startup audit: inventory, measured cost and reversible disable | backlog | p3 | — | — | — |
 | [#176](https://github.com/Aristotelesqc/PowerTamer/issues/176) Android companion app for push notifications | backlog | p3 | — | — | enhancement |
+| [#528](https://github.com/Aristotelesqc/PowerTamer/issues/528) Mock core: keep-awake from the tray does nothing, and the paused icon is wrong | backlog | p3 | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | bug |
 | [#280](https://github.com/Aristotelesqc/PowerTamer/issues/280) Tray: minimal flyout on single click, full app on double click or button | backlog | — | — | — | — |
 | [#296](https://github.com/Aristotelesqc/PowerTamer/issues/296) Monitors: per-code VCP probes, write qualification, and general DDC/CI controls | backlog | — | — | — | — |
 | [#298](https://github.com/Aristotelesqc/PowerTamer/issues/298) Developer Preview Manager: multi-source discovery catalog and isolated preview launcher | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
@@ -409,12 +415,6 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#514](https://github.com/Aristotelesqc/PowerTamer/issues/514) Automatic update mode downloads but never installs | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | — |
 | [#515](https://github.com/Aristotelesqc/PowerTamer/issues/515) Mock launcher in the settings window (ADR 0028) | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
 | [#516](https://github.com/Aristotelesqc/PowerTamer/issues/516) Build identity: finish what ADR 0009 describes | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | — |
-| [#523](https://github.com/Aristotelesqc/PowerTamer/issues/523) Monitor protection stays off after a Remote Desktop connection or a user switch | backlog | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | bug |
-| [#524](https://github.com/Aristotelesqc/PowerTamer/issues/524) Monitors page: move monitors in the Windows layout (ADR 0030) | backlog | — | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | enhancement |
-| [#525](https://github.com/Aristotelesqc/PowerTamer/issues/525) Monitors: wake a protected monitor at the lock screen before Windows turns the displays off | backlog | — | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | — |
-| [#526](https://github.com/Aristotelesqc/PowerTamer/issues/526) Restore and uninstall report "verified" after the monitor journal was unreadable | backlog | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | bug |
-| [#527](https://github.com/Aristotelesqc/PowerTamer/issues/527) Report over the pipe that another Windows session holds the console | backlog | — | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | bug |
-| [#528](https://github.com/Aristotelesqc/PowerTamer/issues/528) Mock core: keep-awake from the tray does nothing, and the paused icon is wrong | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | bug |
 | [#536](https://github.com/Aristotelesqc/PowerTamer/issues/536) Monitors: setting to hold back the Off at lock while an application asks to keep the screen on | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | enhancement |
 | [#539](https://github.com/Aristotelesqc/PowerTamer/issues/539) Flaky Windows test: closing the window UI expects an unchanged foreground window | backlog | — | — | — | bug |
 
@@ -432,12 +432,16 @@ Label [area:monitors](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#109](https://github.com/Aristotelesqc/PowerTamer/issues/109) Validate connector-scoped monitor recovery after deep sleep on the reference PC | ready | p0 | — | — | — |
 | [#294](https://github.com/Aristotelesqc/PowerTamer/issues/294) Screens that stay on while the session is locked: show who prevents it, report on return, optional enforcement | backlog | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
+| [#523](https://github.com/Aristotelesqc/PowerTamer/issues/523) Monitor protection stays off after a Remote Desktop connection or a user switch | backlog | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | bug |
+| [#526](https://github.com/Aristotelesqc/PowerTamer/issues/526) Restore and uninstall report "verified" after the monitor journal was unreadable | backlog | p0 | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | bug |
 | [#19](https://github.com/Aristotelesqc/PowerTamer/issues/19) Per-monitor timeouts | backlog | p1 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | — |
 | [#80](https://github.com/Aristotelesqc/PowerTamer/issues/80) USB devices on a monitor's hub: per-monitor off mode (Windows Hello webcam, keyboards, mice) | backlog | p1 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | — |
 | [#178](https://github.com/Aristotelesqc/PowerTamer/issues/178) Learn per-monitor Off behavior and propose a safer command | backlog | p1 | — | — | enhancement |
 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) Monitors module, phase 2 | backlog | p1 | — | — | — |
 | [#26](https://github.com/Aristotelesqc/PowerTamer/issues/26) Lower the refresh rate in Away and Drowsy | backlog | p2 | [#23](https://github.com/Aristotelesqc/PowerTamer/issues/23) | — | — |
 | [#75](https://github.com/Aristotelesqc/PowerTamer/issues/75) Remote streaming with the monitors off (Sunshine, Apollo, Parsec) | backlog | p2 | — | — | — |
+| [#524](https://github.com/Aristotelesqc/PowerTamer/issues/524) Monitors page: move monitors in the Windows layout (ADR 0030) | backlog | p2 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | enhancement |
+| [#525](https://github.com/Aristotelesqc/PowerTamer/issues/525) Monitors: wake a protected monitor at the lock screen before Windows turns the displays off | backlog | p2 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | — |
 | [#262](https://github.com/Aristotelesqc/PowerTamer/issues/262) Partial monitor enumeration is reported as a complete snapshot | backlog | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | bug |
 | [#296](https://github.com/Aristotelesqc/PowerTamer/issues/296) Monitors: per-code VCP probes, write qualification, and general DDC/CI controls | backlog | — | — | — | — |
 | [#424](https://github.com/Aristotelesqc/PowerTamer/issues/424) Monitors: staged screen-off with Soft-Blank and window position restore | backlog | — | — | — | — |
@@ -447,10 +451,6 @@ Label [area:monitors](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#465](https://github.com/Aristotelesqc/PowerTamer/issues/465) Monitors page: protection state, mode and override for the selected monitor | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#466](https://github.com/Aristotelesqc/PowerTamer/issues/466) pwrtmr: monitor commands (list, opt-in, mode, override, reset learning) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#467](https://github.com/Aristotelesqc/PowerTamer/issues/467) Monitors page: guided Off and wake test (ADR 0011 §3) | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
-| [#523](https://github.com/Aristotelesqc/PowerTamer/issues/523) Monitor protection stays off after a Remote Desktop connection or a user switch | backlog | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | bug |
-| [#524](https://github.com/Aristotelesqc/PowerTamer/issues/524) Monitors page: move monitors in the Windows layout (ADR 0030) | backlog | — | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | enhancement |
-| [#525](https://github.com/Aristotelesqc/PowerTamer/issues/525) Monitors: wake a protected monitor at the lock screen before Windows turns the displays off | backlog | — | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | — |
-| [#526](https://github.com/Aristotelesqc/PowerTamer/issues/526) Restore and uninstall report "verified" after the monitor journal was unreadable | backlog | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | bug |
 | [#536](https://github.com/Aristotelesqc/PowerTamer/issues/536) Monitors: setting to hold back the Off at lock while an application asks to keep the screen on | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | enhancement |
 
 ## Area: cpu
@@ -542,6 +542,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#60](https://github.com/Aristotelesqc/PowerTamer/issues/60) Advanced developer diagnostics, Windows event tracing and decision replay | backlog | p2 | — | — | — |
 | [#69](https://github.com/Aristotelesqc/PowerTamer/issues/69) Optional permanent load widget | backlog | p2 | — | — | — |
 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) Fans and sensors (optional module) | backlog | p2 | — | — | — |
+| [#524](https://github.com/Aristotelesqc/PowerTamer/issues/524) Monitors page: move monitors in the Windows layout (ADR 0030) | backlog | p2 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | enhancement |
 | [#65](https://github.com/Aristotelesqc/PowerTamer/issues/65) Startup audit: inventory, measured cost and reversible disable | backlog | p3 | — | — | — |
 | [#86](https://github.com/Aristotelesqc/PowerTamer/issues/86) Explore a front-view cube for the app icon | backlog | p3 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#258](https://github.com/Aristotelesqc/PowerTamer/issues/258) RenderRail: evaluate Vision-as-a-Tool and hybrid perceptual inspection | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
@@ -606,7 +607,6 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#513](https://github.com/Aristotelesqc/PowerTamer/issues/513) Tray menu: support one level of submenu | backlog | — | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | enhancement |
 | [#515](https://github.com/Aristotelesqc/PowerTamer/issues/515) Mock launcher in the settings window (ADR 0028) | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
 | [#516](https://github.com/Aristotelesqc/PowerTamer/issues/516) Build identity: finish what ADR 0009 describes | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | — |
-| [#524](https://github.com/Aristotelesqc/PowerTamer/issues/524) Monitors page: move monitors in the Windows layout (ADR 0030) | backlog | — | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | enhancement |
 | [#537](https://github.com/Aristotelesqc/PowerTamer/issues/537) Icons: one shared, inspectable icon component instead of copied drawings (ADR 0002, ADR 0017) | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | [#541](https://github.com/Aristotelesqc/PowerTamer/pull/541) (draft) | enhancement |
 
 ## Area: platform
@@ -634,6 +634,7 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#151](https://github.com/Aristotelesqc/PowerTamer/issues/151) Third-party licenses, THIRD\_PARTY\_NOTICES.md, release SBOM, and integration license review | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) RenderRail: consolidate the UI component library and build an extractable, project-agnostic graphical development harness | backlog | p1 | — | [#541](https://github.com/Aristotelesqc/PowerTamer/pull/541) (draft) | enhancement |
 | [#240](https://github.com/Aristotelesqc/PowerTamer/issues/240) Implement generalized persistent mutation ownership and recovery (ADR 0016) | backlog | p1 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) | — | — |
+| [#529](https://github.com/Aristotelesqc/PowerTamer/issues/529) CI: build and test the core and the window as a stable build | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#60](https://github.com/Aristotelesqc/PowerTamer/issues/60) Advanced developer diagnostics, Windows event tracing and decision replay | backlog | p2 | — | — | — |
 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) Fans and sensors (optional module) | backlog | p2 | — | — | — |
 | [#122](https://github.com/Aristotelesqc/PowerTamer/issues/122) Fan Control backend: generated configurations switched with -c | backlog | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | — | — |
@@ -641,6 +642,7 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#125](https://github.com/Aristotelesqc/PowerTamer/issues/125) Prototype: LibreHardwareMonitor compiled with NativeAOT and called from Rust | backlog | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | — | — |
 | [#126](https://github.com/Aristotelesqc/PowerTamer/issues/126) PawnIO driver fetched and installed on fan-module activation | backlog | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | — | — |
 | [#152](https://github.com/Aristotelesqc/PowerTamer/issues/152) Reproducible hardware and performance validation guide | backlog | p2 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) | — | — |
+| [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work | backlog | p3 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#258](https://github.com/Aristotelesqc/PowerTamer/issues/258) RenderRail: evaluate Vision-as-a-Tool and hybrid perceptual inspection | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#300](https://github.com/Aristotelesqc/PowerTamer/issues/300) Installation Manager: permanent dual-mode install.ps1 and explicit local-to-official transition | backlog | — | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | — | — |
 | [#331](https://github.com/Aristotelesqc/PowerTamer/issues/331) RenderRail: shared typed operations for the workbench and a local CLI | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
@@ -657,8 +659,6 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#487](https://github.com/Aristotelesqc/PowerTamer/issues/487) Installer in English and French | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#493](https://github.com/Aristotelesqc/PowerTamer/issues/493) Report translation coverage and document how to add a language | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
 | [#507](https://github.com/Aristotelesqc/PowerTamer/issues/507) Small follow-ups from the reviews of the language foundations (\#494 to \#497) | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
-| [#529](https://github.com/Aristotelesqc/PowerTamer/issues/529) CI: build and test the core and the window as a stable build | backlog | — | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
-| [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work | backlog | — | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 
 ## Area: docs
 
@@ -679,10 +679,12 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#150](https://github.com/Aristotelesqc/PowerTamer/issues/150) Derived precedence and ownership guide with fixture references | backlog | p1 | [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59) | — | — |
 | [#151](https://github.com/Aristotelesqc/PowerTamer/issues/151) Third-party licenses, THIRD\_PARTY\_NOTICES.md, release SBOM, and integration license review | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
+| [#530](https://github.com/Aristotelesqc/PowerTamer/issues/530) Bring docs/spec.md up to date with ADRs 0013, 0015 and 0016 | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | documentation |
 | [#152](https://github.com/Aristotelesqc/PowerTamer/issues/152) Reproducible hardware and performance validation guide | backlog | p2 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) | — | — |
 | [#41](https://github.com/Aristotelesqc/PowerTamer/issues/41) Research optional CPU hardware tuning backend | backlog | p3 | [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43) | — | — |
 | [#42](https://github.com/Aristotelesqc/PowerTamer/issues/42) Research optional GPU voltage/frequency tuning backend | backlog | p3 | [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43) | — | — |
 | [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408) Research automated tuning characterization and stability evidence | backlog | p3 | — | — | — |
+| [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work | backlog | p3 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core | backlog | — | — | — | enhancement |
 | [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset, release and action commands with a generated reference | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#358](https://github.com/Aristotelesqc/PowerTamer/issues/358) CLI: move the offline commands of powertamer.exe behind pwrtmr | backlog | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
@@ -690,8 +692,6 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#485](https://github.com/Aristotelesqc/PowerTamer/issues/485) ADR 0043: any script and direction, and translations that may lag behind English | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | documentation |
 | [#493](https://github.com/Aristotelesqc/PowerTamer/issues/493) Report translation coverage and document how to add a language | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
 | [#507](https://github.com/Aristotelesqc/PowerTamer/issues/507) Small follow-ups from the reviews of the language foundations (\#494 to \#497) | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
-| [#530](https://github.com/Aristotelesqc/PowerTamer/issues/530) Bring docs/spec.md up to date with ADRs 0013, 0015 and 0016 | backlog | — | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | documentation |
-| [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work | backlog | — | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 
 ## Area: governance
 
@@ -705,7 +705,7 @@ Label [area:governance](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%
 | [#191](https://github.com/Aristotelesqc/PowerTamer/issues/191) Activate dev before the first public release and decouple development from release numbering | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#151](https://github.com/Aristotelesqc/PowerTamer/issues/151) Third-party licenses, THIRD\_PARTY\_NOTICES.md, release SBOM, and integration license review | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
-| [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work | backlog | — | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
+| [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work | backlog | p3 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 
 ## Area: none
 
