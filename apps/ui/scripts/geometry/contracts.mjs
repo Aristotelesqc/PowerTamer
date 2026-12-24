@@ -110,6 +110,10 @@ export const CONTRACTS = [
     options: { known: [] }, tags: ['languages', 'layout', 'harness'],
   },
   {
+    name: 'script-fonts', host: 'script-fonts.contract.playwright.js', url: 'harness/primitives.html?lang=en',
+    tags: ['languages'],
+  },
+  {
     name: 'language-fixture', host: 'language-fixture.playwright.js', url: 'scripts/fixtures/languages.html',
     selfTest: true, tags: ['languages', 'harness'],
   },
