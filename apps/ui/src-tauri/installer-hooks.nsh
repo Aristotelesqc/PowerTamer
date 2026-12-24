@@ -12,8 +12,8 @@
 ;    person closes its window.
 ;
 ; A refusal changes no file and ends with code 2. The uninstaller never ends a core by force: without
-; a next core, a monitor could stay off. This departs from ADR 0035 §5 until the uninstaller restores
-; monitors itself (#56, #526).
+; a next core, a monitor could stay off. The rest of ADR 0035 §§5 and 13 for the uninstaller is not
+; implemented yet: it comes with the restoration of monitors at uninstall (#56, #526).
 ; `logs\installer.log` keeps which step ended the core.
 
 !include LogicLib.nsh
@@ -31,6 +31,7 @@ Var PtCore        ; Handle of the core process that ran at the start, or 0.
 Var PtCoreSeen    ; 1 when a core ran at the start.
 Var PtCoreStopped ; 1 when these hooks stopped a core that must run again.
 Var PtForced      ; 1 when the core was ended by force.
+Var PtRestored    ; 0 when a core stopped without confirming that its monitors are on again.
 Var PtLock        ; Handle of `update.lock` while it is held, or 0.
 Var PtCode        ; Exit code of the last `pwrtmr`.
 Var PtReply       ; Its line of output.
@@ -250,14 +251,33 @@ Function ${UN}PtTryLock
   Exch $0
 FunctionEnd
 
+; Pushes 1 when a core of this session runs. It has its mutex from start to end, but its window later.
+Function ${UN}PtCoreRuns
+  Push $0
+  System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\PowerTamer.Core") p .r0' ; SYNCHRONIZE
+  ${If} $0 P<> 0
+    System::Call 'kernel32::CloseHandle(p r0)'
+    StrCpy $0 1
+  ${Else}
+    System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
+    ${If} $0 P<> 0
+      StrCpy $0 1
+    ${Else}
+      StrCpy $0 0
+    ${EndIf}
+  ${EndIf}
+  Exch $0
+FunctionEnd
+
 ; Gives back 1 once no core is left: no core window in this session, and the process seen at the start
 ; has ended.
 Function ${UN}PtCoreEnded
   Push $0
   Push $1
   StrCpy $1 1
-  System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
-  ${If} $0 P<> 0
+  Call ${UN}PtCoreRuns
+  Pop $0
+  ${If} $0 = 1
     StrCpy $1 0
   ${ElseIf} $PtCore P<> 0
     StrCpy $0 $PtCore
@@ -365,18 +385,21 @@ Function ${UN}PtQuit
   Pop $0
 FunctionEnd
 
-; Notes the core that has a window now, to know later when its process has ended.
+; Notes the core that runs now, and once it has a window, its process, to know later when it has ended.
 Function ${UN}PtSeeCore
   Push $0
   Push $1
+  Call ${UN}PtCoreRuns
+  Pop $0
+  ${If} $0 = 1
+    StrCpy $PtCoreSeen 1
+  ${EndIf}
   System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
   ${If} $0 P<> 0
-    StrCpy $PtCoreSeen 1
-    ${If} $PtCore P= 0
-      System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r1)'
-      System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r1) p .r1' ; SYNCHRONIZE
-      StrCpy $PtCore $1
-    ${EndIf}
+  ${AndIf} $PtCore P= 0
+    System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r1)'
+    System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r1) p .r1' ; SYNCHRONIZE
+    StrCpy $PtCore $1
   ${EndIf}
   Pop $1
   Pop $0
@@ -420,12 +443,12 @@ Function ${UN}PtStopCore
       !insertmacro PtStartsWith $0 $PtReply "status=timeout stage="
       ${If} $0 = 1
         ; Without a stage, pwrtmr could not even ask whether a core runs.
-        StrCpy $PtCoreSeen 1
         StrCpy $3 $PtReply "" 21
       ${EndIf}
       ; Only a core that has started to stop and is stuck skips WM_CLOSE.
       ${If} $3 == "restoring"
       ${OrIf} $3 == "exiting"
+        StrCpy $PtCoreSeen 1
         StrCpy $2 "end"
       ${EndIf}
     ${EndIf}
@@ -438,15 +461,26 @@ Function ${UN}PtStopCore
   Pop $0
   ${If} $3 != ""
   ${AndIf} $PtCore P= 0
-    ; This core has no window to close or to watch.
-    StrCpy $0 0
-    StrCpy $2 "end"
+    ${If} $PtCoreSeen = 1
+      ; This core has no window to close or to watch.
+      StrCpy $0 0
+      StrCpy $2 "end"
+    ${ElseIf} $PtMayForce = 1
+      ; No core runs. pwrtmr asks through a powertamer.exe that it starts, and that one is stuck.
+      Push "programs"
+      Call ${UN}PtScan
+      Pop $1
+      Push "no core runs, programs ended: $1 ($PtReply)"
+      Call ${UN}PtLog
+    ${EndIf}
   ${EndIf}
   ${If} $0 = 0
   ${AndIf} $2 != "end"
     StrCpy $1 "WM_CLOSE"
     System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
-    System::Call 'user32::PostMessageW(p r0, i 0x10, p 0, p 0)'
+    ${If} $0 P<> 0
+      System::Call 'user32::PostMessageW(p r0, i 0x10, p 0, p 0)'
+    ${EndIf}
     Push 60
     Call ${UN}PtWaitCore
     Pop $0
@@ -481,6 +515,10 @@ Function ${UN}PtStopCore
     StrCpy $PtCoreStopped 1
     Push "core stopped by: $1 ($PtReply)"
     Call ${UN}PtLog
+    !insertmacro PtStartsWith $PtRestored $PtReply "status=stopped restoration=complete"
+    ${If} $PtRestored = 0
+      !insertmacro PtStartsWith $PtRestored $PtReply "status=stopped restoration=none_owned"
+    ${EndIf}
   ${EndIf}
   Pop $3
   Pop $2
@@ -500,6 +538,7 @@ Function ${UN}PtWaitFile
       StrCpy $0 1
       ${Break}
     ${EndIf}
+    SetFileAttributes "$0" NORMAL ; NSIS replaces a read-only file too.
     ClearErrors
     FileOpen $2 "$0" a
     ${IfNot} ${Errors}
@@ -607,6 +646,7 @@ Function ${UN}PtPrepare
   Push $0
   StrCpy $PtCoreStopped 0
   StrCpy $PtForced 0
+  StrCpy $PtRestored 1
   StrCpy $PtLock 0
   StrCpy $PtCode ""
   StrCpy $PtReply ""
@@ -686,7 +726,8 @@ FunctionEnd
   StrCpy $PtMayForce 1
   Call PtPrepare
   ${If} $PtCoreAtOpen = 1
-    ; The person chose to uninstall first, and the uninstaller stopped the core.
+  ${AndIf} $UninstallExitCode == 0
+    ; Tauri ran the uninstaller first, and it stopped the core. The variable is empty when it did not.
     StrCpy $PtCoreStopped 1
   ${EndIf}
   ; A pwrtmr can still start between this check and the copy. A silent install would then skip its
@@ -719,9 +760,7 @@ FunctionEnd
 !macro NSIS_HOOK_POSTUNINSTALL
   StrCpy $PtCoreStopped 0
   Call un.PtRestart
-  ; 3 = the core could not check its monitors, 4 = it could not restore them all.
-  ${If} $PtCode == 3
-  ${OrIf} $PtCode == 4
+  ${If} $PtRestored = 0
     Call un.PtInteractive
     Pop $0
     ${If} $0 = 1

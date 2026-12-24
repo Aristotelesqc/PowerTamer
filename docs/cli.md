@@ -14,7 +14,8 @@ PowerTamer runs from the same folder in another Windows session. Then it stops t
 1. `pwrtmr quit --require-clean`;
 2. `pwrtmr quit`, only when the core answered that the stop would not be clean;
 3. a window message, when `pwrtmr` is missing, does not work or gets no connection;
-4. ending the core and the settings window of this folder and this session, when the core is stuck.
+4. ending the core and the settings window of this folder and this session, when the core is stuck or
+   has no window.
 
 It then waits up to 5 seconds for the installed `pwrtmr` to finish and ends the commands that still run
 in this session, and it keeps `update.lock` until the files are in place. If it stopped a core, it

@@ -2,6 +2,7 @@
 //
 // <seconds>      runs that long, then ends with code 7.
 // lock           holds update.lock as a running program does, and never ends.
+// hidden         the same, with the mutex of a core that has no window yet.
 // core           the same, with the window of a core that never answers.
 // anything else  answers as pwrtmr: takes the next line of stand-in.txt beside this program, written
 //                "<exit code> <text>", or "real" to pass the call to the pwrtmr.exe of the folder
@@ -48,11 +49,12 @@ static class StandIn
             Thread.Sleep(seconds * 1000);
             return 7;
         }
-        if (first == "lock" || first == "core")
+        if (first == "lock" || first == "hidden" || first == "core")
         {
             string data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             var held = new FileStream(Path.Combine(data, @"PowerTamer\updates\update.lock"),
                 FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+            Mutex mutex = first == "hidden" ? new Mutex(false, @"Local\PowerTamer.Core") : null;
             if (first == "core")
             {
                 var windowClass = new WindowClass { proc = Proc, name = "PowerTamerCoreWindow" };
@@ -63,6 +65,7 @@ static class StandIn
             // Messages are never read, so WM_CLOSE changes nothing.
             Thread.Sleep(Timeout.Infinite);
             GC.KeepAlive(held);
+            GC.KeepAlive(mutex);
         }
 
         string folder = AppDomain.CurrentDomain.BaseDirectory;

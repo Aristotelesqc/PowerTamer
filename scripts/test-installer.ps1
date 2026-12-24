@@ -113,6 +113,11 @@ function Assert-Log([string]$Expected) {
     if ($line -cnotlike "*core stopped by: $Expected (*") { throw "Unexpected end of the core: $line" }
 }
 
+function Assert-Refused([string]$Reason) {
+    $line = @(Get-Log | Where-Object { $_ -notlike '*core started again*' })[-1]
+    if ($line -cnotlike "*Z refused: $Reason") { throw "Not the expected refusal: $line" }
+}
+
 # Puts the stand-in in place of pwrtmr, with the answers it gives, one for each call. For the answer
 # "real", it calls a true pwrtmr beside the core, where pwrtmr also works.
 function Set-Answers([string[]]$Answers) {
@@ -225,6 +230,7 @@ $mine = Start-Program $client @('600')
 Install 2
 $null = Get-Calls
 if (-not $mine.HasExited -or $mine.ExitCode -ne 1) { throw 'The installer did not end the command of its own session.' }
+Assert-Refused 'pwrtmr.exe is in use'
 if ($service.HasExited) { throw 'The installer ended a pwrtmr of another session.' }
 if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
 Stop-Elsewhere $service
@@ -241,6 +247,7 @@ try {
 } finally {
     $held.Close()
 }
+Assert-Refused 'pwrtmr.exe is in use'
 if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
 Assert-Restarted $first
 $first = Get-Core
@@ -252,6 +259,7 @@ try {
 } finally {
     $held.Close()
 }
+Assert-Refused 'powertamer.exe is in use'
 if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
 Assert-Restarted $first
 $first = Get-Core
@@ -284,6 +292,7 @@ try {
 } finally {
     $lock.Close()
 }
+Assert-Refused 'an update or another installer holds update.lock'
 if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
 if (Test-Path -LiteralPath (Join-Path (Split-Path $client) 'stand-in.log')) { throw 'The installer called pwrtmr first.' }
 
@@ -294,6 +303,7 @@ Copy-Item -LiteralPath $standIn -Destination $window -Force
 $service = Start-Elsewhere $window
 $first = Start-Core
 Install 2
+Assert-Refused 'PowerTamer runs in another session'
 if ($service.HasExited) { throw 'The installer ended a program of another session.' }
 if ($first.HasExited) { throw 'The refused install stopped the core.' }
 Stop-Elsewhere $service
@@ -314,11 +324,13 @@ Write-Host '11. Any other refusal of the core stops the install, and the core st
 $first = Get-Core
 Set-Answers '5 status=refused reason=update_in_progress'
 Install 2
+Assert-Refused 'status=refused reason=update_in_progress'
 if (@(Get-Calls).Count -ne 1) { throw 'The installer asked again.' }
 if ($first.HasExited) { throw 'The refused install stopped the core.' }
 
 Write-Host '12. When pwrtmr is missing or gives no useful answer, the installer closes the window of the core.'
-foreach ($answer in '1 status=error reason=os_error', '12 status=timeout reason=timeout', '') {
+foreach ($answer in '1 status=error reason=os_error', '12 status=timeout reason=timeout',
+    '12 status=timeout stage=connecting', '') {
     if ($answer) { Set-Answers $answer } else { Remove-Item -LiteralPath (Split-Path $client) -Recurse }
     Install 0
     if ($answer) { $null = Get-Calls }
@@ -331,7 +343,7 @@ Stop-Core
 
 Write-Host '13. A core that is stuck is ended last, and the new one runs.'
 # The last one has no window yet.
-foreach ($case in @('core', 'restoring'), @('core', 'connecting'), @('lock', 'connecting')) {
+foreach ($case in @('core', 'restoring'), @('core', 'connecting'), @('hidden', 'connecting')) {
     Copy-Item -LiteralPath $standIn -Destination $core -Force
     $stuck = Start-Program $core @($case[0])
     Start-Sleep -Seconds 2
@@ -353,16 +365,29 @@ Install 0
 if (-not $left.HasExited -or $left.ExitCode -ne 1) { throw 'The installer did not end the program that kept the lock.' }
 if (Get-Core) { throw 'The installer started a core that did not run before.' }
 Assert-Installed
+# The same for a powertamer.exe that pwrtmr started to ask its question, and that is stuck.
+Copy-Item -LiteralPath $standIn -Destination $core -Force
+$left = Start-Program $core @('lock')
+Start-Sleep -Seconds 2
+Set-Answers '12 status=timeout stage=connecting'
+Install 0
+$null = Get-Calls
+if (-not $left.HasExited -or $left.ExitCode -ne 1) { throw 'The installer did not end the stuck question.' }
+if (Get-Core) { throw 'The installer started a core that did not run before.' }
+Assert-Installed
 
 Write-Host '15. The uninstaller never ends a core by force, because no other core would come after it.'
 Copy-Item -LiteralPath $standIn -Destination $core -Force
 $stuck = Start-Program $core @('core')
 Start-Sleep -Seconds 2
 Set-Answers '12 status=timeout stage=restoring'
+$before = Get-Marks
 # With the second option it runs in place, so its exit code can be read.
 $process = Start-Program (Join-Path $app 'uninstall.exe') @('/S', "_?=$app")
 if (-not $process.WaitForExit(120000)) { throw 'The uninstaller did not end.' }
 if ($process.ExitCode -ne 2) { throw "The uninstaller ended with $($process.ExitCode), not 2." }
+Assert-Refused 'the core did not stop'
+if ((Get-Marks) -cne $before) { throw 'The refused uninstall changed a program.' }
 $null = Get-Calls
 if ($stuck.HasExited) { throw 'The uninstaller ended the core.' }
 $stuck.Kill()
@@ -370,14 +395,17 @@ $stuck.WaitForExit()
 Install 0
 Assert-Installed
 
-Write-Host '16. The uninstaller stops the core, ends a long command and removes the three programs.'
+Write-Host '16. The uninstaller stops the core, ends a long command and a stuck window, and removes the programs.'
+Copy-Item -LiteralPath $standIn -Destination $window -Force
 $first = Start-Core
 Set-Answers 'real'
 $long = Start-Program $client @('600')
+$left = Start-Program $window @('lock')
 Uninstall
 $null = Get-Calls
 if (-not $first.HasExited -or (Get-Core)) { throw 'The uninstaller left a core running.' }
 if (-not $long.HasExited -or $long.ExitCode -ne 1) { throw 'The uninstaller did not end the long command.' }
+if (-not $left.HasExited -or $left.ExitCode -ne 1) { throw 'The uninstaller did not end the stuck window.' }
 if ($other.HasExited) { throw 'The uninstaller ended a pwrtmr of another folder.' }
 $other.Kill()
 
