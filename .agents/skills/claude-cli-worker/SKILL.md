@@ -10,7 +10,7 @@ report is evidence, not a decision: you own integration, acceptance and the fina
 skill follows [AGENTS.md](../../../AGENTS.md); where they disagree, `AGENTS.md` wins.
 
 Always start the worker through [run_claude.py](scripts/run_claude.py) (Python 3.10+, no
-dependency). A bare `claude -p` can bill an API key without a message and can edit any file.
+dependency). A bare `claude -p` can bill an API key without a message and has no limit per target.
 
 ## 1. Scope and ADR rules
 
@@ -19,15 +19,19 @@ dependency). A bare `claude -p` can bill an API key without a message and can ed
    read the ADR sections themselves with their amendments and supersessions. The digest alone
    authorizes nothing. Distill the non-negotiable `MUST` / `MUST NOT` rules, usually two to four,
    each with its source (`ADR 0012 §3`). If more bear on the task, keep them all or split the task.
-3. For an implementation, create a worktree for this worker alone, and commit nothing else in it:
+3. Create a worktree for this worker alone. The worker reads the files on disk, so a review needs
+   the reviewed commit checked out:
 
    ```text
+   # implementation
    git worktree add ../PowerTamer-worktrees/<topic> -b <type>/<topic> origin/dev
+   # review
+   git worktree add --detach ../PowerTamer-worktrees/<topic> <reviewed commit>
    ```
 
-4. Write the brief in English to `.claude-runs/<topic>.md` in the checkout you launch from, not in
-   the worker's worktree, so that the run records outlive it. Git ignores that directory. Never put
-   credentials, personal data or machine details in a brief.
+4. Write the brief in English, saved as UTF-8, to `.claude-runs/<topic>.md` in the checkout you
+   launch from, not in the worker's worktree, so that the run records outlive it. Git ignores that
+   directory. Never put credentials, personal data or machine details in a brief.
 
 ```text
 TASK: <objective, one or two sentences>
@@ -51,10 +55,10 @@ The launcher adds the root `AGENTS.md`. The worker sees nothing else of your con
 Review (default): reads, searches and runs read-only commands such as `git diff`; edits nothing.
 
 ```text
-python .agents/skills/claude-cli-worker/scripts/run_claude.py --prompt .claude-runs/<topic>.md --out .claude-runs/<topic>-01
+python .agents/skills/claude-cli-worker/scripts/run_claude.py --repo ../PowerTamer-worktrees/<topic> --prompt .claude-runs/<topic>.md --out .claude-runs/<topic>-01
 ```
 
-Implementation: `--repo` is the worktree, and only the targets can be edited.
+Implementation: only the targets can be edited.
 
 ```text
 python .agents/skills/claude-cli-worker/scripts/run_claude.py --repo ../PowerTamer-worktrees/<topic> --mode implement --target crates/<crate>/src/<file>.rs --target crates/<crate>/tests/ --allow-command "cargo test *" --prompt .claude-runs/<topic>.md --out .claude-runs/<topic>-01
@@ -68,15 +72,17 @@ python .agents/skills/claude-cli-worker/scripts/run_claude.py --repo ../PowerTam
   needs it, not to rescue one that drifts. Run it in the background if your host stops long commands.
 - **Model:** `--model opus` by default; `sonnet` or a full ID also work. `run.json` records the ID
   that answered.
-- **Account:** the worker uses the OAuth account signed in on the machine and ignores API keys. If
-  it stops for want of a sign-in, tell the owner, or let the CLI reach its sign-in and the network
-  if your host's sandbox blocks them. Use `--auth api` only when the owner asks for API billing.
+- **Account:** the worker uses the OAuth account signed in on the machine, or the OAuth token in
+  `CLAUDE_CODE_OAUTH_TOKEN` when that is set, and ignores API keys. If it stops for want of a
+  sign-in, tell the owner, or let the CLI reach its sign-in and the network if your host's sandbox
+  blocks them. Use `--auth api` only when the owner asks for API billing.
 - `--dry-run` checks the arguments and prints the command. `--help` lists the rest.
 
 Exit code 0 means that the run finished with a report, HEAD did not move and no file outside the
 targets changed. It says nothing about correctness. On any other result, read `status`, `error`,
 `outOfScope` and `deniedCalls` in `run.json`, then `stderr.log`. Files that git ignores are not
-compared.
+compared, and a command you allowed can hide changes from `git status`. Do not paste raw run
+records on GitHub: they hold local paths and whatever the service answered.
 
 ## 3. Diff gate
 
@@ -92,5 +98,5 @@ Never accept the result on the report alone.
    corrected brief. Name the cause first. After a second failure, stop and report. Never clean up
    with `git checkout -- .`: it keeps new files and erases uncommitted work that may not be yours.
 5. Commit, push and post yourself, under the [pull request rules](../../../AGENTS.md#pull-requests).
-   State the model, the commit examined and what stays unverified. The worker's author role does
+   State the model, the commit examined and what stays unverified. Remove a review worktree when you are done. The worker's author role does
    not replace the independent review.

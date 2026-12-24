@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import ntpath
 import os
 from pathlib import Path
 import subprocess
@@ -151,6 +152,10 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(self.values("--max-budget-usd"), ["3.0"])
         self.assertEqual(self.values("--model"), ["opus"])
         self.assertEqual(self.values("--append-system-prompt-file"), [str(self.repo / "AGENTS.md")])
+        self.assertEqual(
+            json.loads(self.values("--settings")[0]),
+            {"env": {"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}},
+        )
         for flag in ("--bare", "--dangerously-skip-permissions", "--continue"):
             self.assertNotIn(flag, args)
 
@@ -261,6 +266,18 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(self.implement("--target", "docs/new/", plan=plan), 1)
         self.assertEqual(self.record()["outOfScope"], ["docs/newer.md"])
 
+    def test_an_existing_directory_needs_no_final_slash(self):
+        plan = {"write": {"src/new.txt": "x"}}
+        self.assertEqual(self.invoke("--mode", "implement", "--target", "src", plan=plan), 0)
+        self.assertEqual(self.values("--allowedTools"), ["Edit(/src/**)"])
+
+    def test_letter_case_does_not_matter_on_windows(self):
+        self.assertFalse(run_claude.in_scope("src/a.txt", ["Src/A.txt"]) and os.name != "nt")
+        with patch.object(run_claude.os.path, "normcase", ntpath.normcase):
+            self.assertTrue(run_claude.in_scope("src/a.txt", ["Src/A.txt"]))
+            self.assertTrue(run_claude.in_scope("src/deep/a.txt", ["Src/"]))
+            self.assertFalse(run_claude.in_scope("srcs/a.txt", ["Src/"]))
+
     def test_changed_or_new_file_outside_the_targets_fails(self):
         for number, name in enumerate(("src/b.txt", "src/new file é.txt", "src/a.txt.bak")):
             with self.subTest(name=name):
@@ -268,6 +285,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(self.implement(plan={"write": {"src/a.txt": "after", name: "x"}}), 1)
                 self.assertEqual(self.record()["status"], "out_of_scope")
                 self.assertEqual(self.record()["outOfScope"], [name])
+                self.assertIsNone(self.record()["error"])
                 git(self.repo, "checkout", "-q", "--", ".")
                 git(self.repo, "clean", "-fdq")
 
@@ -330,6 +348,16 @@ class LauncherTests(unittest.TestCase):
         time.sleep(3)
         self.assertFalse((self.repo / "src" / "late.txt").exists())
 
+    def test_a_failure_after_the_launch_is_recorded(self):
+        with patch.object(run_claude, "judge", side_effect=OSError("git status failed")):
+            self.assertEqual(self.invoke(), 1)
+        self.assertEqual(self.record()["status"], "launcher_failed")
+        self.assertEqual(self.record()["error"], "git status failed")
+
+    def test_an_unpaired_surrogate_in_the_report_is_kept_readable(self):
+        self.assertEqual(self.invoke(plan={"result": {"result": "bad \ud83d end"}}), 0)
+        self.assertEqual((self.out / "report.md").read_text(encoding="utf-8"), "bad ? end")
+
     def test_denied_calls_are_recorded_without_their_content(self):
         denied = [{"tool_name": "Write", "tool_use_id": "1",
                    "tool_input": {"file_path": "/elsewhere/x", "content": "long content"}},
@@ -341,7 +369,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_unsafe_targets_are_refused(self):
         for target in ("", ".", "/", "../other", "src/../../x", "/etc/passwd", "C:/x", "src/*.txt",
-                       ".git/hooks/pre-commit", "src/a.txt)", "src/a,b", "!src"):
+                       ".git/hooks/pre-commit", ".claude/skills/x/SKILL.md", "src/a.txt)", "src/a,b", "!src"):
             with self.subTest(target=target):
                 self.assertEqual(self.invoke("--mode", "implement", f"--target={target}"), 1)
                 self.assertEqual(self.calls(), [])
@@ -361,7 +389,8 @@ class LauncherTests(unittest.TestCase):
     def test_too_wide_or_compound_commands_are_refused(self):
         for command in ("", "*", "cargo", "cargo *", "car* test", "cargo te*", "cargo test*",
                         "cargo test * --all", "cargo test && rm x", "cargo test; ls", "cargo test > x",
-                        "cargo test $(ls)", "cargo test)", "git push *", "git commit *"):
+                        "cargo test $(ls)", "cargo test)", "git push *", "git commit *",
+                        "/usr/bin/git push *", "C:/Git/bin/git.exe push *", "git.cmd push *"):
             with self.subTest(command=command):
                 self.assertEqual(self.implement(f"--allow-command={command}"), 1)
                 self.assertEqual(self.calls(), [])
@@ -377,6 +406,15 @@ class LauncherTests(unittest.TestCase):
             self.prompt.write_text(text, encoding="utf-8")
             self.assertEqual(self.invoke(), 1)
             self.assertEqual(self.calls(), [])
+
+    def test_a_brief_may_have_a_byte_order_mark_but_must_be_utf8(self):
+        self.prompt.write_text("TASK: é", encoding="utf-8-sig")
+        self.assertEqual(self.invoke(), 0)
+        self.assertEqual(self.model_calls()[0]["stdin"], "TASK: é")
+        self.out = self.out.with_name("run-02")
+        self.prompt.write_text("ADR 0012 §3", encoding="cp1252")
+        self.assertEqual(self.invoke(), 1)
+        self.assertIn("UTF-8", self.stderr.getvalue())
 
     def test_a_run_directory_is_new_and_ignored_by_git(self):
         self.out.mkdir(parents=True)

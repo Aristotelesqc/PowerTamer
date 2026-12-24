@@ -24,8 +24,10 @@ SHELL_TOOLS = ("Bash", "PowerShell") if os.name == "nt" else ("Bash",)
 
 # Leaves out user and project hooks, plugins, skills, MCP servers and settings files, and keeps
 # the OAuth sign-in. `--bare` would refuse that sign-in. A settings file can hold an API key,
-# which would win over the sign-in without a message.
-ISOLATION = ["--safe-mode", "--setting-sources", ""]
+# which would win over the sign-in without a message. `~/.claude.json` is not one of those files,
+# and only --settings overrides an endpoint set there.
+ENDPOINT = json.dumps({"env": {"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}})
+ISOLATION = ["--safe-mode", "--setting-sources", "", "--settings", ENDPOINT]
 
 # Variables that would select another credential, provider, endpoint or model alias. The last one
 # is the environment form of `--bare`. CLAUDE_CONFIG_DIR stays: it chooses the signed-in account.
@@ -117,11 +119,12 @@ def normalize_target(repo, value):
     parts = target.rstrip("/").split("/")
     if (
         not target.strip("/") or target.startswith("/") or re.search(r"[*?\[\]!(),:\s]", target)
-        or any(part in ("", ".", "..") for part in parts) or parts[0].lower() == ".git"
+        or any(part in ("", ".", "..") for part in parts) or parts[0].lower() in (".git", ".claude")
     ):
         raise ValueError(
             f"--target {value!r} must be a file, or a directory ending in '/', relative to the "
-            "repository, without wildcards, spaces or parentheses"
+            "repository, without wildcards, spaces or parentheses. The CLI never lets a worker "
+            "edit .git/ or .claude/"
         )
     path = repo.joinpath(*parts)
     if not path.resolve().is_relative_to(repo):
@@ -130,11 +133,15 @@ def normalize_target(repo, value):
 
 
 def in_scope(name, targets):
-    return any(name.startswith(target) if target.endswith("/") else name == target for target in targets)
+    name = os.path.normcase(name)  # Windows ignores letter case
+    return any(
+        name.startswith(os.path.normcase(target)) if target.endswith("/") else name == os.path.normcase(target)
+        for target in targets
+    )
 
 
 def check_command(value):
-    """Accept `program subcommand ...`, with an optional final ` *`; refuse anything wider."""
+    """Accept `program subcommand ...`, with an optional final ` *`. Catches slips, not a bad choice."""
     words = value.split()
     fixed = words[:-1] if words and words[-1] == "*" else words
     if len(fixed) < 2 or not all(re.fullmatch(r"[\w./:=@+-]+", word) for word in fixed):
@@ -142,7 +149,7 @@ def check_command(value):
             f"--allow-command {value!r} must name a program and its subcommand, such as "
             "'cargo test *', without shell operators, quotes or another wildcard"
         )
-    if fixed[0].lower().removesuffix(".exe") == "git":
+    if Path(fixed[0]).stem.lower() == "git":
         raise ValueError("--allow-command cannot allow git: reading needs no rule, and the caller commits")
     return " ".join(words)
 
@@ -223,10 +230,37 @@ def denied_calls(result):
     return calls
 
 
+def judge(repo, before, exit_code, targets, mode, output):
+    """Compare the checkout with its earlier state, and return what the run record says of the run."""
+    result = read_result(output / "result.json")
+    after = checkout_state(repo)
+    changed = sorted(
+        name for name in before["files"].keys() | after["files"].keys()
+        if before["files"].get(name) != after["files"].get(name)
+    )
+    out_of_scope = [name for name in changed if not in_scope(name, targets)]
+    status = classify(exit_code, result, mode, before["head"] != after["head"], changed, out_of_scope)
+    result = result or {}
+    report = result.get("result")
+    if isinstance(report, str) and report.strip() and status not in ("agent_failed", "limit_reached", "timeout"):
+        (output / "report.md").write_text(report, encoding="utf-8", errors="replace")
+    return {
+        "status": status, "exitCode": exit_code, "completedAt": utc_now(),
+        "error": (result.get("errors") or report) if status in ("agent_failed", "limit_reached") else None,
+        "resolvedModels": sorted(result.get("modelUsage") or {}),
+        "turns": result.get("num_turns"), "estimatedCostUsd": result.get("total_cost_usd"),
+        "sessionId": result.get("session_id"), "deniedCalls": denied_calls(result),
+        "headAfter": after["head"], "changedFiles": changed, "outOfScope": out_of_scope,
+    }
+
+
 def run(args):
     repo = Path(args.repo).resolve(strict=True)
     repo = Path(git(repo, "rev-parse", "--show-toplevel").decode("utf-8").strip()).resolve()
-    prompt = Path(args.prompt).read_text(encoding="utf-8-sig")
+    try:
+        prompt = Path(args.prompt).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as cause:
+        raise ValueError(f"The brief {args.prompt} is not UTF-8; save it as UTF-8") from cause
     if not prompt.strip() or prompt.lstrip().startswith("/"):
         raise ValueError("The prompt is empty or starts with '/', which runs a slash command")
     if args.mode == "implement" and not args.target:
@@ -288,32 +322,17 @@ def run(args):
     }
     write_json(output / "run.json", record)
 
-    exit_code = run_worker(command, repo, env, output / "prompt.md", output, args.timeout)
-    result = read_result(output / "result.json")
-    after = checkout_state(repo)
-    changed = sorted(
-        name for name in before["files"].keys() | after["files"].keys()
-        if before["files"].get(name) != after["files"].get(name)
-    )
-    out_of_scope = [name for name in changed if not in_scope(name, targets)]
-    status = classify(
-        exit_code, result, args.mode, before["head"] != after["head"], changed, out_of_scope
-    )
-    if status == "success":
-        (output / "report.md").write_text(result["result"], encoding="utf-8")
-    result = result or {}
-    record.update({
-        "status": status, "exitCode": exit_code, "completedAt": utc_now(),
-        "error": None if status == "success" else result.get("errors") or result.get("result"),
-        "resolvedModels": sorted(result.get("modelUsage") or {}),
-        "turns": result.get("num_turns"), "estimatedCostUsd": result.get("total_cost_usd"),
-        "sessionId": result.get("session_id"), "deniedCalls": denied_calls(result),
-        "headAfter": after["head"], "changedFiles": changed, "outOfScope": out_of_scope,
-    })
+    try:
+        exit_code = run_worker(command, repo, env, output / "prompt.md", output, args.timeout)
+        record.update(judge(repo, before, exit_code, targets, args.mode, output))
+    except (OSError, ValueError, subprocess.SubprocessError) as cause:
+        record.update({"status": "launcher_failed", "error": str(cause), "completedAt": utc_now()})
+        write_json(output / "run.json", record)
+        raise
     write_json(output / "run.json", record)
     summary = ("status", "error", "resolvedModels", "changedFiles", "outOfScope", "deniedCalls")
     print(json.dumps({**{key: record[key] for key in summary}, "output": str(output)}, indent=2))
-    return 0 if status == "success" else 1
+    return 0 if record["status"] == "success" else 1
 
 
 def main(argv=None):
