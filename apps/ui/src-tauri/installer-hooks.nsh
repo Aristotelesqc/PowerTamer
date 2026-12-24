@@ -142,9 +142,11 @@ pc_listed:
   Goto pc_try
 
 pc_fail:
-  ; The files are untouched, so do not leave PowerTamer stopped (ADR 0035 §5).
+  ; The files are untouched, so do not leave PowerTamer stopped (ADR 0035 §5). It starts as the
+  ; signed-in user even when the installer is elevated, and without opening a window.
   StrCmp $PowerTamerCoreStopped 1 0 pc_abort
-  Exec '"$INSTDIR\powertamer.exe"'
+  nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
+  Pop $R0
 pc_abort:
   SetErrorLevel 2
   Abort
@@ -164,6 +166,9 @@ pc_done:
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro PowerTamerStopCore
   !insertmacro PowerTamerWaitForClient
+  ; A program can still start between this check and the copy. A silent install would then skip its
+  ; file and report success; with this option it fails.
+  AllowSkipFiles off
 !macroend
 
 ; NSIS saves the language only when a page closes, and a silent install shows none. The uninstaller

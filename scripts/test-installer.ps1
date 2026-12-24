@@ -95,8 +95,10 @@ if ($LASTEXITCODE -ne 0 -or $answer -cne 'status=not_running') { throw "Unexpect
 Write-Host '2. An install waits for a short command to end by itself.'
 Copy-Item -LiteralPath $standIn -Destination $client -Force
 $short = Start-Program $client @('3')
+$started = [DateTime]::Now
 Install 0
 if (-not $short.HasExited -or $short.ExitCode -ne 7) { throw 'The installer did not wait for the short command.' }
+if (($short.ExitTime - $started).TotalSeconds -lt 2) { throw 'The short command ended too early to test the wait.' }
 Assert-Installed
 
 Write-Host '3. An install ends a long command of the installed pwrtmr, and no other pwrtmr.'
@@ -111,11 +113,14 @@ if ($other.HasExited) { throw 'The installer ended a pwrtmr of another folder.' 
 Assert-Installed
 
 Write-Host '4. An install that cannot replace pwrtmr changes nothing and leaves PowerTamer running.'
-# An extra byte at the end marks the installed core; the program ignores it.
-$marked = [IO.File]::Open($core, 'Append')
-$marked.WriteByte(0)
-$marked.Close()
-$before = Get-Sha256 $core
+# An extra byte at the end marks each installed program, which ignores it.
+$installed = $programs.Keys | ForEach-Object { Join-Path $app $_ }
+foreach ($path in $installed) {
+    $marked = [IO.File]::Open($path, 'Append')
+    $marked.WriteByte(0)
+    $marked.Close()
+}
+$before = ($installed | ForEach-Object { Get-Sha256 $_ }) -join ','
 $first = Start-Program $core
 Wait-Until 'the installed core answers' { Test-CoreAnswers }
 $held = [IO.File]::Open($client, 'Open', 'Read', 'Read')
@@ -124,7 +129,8 @@ try {
 } finally {
     $held.Close()
 }
-if ((Get-Sha256 $core) -cne $before) { throw 'The refused install replaced the core.' }
+$after = ($installed | ForEach-Object { Get-Sha256 $_ }) -join ','
+if ($after -cne $before) { throw 'The refused install replaced a program.' }
 if (-not $first.HasExited) { throw 'The first core still runs.' }
 Wait-Until 'PowerTamer runs again' { (Get-Core) -and (Test-CoreAnswers) }
 

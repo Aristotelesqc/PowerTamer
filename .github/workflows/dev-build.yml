@@ -10,6 +10,7 @@ on:
     paths:
       - .github/workflows/dev-build.yml
       - scripts/test-installer.ps1
+      - apps/ui/package.json
       - apps/ui/src-tauri/installer-hooks.nsh
       - apps/ui/src-tauri/tauri.conf.json
   workflow_dispatch:
