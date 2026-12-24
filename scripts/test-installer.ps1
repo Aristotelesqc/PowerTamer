@@ -74,8 +74,8 @@ function Get-Core {
 }
 
 function Test-CoreAnswers {
-    & $client status *> $null
-    $LASTEXITCODE -eq 0
+    # While no core answers, pwrtmr succeeds too, but adds source=saved.
+    (& $client status 2>$null | Out-String).Trim() -ceq 'status=ok running=true'
 }
 
 function Set-Marks {
