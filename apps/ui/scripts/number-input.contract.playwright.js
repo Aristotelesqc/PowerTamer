@@ -20,6 +20,8 @@ async (page, {
   let initialLocale;
 
   async function go(route, width) {
+    // The menu folds sooner with large text: navigate at 100 %. The caller sets its text size next.
+    await setTextScale(1);
     await page.setViewportSize({ width: Math.max(width, 960), height });
     await nav.locator(`[data-route-id="${route}"]`).click();
     await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();

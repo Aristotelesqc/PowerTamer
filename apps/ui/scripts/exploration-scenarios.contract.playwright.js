@@ -12,15 +12,20 @@ async (page, { geometry, revision, command, fixtureHooks = false, captures } = {
   };
   let lang = 'en';
   const viewport = (width) => page.setViewportSize({ width, height: 850 });
-  async function open(route) {
+  // The menu folds sooner with large text: navigate at 100 %.
+  const showMenu = async () => {
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     await viewport(960);
+  };
+  async function open(route) {
+    await showMenu();
     await nav.locator(`[data-route-id="${route}"]`).click();
     await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
     await main.getByRole('heading', { level: 1 }).filter({ hasText: names[lang][route] }).waitFor();
   }
   async function setLanguage(locale) {
     lang = (await page.locator('html').getAttribute('lang')) === 'fr' ? 'fr' : 'en';
-    await viewport(960);
+    await showMenu();
     await nav.locator('[data-route-id="general"]').click();
     await nav.locator('[data-route-id="general"][aria-current="page"]').waitFor();
     await language.waitFor();

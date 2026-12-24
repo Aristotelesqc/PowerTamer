@@ -198,6 +198,12 @@ mod tests {
             .unwrap();
         assert_eq!(languages[0], "English");
         assert_eq!(languages[1], "French");
+        let names: BTreeSet<&str> = languages
+            .iter()
+            .map(|name| name.as_str().unwrap().trim())
+            .collect();
+        assert!(!names.contains(""), "a language has no name");
+        assert_eq!(names.len(), languages.len(), "a language is listed twice");
         assert_eq!(
             languages.len(),
             Language::COUNT,

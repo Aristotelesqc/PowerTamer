@@ -118,7 +118,9 @@
 
   let drawer: HTMLDialogElement;
   let drawerOpen = $state(false);
+  let topBar: HTMLElement;
   let menuButton = $state<HTMLButtonElement>();
+  let menuFocused = false;
   let heading: HTMLHeadingElement;
   let main: HTMLElement;
   const drawerId = $props.id();
@@ -142,17 +144,21 @@
   });
 
   onMount(() => {
-    // Keep this query identical to the shell layout rule below.
-    const narrow = matchMedia('(width < 760px)');
-    const closeOnResize = () => {
-      if (!narrow.matches && (drawer.open || drawerOpen || document.activeElement === menuButton)) {
-        void closeDrawer();
+    // The shell layout rule below decides when the menu folds. When the menu comes back, after a
+    // change of the window or of the text size, the top bar loses its box: close the drawer.
+    const folded = new ResizeObserver(() => {
+      if (topBar.checkVisibility()) {
+        menuFocused = document.activeElement === menuButton;
+        return;
       }
-    };
-    narrow.addEventListener('change', closeOnResize);
+      if (drawer.open || drawerOpen || menuFocused) void closeDrawer();
+      // When the focus leaves the hidden button, its blur sets the flag again.
+      menuFocused = false;
+    });
+    folded.observe(topBar);
     void client.refresh();
     return () => {
-      narrow.removeEventListener('change', closeOnResize);
+      folded.disconnect();
       client.close();
     };
   });
@@ -278,6 +284,12 @@
     main.querySelector<HTMLElement>(`[data-setting="${CSS.escape(field)}"]`)?.focus();
   }
 
+  function leaveMenuButton(): void {
+    // The browser takes the focus from a button that disappears before the page can see the new
+    // layout: remember that the button had it.
+    menuFocused = document.activeElement === menuButton || !menuButton?.checkVisibility();
+  }
+
   function openDrawer(): void {
     if (drawer.open || !menuButton?.checkVisibility()) return;
     menuButton.focus();
@@ -299,134 +311,142 @@
   {/if}
 {/snippet}
 
-<div class="shell" data-settings-shell>
-  <div class="navigation">
-    <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
-  </div>
-  <div class="top-bar">
-    <button class="pt-hamburger" type="button" bind:this={menuButton} aria-label={t('ui-menu')}
-      aria-expanded={drawerOpen} aria-controls={drawerId} aria-haspopup="dialog" onclick={openDrawer}>
-      {@render hamburger()}
-    </button>
-  </div>
-  <dialog class="pt-nav-drawer" id={drawerId} aria-label={t('ui-navigation')} closedby="any"
-    bind:this={drawer} oncancel={dismissDrawer} onclose={reconcileDrawerClose}>
-    <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
-      {@render hamburger()}
-    </button>
-    <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
-  </dialog>
+<div class="space">
+  <div class="shell" data-settings-shell>
+    <div class="navigation">
+      <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
+    </div>
+    <div class="top-bar" bind:this={topBar}>
+      <button class="pt-hamburger" type="button" bind:this={menuButton} aria-label={t('ui-menu')}
+        aria-expanded={drawerOpen} aria-controls={drawerId} aria-haspopup="dialog" onclick={openDrawer}
+        onfocus={() => { menuFocused = true; }} onblur={leaveMenuButton}>
+        {@render hamburger()}
+      </button>
+    </div>
+    <dialog class="pt-nav-drawer" id={drawerId} aria-label={t('ui-navigation')} closedby="any"
+      bind:this={drawer} oncancel={dismissDrawer} onclose={reconcileDrawerClose}>
+      <button class="pt-hamburger" type="button" aria-label={t('ui-close-menu')} onclick={() => closeDrawer()}>
+        {@render hamburger()}
+      </button>
+      <NavigationView label={t('ui-navigation')} {items} current={navPage} onSelect={selectPage} />
+    </dialog>
 
-  <main aria-labelledby={headingId} bind:this={main}
-    data-workspace={admitted?.widePages?.includes(route.id) ? 'wide' : undefined}>
-    <div class="page-header">
-      <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
+    <main aria-labelledby={headingId} bind:this={main}
+      data-workspace={admitted?.widePages?.includes(route.id) ? 'wide' : undefined}>
+      <div class="page-header">
+        <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
+          {#if SettingsNavigation}
+            <!-- Reserve the tallest translated heading at this width and text scale. -->
+            {#each settingsRoutes as destination (destination.id)}
+              <span aria-hidden={destination.id !== route.id || undefined}>
+                {t(destination.id === 'general' ? admitted?.applicationTitle ?? destination.title : destination.title)}
+              </span>
+            {/each}
+          {:else}
+            {t(route.title)}
+          {/if}
+        </h1>
+        {#if !SettingsNavigation}{@render simulatedNotice()}{/if}
+      </div>
+      <div class="rows">
         {#if SettingsNavigation}
-          <!-- Reserve the tallest translated heading at this width and text scale. -->
-          {#each settingsRoutes as destination (destination.id)}
-            <span aria-hidden={destination.id !== route.id || undefined}>
-              {t(destination.id === 'general' ? admitted?.applicationTitle ?? destination.title : destination.title)}
-            </span>
-          {/each}
-        {:else}
-          {t(route.title)}
+          <SettingsNavigation current={route.id}
+            open={(id) => void selectPage(id)} />
+          {@render simulatedNotice()}
         {/if}
-      </h1>
-      {#if !SettingsNavigation}{@render simulatedNotice()}{/if}
-    </div>
-    <div class="rows">
-      {#if SettingsNavigation}
-        <SettingsNavigation current={route.id}
-          open={(id) => void selectPage(id)} />
-        {@render simulatedNotice()}
-      {/if}
-      <InfoBar open={!!pageNotice} title={pageNotice?.title ?? ''} tone={pageNotice?.tone}
-        message={pageNotice?.message}
-        dismiss={pageNotice?.dismissible ? { label: t('ui-dismiss-notice'), onclick: client.dismissNotice } : undefined}>
-        {#snippet action()}
-          {#if pageNotice?.action === 'reconnect'}
-            <Button aria-disabled={$sections.pending !== undefined || undefined}
-              onclick={() => { void client.refresh(); }}>
-              {t('ui-reconnect')}
-            </Button>
-          {:else if pageNotice?.action === 'review' && reviewNotice &&
-              $sections.snapshots[reviewNotice.section]?.desired_settings.values[reviewNotice.field]}
-            <Button onclick={reviewWrite}>{t('ui-review-current-value')}</Button>
-          {/if}
-        {/snippet}
-      </InfoBar>
-      {#if admitted && epoch}
-        {#key epoch}
-          <admitted.Scope {epoch}>
-            {#if route.kind === 'exploratory'}
-              {#if route.id === 'activity'}
-                <admitted.Observation {epoch} />
-              {:else}
-                <admitted.Page {route} {epoch} open={(id) => void selectPage(id)} />
-              {/if}
+        <InfoBar open={!!pageNotice} title={pageNotice?.title ?? ''} tone={pageNotice?.tone}
+          message={pageNotice?.message}
+          dismiss={pageNotice?.dismissible ? { label: t('ui-dismiss-notice'), onclick: client.dismissNotice } : undefined}>
+          {#snippet action()}
+            {#if pageNotice?.action === 'reconnect'}
+              <Button aria-disabled={$sections.pending !== undefined || undefined}
+                onclick={() => { void client.refresh(); }}>
+                {t('ui-reconnect')}
+              </Button>
+            {:else if pageNotice?.action === 'review' && reviewNotice &&
+                $sections.snapshots[reviewNotice.section]?.desired_settings.values[reviewNotice.field]}
+              <Button onclick={reviewWrite}>{t('ui-review-current-value')}</Button>
             {/if}
-          </admitted.Scope>
-        {/key}
-      {/if}
-      {#if route.kind === 'exploratory'}
-        <!-- exploratory pages render above -->
-      {:else if snapshot}
-        {#if page === 'status'}
-          {#if admitted && epoch}
-            {#key epoch}
-              <admitted.Observation {epoch} view="notice" openActivity={() => void selectPage('activity')} />
-            {/key}
-          {/if}
-          <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
-          {#if admitted && epoch}
-            {#key epoch}
-              <admitted.Dashboard {epoch} {keepAwake} navigate={(id) => void selectPage(id)} />
-            {/key}
-          {/if}
-        {:else if page === 'general'}
-          <GeneralPage {snapshot} {busy} action={client.action} patch={client.patch} showAbout={!admitted} showUpdates={!admitted} />
-          <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
-            { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
-            { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
-            ...(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled')?.unavailable_reason ===
-                'tray_visibility_unimplemented' ? [] : [
-              { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },
-            ]),
-            ...(admitted ? [] : [{ title: t('general-updates-mode'), fields: ['update_mode'], action: 'updates.set_mode' }]),
-          ]} />
-        {:else if page === 'monitors'}
-          <MonitorsPage {snapshot} {busy} patch={client.patch} />
-        {:else if page === 'lighting'}
-          <LightingPage {snapshot} {busy} patch={client.patch} action={client.action} />
-        {:else if page === 'keepAwake'}
-          <KeepAwakePage {snapshot} {busy} patch={client.patch} />
-          <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
-            { title: t('keep-awake-enabled'), fields: ['enabled'], action: 'keepAwake.set_enabled' },
-          ]} />
+          {/snippet}
+        </InfoBar>
+        {#if admitted && epoch}
+          {#key epoch}
+            <admitted.Scope {epoch}>
+              {#if route.kind === 'exploratory'}
+                {#if route.id === 'activity'}
+                  <admitted.Observation {epoch} />
+                {:else}
+                  <admitted.Page {route} {epoch} open={(id) => void selectPage(id)} />
+                {/if}
+              {/if}
+            </admitted.Scope>
+          {/key}
         {/if}
-      {/if}
-      {#if tiers}
-        <div hidden={page !== 'tiers' || !snapshot}>
-          <div class="rows">
-            <TiersPage snapshot={tiers} {busy} {notice} patch={client.patch} patchMany={client.patchMany}
-              bind:handlingBatchValidation />
-            <SectionReset snapshot={tiers} {busy} patchMany={client.patchMany} items={[
-              {
-                title: t('tiers-enabled'), fields: ['enabled'], action: 'tiers.set_enabled',
-                note: (current) => current.desired_settings.values.enabled?.value === false
-                  ? t('ui-section-reset-tiers-enabled') : undefined,
-              },
-              { title: t('tiers-away-idle'), fields: ['away_idle_override_sec'] },
-              { title: t('tiers-drowsy-preset'), fields: DROWSY_FIELDS },
+        {#if route.kind === 'exploratory'}
+          <!-- exploratory pages render above -->
+        {:else if snapshot}
+          {#if page === 'status'}
+            {#if admitted && epoch}
+              {#key epoch}
+                <admitted.Observation {epoch} view="notice" openActivity={() => void selectPage('activity')} />
+              {/key}
+            {/if}
+            <StatusPage {snapshot} {keepAwake} {busy} patch={client.patch} />
+            {#if admitted && epoch}
+              {#key epoch}
+                <admitted.Dashboard {epoch} {keepAwake} navigate={(id) => void selectPage(id)} />
+              {/key}
+            {/if}
+          {:else if page === 'general'}
+            <GeneralPage {snapshot} {busy} action={client.action} patch={client.patch} showAbout={!admitted} showUpdates={!admitted} />
+            <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
+              { title: t('general-language'), fields: ['locale'], action: 'general.set_locale' },
+              { title: t('general-theme'), fields: ['theme'], action: 'general.set_theme' },
+              ...(snapshot.actions.find(({ action_id }) => action_id === 'general.set_tray_enabled')?.unavailable_reason ===
+                  'tray_visibility_unimplemented' ? [] : [
+                { title: t('general-tray-icon'), fields: ['tray_icon_enabled'], action: 'general.set_tray_enabled' },
+              ]),
+              ...(admitted ? [] : [{ title: t('general-updates-mode'), fields: ['update_mode'], action: 'updates.set_mode' }]),
             ]} />
+          {:else if page === 'monitors'}
+            <MonitorsPage {snapshot} {busy} patch={client.patch} />
+          {:else if page === 'lighting'}
+            <LightingPage {snapshot} {busy} patch={client.patch} action={client.action} />
+          {:else if page === 'keepAwake'}
+            <KeepAwakePage {snapshot} {busy} patch={client.patch} />
+            <SectionReset {snapshot} {busy} patchMany={client.patchMany} items={[
+              { title: t('keep-awake-enabled'), fields: ['enabled'], action: 'keepAwake.set_enabled' },
+            ]} />
+          {/if}
+        {/if}
+        {#if tiers}
+          <div hidden={page !== 'tiers' || !snapshot}>
+            <div class="rows">
+              <TiersPage snapshot={tiers} {busy} {notice} patch={client.patch} patchMany={client.patchMany}
+                bind:handlingBatchValidation />
+              <SectionReset snapshot={tiers} {busy} patchMany={client.patchMany} items={[
+                {
+                  title: t('tiers-enabled'), fields: ['enabled'], action: 'tiers.set_enabled',
+                  note: (current) => current.desired_settings.values.enabled?.value === false
+                    ? t('ui-section-reset-tiers-enabled') : undefined,
+                },
+                { title: t('tiers-away-idle'), fields: ['away_idle_override_sec'] },
+                { title: t('tiers-drowsy-preset'), fields: DROWSY_FIELDS },
+              ]} />
+            </div>
           </div>
-        </div>
-      {/if}
-    </div>
-  </main>
+        {/if}
+      </div>
+    </main>
+  </div>
 </div>
 
 <style>
+  /* The room that the window gives to the menu and the page. */
+  .space {
+    container: shell-space / inline-size;
+  }
+
   .shell {
     display: grid;
 
@@ -500,7 +520,10 @@
     gap: var(--space-1);
   }
 
-  @media (width < 760px) {
+  /* The menu and the page grow with the text, so the menu folds sooner with larger text: under 760 px
+     of window at 100 %, 1520 px at 200 %. The container leaves out the scrollbar, usually 15 px and up
+     to 15.5 px once rounded to the pixels of the screen. */
+  @container shell-space (inline-size < calc(47.5rem - 15.5px)) {
     .shell {
       grid-template-columns: minmax(0, 1fr);
     }

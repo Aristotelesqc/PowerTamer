@@ -596,19 +596,22 @@ mod tests {
     fn a_marked_window_is_found_only_for_its_own_executable() {
         use windows_sys::Win32::Foundation::HANDLE;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, RemovePropW, SetPropW, WS_POPUP, WS_VISIBLE,
+            CreateWindowExW, DestroyWindow, RemovePropW, SW_SHOWNOACTIVATE, SetPropW,
+            WS_EX_NOACTIVATE, WS_POPUP,
         };
         let prop_name = wide_nul(&format!("PowerTamer.Test.UI.Find.{}", std::process::id()));
         let class_name = wide_nul("Static");
         let this_exe = std::env::current_exe().unwrap();
         assert!(find_window(&prop_name, &this_exe).is_none());
+        // The window must be visible to be found, and must not take the foreground from the tests that
+        // run at the same time (#539).
         // SAFETY: The names are nul-terminated; `Static` is a system class.
         let window = unsafe {
             CreateWindowExW(
-                0,
+                WS_EX_NOACTIVATE,
                 class_name.as_ptr(),
                 class_name.as_ptr(),
-                WS_POPUP | WS_VISIBLE,
+                WS_POPUP,
                 0,
                 0,
                 1,
@@ -621,7 +624,10 @@ mod tests {
         };
         assert!(!window.is_null());
         // SAFETY: `window` belongs to this thread and `prop_name` outlives the property.
-        unsafe { SetPropW(window, prop_name.as_ptr(), 1usize as HANDLE) };
+        unsafe {
+            SetPropW(window, prop_name.as_ptr(), 1usize as HANDLE);
+            ShowWindow(window, SW_SHOWNOACTIVATE);
+        }
         let found = find_window(&prop_name, &this_exe);
         let elsewhere = find_window(&prop_name, Path::new(r"C:\Windows\explorer.exe"));
         // SAFETY: As above.
@@ -665,13 +671,19 @@ mod tests {
 
     #[test]
     fn close_ui_closes_marked_hidden_and_visible_windows_and_times_out_unresponsive() {
+        use std::sync::atomic::{AtomicBool, Ordering};
         use windows_sys::Win32::Foundation::{HANDLE, LRESULT, WPARAM};
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-            GetMessageW, MSG, PostQuitMessage, RegisterClassExW, RemovePropW, SW_SHOWNOACTIVATE,
-            SetPropW, TranslateMessage, UnregisterClassW, WM_DESTROY, WNDCLASSEXW, WS_OVERLAPPED,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
+            PostQuitMessage, RegisterClassExW, RemovePropW, SW_SHOWNOACTIVATE, SetPropW,
+            TranslateMessage, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_DESTROY, WNDCLASSEXW,
+            WS_EX_NOACTIVATE, WS_OVERLAPPED,
         };
+
+        // Set when Windows activates the window that the test closes. The foreground window of the
+        // desktop would not do: any other test or program can change it during the call (#539).
+        static ACTIVATED: AtomicBool = AtomicBool::new(false);
 
         unsafe extern "system" fn responsive_proc(
             hwnd: HWND,
@@ -679,6 +691,9 @@ mod tests {
             wparam: WPARAM,
             lparam: LPARAM,
         ) -> LRESULT {
+            if msg == WM_ACTIVATE && wparam as u32 & 0xffff != WA_INACTIVE {
+                ACTIVATED.store(true, Ordering::Relaxed);
+            }
             if msg == WM_CLOSE {
                 unsafe { DestroyWindow(hwnd) };
                 return 0;
@@ -722,7 +737,7 @@ mod tests {
                 unsafe { RegisterClassExW(&wc) };
                 let hwnd = unsafe {
                     CreateWindowExW(
-                        0,
+                        WS_EX_NOACTIVATE,
                         class_name.as_ptr(),
                         class_name.as_ptr(),
                         WS_OVERLAPPED,
@@ -754,7 +769,6 @@ mod tests {
                 }
             });
             let _hwnd = ready_rx.recv().unwrap();
-            let fg_before = unsafe { GetForegroundWindow() };
             assert!(close_ui_for_target(
                 &prop_name,
                 &mutex_name,
@@ -765,9 +779,11 @@ mod tests {
                 &logger,
                 Some(std::process::id()),
             ));
-            let fg_after = unsafe { GetForegroundWindow() };
-            assert_eq!(fg_before, fg_after);
             thread.join().unwrap();
+            assert!(
+                !ACTIVATED.load(Ordering::Relaxed),
+                "the window was activated before or while it was closed (visible: {visible})"
+            );
         }
 
         // Unresponsive window (ignores WM_CLOSE) times out without being terminated.
