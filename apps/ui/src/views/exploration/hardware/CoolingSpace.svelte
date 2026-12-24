@@ -24,7 +24,7 @@
     scenarios,
     type ScenarioId,
   } from '../../../exploration/scenarios';
-  import { formatNumber, t } from '../../../i18n.svelte';
+  import { formatList, formatNumber, t } from '../../../i18n.svelte';
   import { celsius, rpm as formatRpm } from '../measurements';
   import CoolingControlCard from './CoolingControlCard.svelte';
   import CoolingCurveCard from './CoolingCurveCard.svelte';
@@ -133,7 +133,7 @@
     const name = sensorName(id);
     const reading = evaluation.sensorReadings.get(id);
     if (reading && 'value' in reading) {
-      return `${name} · ${celsius(Math.round(reading.value * 10) / 10)}`;
+      return t('cooling-sensor-option', { name, reading: celsius(Math.round(reading.value * 10) / 10) });
     }
     return name;
   }
@@ -240,7 +240,7 @@
   }
 
   function refuseDelete(name: string, userIds: string[]): void {
-    refusal = { name, users: userIds.map(userName).join(', ') };
+    refusal = { name, users: formatList(userIds.map(userName)) };
   }
 
   function scenarioStatusMessage(state: (typeof scenarioStatuses)[number]): string {
@@ -957,7 +957,7 @@
   accept={t('cooling-calibration-accept')}
   onFinish={finishCalibration}
 >
-  <p><strong>{calibrationControl ? controlName(calibrationControl) : ''}</strong></p>
+  <p><strong><bdi>{calibrationControl ? controlName(calibrationControl) : ''}</bdi></strong></p>
   <p>{t('cooling-calibration-info')}</p>
   {#each [25, 50, 75, 100] as level (level)}
     <MetricBar
@@ -1066,6 +1066,10 @@
     font-size: var(--text-size-caption);
     color: var(--text-secondary);
     rotate: -90deg;
+  }
+
+  .summary-chevron:dir(rtl) {
+    rotate: 90deg;
   }
 
   .simulation-drawer[open] .summary-chevron {

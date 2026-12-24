@@ -1,5 +1,5 @@
 import { FluentBundle, FluentResource, type FluentVariable } from '@fluent/bundle';
-import { Amount, catalogSources, matchLanguage, orderLanguages } from './languages';
+import { Amount, canonicalTag, catalogSources, directionOf, EXACT, isolated, matchLanguage, orderLanguages } from './languages';
 
 type MessageArgs = Record<string, FluentVariable>;
 
@@ -12,8 +12,20 @@ const mockFiles = __PT_EXPLORATION__
   ? import.meta.glob<string>('../../../locales/*/ui-mock.ftl', { eager: true, query: '?raw', import: 'default' })
   : {};
 
+interface PseudoLanguage { tag: string; direction: 'ltr' | 'rtl'; transform: (text: string) => string }
+let pseudo: PseudoLanguage | undefined;
+// The pseudo-language on screen: none while a catalog other than English is shown.
+let shown: PseudoLanguage | undefined;
+
+/** Shows the English messages through a pseudo-language: the development pages only (#483). */
+export function setPseudoLanguage(language: PseudoLanguage | undefined): void {
+  pseudo = language;
+}
+
 export function createBundle(locale: string, source: string): FluentBundle {
-  const bundle = new FluentBundle(locale);
+  const bundle = new FluentBundle(locale, {
+    transform: (text) => (locale === 'en' && shown ? shown.transform(text) : text),
+  });
   const errors = bundle.addResource(new FluentResource(source));
   if (errors.length) console.warn('UI_CATALOG_INVALID', locale, errors);
   return bundle;
@@ -37,14 +49,11 @@ let locale = $state('en');
 let formattingLocale = $state('en');
 
 export function setLocale(language: string): void {
-  try {
-    formattingLocale = Intl.getCanonicalLocales(language)[0] ?? 'en';
-  } catch {
-    formattingLocale = 'en';
-  }
+  formattingLocale = canonicalTag(language) ?? 'en';
   locale = matchLanguage(formattingLocale, catalogLanguages) ?? 'en';
-  document.documentElement.lang = locale;
-  document.documentElement.dir = 'ltr';
+  shown = locale === 'en' ? pseudo : undefined;
+  document.documentElement.lang = shown?.tag ?? locale;
+  document.documentElement.dir = shown?.direction ?? directionOf(locale);
 }
 
 export function resolve(bundle: FluentBundle, key: string, args?: MessageArgs): string | undefined {
@@ -78,13 +87,23 @@ export function formatUtcDate(timestamp: string, includeTime = false): string {
 export function formatNumber(value: number, unit?: 'second' | 'minute' | 'hour' | 'percent'): string {
   return new Intl.NumberFormat(formattingLocale, {
     ...(unit ? { style: 'unit', unit } : {}),
-    maximumSignificantDigits: 21,
+    ...EXACT,
   }).format(value);
 }
 
 /** A number that a sentence counts with, as a message argument. */
 export function amount(value: number): Amount {
-  return new Amount(value, formatNumber(value));
+  return new Amount(value, formatNumber(value), EXACT);
+}
+
+/** A size in pixels, a position or a rate: no thousands separator. */
+export function formatPlainNumber(value: number): string {
+  return new Intl.NumberFormat(formattingLocale, { useGrouping: false, ...EXACT }).format(value);
+}
+
+/** Names one after the other, with the separators of the language of the text. */
+export function formatList(items: readonly string[]): string {
+  return new Intl.ListFormat(locale, { type: 'conjunction', style: 'narrow' }).format(items.map(isolated));
 }
 
 export function formatDuration(seconds: number): string {

@@ -17,7 +17,8 @@
   import { createBundle, resolve } from '../i18n.svelte';
   import { catalogSources, matchLanguage } from '../languages';
 
-  let { locale }: { locale: string } = $props();
+  // `lang` differs from the catalog's language for a pseudo-language of the harness (#483).
+  let { locale, lang = locale }: { locale: string; lang?: string } = $props();
   const sources = catalogSources(import.meta.glob<string>('../../../../locales/*/ui-preview.ftl', {
     eager: true, query: '?raw', import: 'default',
   }));
@@ -114,7 +115,7 @@
   </svg>
 {/snippet}
 
-<main lang={locale}>
+<main {lang}>
   <h1>{text('preview-title')}</h1>
 
   <section>

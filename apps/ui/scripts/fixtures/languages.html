@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Language checks test fixture</title>
+    <!--
+      Self-test fixture for scripts/geometry/language-checks.mjs (#483). Plain HTML with a list of
+      messages on purpose: it exercises the checks, not a host. `?lang=` takes the page's own
+      language or a pseudo-language. Every region is sound in English; each broken one has the
+      defect it is named after.
+    -->
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 1rem; }
+      section { box-sizing: border-box; inline-size: 24rem; padding: 0.75rem 1rem; border: 1px solid #888; margin-block-end: 1rem; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+      p { margin: 0; }
+      .icon { flex: none; inline-size: 1rem; block-size: 1rem; background: currentcolor; }
+      .one-line { inline-size: 8rem; overflow: hidden; white-space: nowrap; }
+      .fixed-height { block-size: 1.5rem; }
+      .squeezed { inline-size: 0; overflow: hidden; white-space: nowrap; }
+      .button { display: block; inline-size: 6rem; border: 1px solid #888; white-space: nowrap; }
+      .long-list { block-size: 1.5rem; overflow-y: auto; }
+      .last-line { text-align: justify; text-align-last: left; }
+      .left-aligned { text-align: left; }
+      .indented { margin-left: 2rem; }
+      .turning-shape:dir(rtl) { x: 80px; }
+      .drawing { position: relative; block-size: 3rem; border: 1px solid #888; }
+      .drawing i { position: absolute; inline-size: 2rem; block-size: 2rem; background: currentcolor; }
+    </style>
+  </head>
+  <body>
+    <section data-region="sound">
+      <div class="row"><span class="icon"></span><p data-message="title"></p><button data-message="action"></button></div>
+      <p data-message="help"></p>
+      <p>DELL U2720Q</p>
+    </section>
+    <section data-region="inline">
+      <p data-message="help"><b></b></p>
+      <p><span data-message="start"></span><bdi>DELL U2720Q</bdi><span data-message="end"></span></p>
+      <p><span data-message="title"></span><br /><span data-message="action"></span></p>
+    </section>
+    <section data-region="hard-coded-inline"><p><span data-message="title"></span> <b>now</b></p></section>
+    <section data-region="cut"><p class="one-line" data-message="title"></p></section>
+    <section data-region="squeezed"><div class="row"><p class="squeezed" data-message="title"></p><p data-message="help"></p></div></section>
+    <section data-region="spilled"><span class="button" data-message="help"></span></section>
+    <section data-region="scrolled"><div class="long-list"><p data-message="title"></p><p data-message="action"></p></div></section>
+    <section data-region="scrolled-cut"><div class="long-list"><p>&nbsp;</p><p>&nbsp;</p><p class="one-line" data-message="help"></p></div></section>
+    <section data-region="crossed"><p class="fixed-height" data-message="help"></p><p data-message="title"></p></section>
+    <section data-region="hard-coded"><p data-message="title"></p><p>Restart now</p></section>
+    <section data-region="hard-coded-name"><button aria-label="Close" data-message="action"></button></section>
+    <section data-region="glued"><p data-message="start end"></p></section>
+    <section data-region="glued-elements"><p><span data-message="start"></span><span data-message="end"></span></p></section>
+    <section data-region="unmirrored"><p class="indented" data-message="title"></p></section>
+    <section data-region="left-aligned"><p class="left-aligned" data-message="title"></p></section>
+    <section data-region="last-line"><p class="last-line" data-message="long"></p></section>
+    <section data-region="drawing"><div class="drawing" data-physical><i style="left: 1rem"></i></div></section>
+    <section data-region="curve"><svg viewBox="0 0 100 20" data-physical><rect x="5" width="10" height="10"></rect></svg></section>
+    <section data-region="turning-curve"><svg viewBox="0 0 100 20" data-physical><rect class="turning-shape" width="10" height="10"></rect></svg></section>
+    <section data-region="turning-drawing"><div class="drawing" data-physical><i style="inset-inline-start: 1rem"></i></div></section>
+    <script type="module">
+      import { createLanguages } from '../geometry/languages.mjs';
+
+      const MESSAGES = {
+        title: 'Screen timeout',
+        action: 'Change',
+        help: 'Turn the screen off after a while.',
+        long: 'Turn the screen off after a while, and wake it when somebody comes back to the desk.',
+        start: 'Sleep in ',
+        end: 'five minutes',
+      };
+      const languages = createLanguages().declareLanguages({ source: 'en', languages: ['en', 'he'] });
+      const tag = new URLSearchParams(location.search).get('lang') ?? 'en';
+      const language = { transform: (text) => text, ...languages.find((entry) => entry.tag === tag) };
+      document.documentElement.lang = language.tag;
+      document.documentElement.dir = language.direction;
+      for (const element of document.querySelectorAll('[data-message]')) {
+        const text = element.dataset.message.split(' ').map((key) => language.transform(MESSAGES[key])).join('');
+        const bold = element.querySelector('b'); // the middle of the message goes in it
+        if (bold) {
+          bold.textContent = text.slice(8, 16);
+          element.replaceChildren(text.slice(0, 8), bold, text.slice(16));
+        } else element.textContent = text;
+      }
+      document.documentElement.dataset.ready = '';
+    </script>
+  </body>
+</html>

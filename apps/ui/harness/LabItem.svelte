@@ -1,17 +1,3 @@
-<script module lang="ts">
-  import { createBundle } from '../src/i18n.svelte';
-  import enCooling from '../../../locales/en/exploration.ftl?raw';
-  import frCooling from '../../../locales/fr/exploration.ftl?raw';
-  import enSource from '../../../locales/en/ui-preview.ftl?raw';
-  import frSource from '../../../locales/fr/ui-preview.ftl?raw';
-
-  // The catalogs are static: one set of bundles serves every item of a matrix.
-  const bundles = {
-    en: { preview: createBundle('en', enSource), cooling: createBundle('en', enCooling) },
-    fr: { preview: createBundle('fr', frSource), cooling: createBundle('fr', frCooling) },
-  };
-</script>
-
 <script lang="ts">
   // One real component as the lab renders it (#202, #456): the interactive view shows
   // one LabItem, the showcase matrix one per state and theme. Each item keeps its own
@@ -38,22 +24,20 @@
   import Slider from '../src/components/Slider.svelte';
   import ToggleSwitch from '../src/components/ToggleSwitch.svelte';
   import { untrack } from 'svelte';
-  import { resolve } from '../src/i18n.svelte';
+  import { message } from './languages';
   import { MONITOR_ARRANGEMENTS } from './monitor-layout-samples';
 
   let { component, props, locale }: {
     component: string;
     props: Readonly<Record<string, string | number | boolean>>;
-    locale: 'en' | 'fr';
+    locale: string;
   } = $props();
   const uid = $props.id();
-  const cooling = (key: string) => resolve(bundles[locale].cooling, key) ?? key;
+  const cooling = (key: string) => message(locale, key);
   const percent = (v: number) => new Intl.NumberFormat(locale, { style: 'percent' }).format(v / 100);
   // A fixed illustrative curve: 20 % up to 40 degrees, then a straight rise to 100 % at 90 degrees.
   const sampleCurve = (temperature: number) => Math.max(20, Math.min(100, 20 + (temperature - 40) * 1.6));
-  function text(key: `preview-${string}`): string {
-    return (locale === 'fr' ? resolve(bundles.fr.preview, key) : undefined) ?? resolve(bundles.en.preview, key) ?? key;
-  }
+  const text = (key: `preview-${string}`): string => message(locale, key);
 
   // Interactive state, seeded once from the given values: the lab re-creates the item
   // for every new post, and each matrix cell is an item of its own.

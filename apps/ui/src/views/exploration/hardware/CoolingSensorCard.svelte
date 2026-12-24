@@ -119,7 +119,7 @@
     <span class="card-icon" aria-hidden="true">
       <CoolingIcons name={sensor.kind === 'time-avg' ? 'sensor-avg' : 'sensor-mix'} />
     </span>
-    <h3 class="card-title" title={displayName}>{displayName}</h3>
+    <h3 class="card-title" title={displayName}><bdi>{displayName}</bdi></h3>
     <div class="card-menu">
       <PopupMenu
         label={t('cooling-sensor-actions', { name: displayName })}
@@ -280,7 +280,7 @@
     <ul class="member-list" aria-label={t('cooling-sensor-sources-list', { name: displayName })}>
       {#each memberInfos as member (member.id)}
         <li class="member-item">
-          <span class="member-name" title={member.name}>{member.name}</span>
+          <span class="member-name" title={member.name}><bdi>{member.name}</bdi></span>
           <span class="member-value u-tabular">
             {readingText(member.reading, (val) => celsius(Math.round(val * 10) / 10))}
           </span>
