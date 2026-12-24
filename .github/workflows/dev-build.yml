@@ -9,9 +9,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/dev-build.yml
-      - scripts/test-installer.ps1
+      - scripts/test-installer*
       - apps/ui/package.json
-      - apps/ui/src-tauri/installer-hooks.nsh
+      - apps/ui/src-tauri/installer-*.nsh
       - apps/ui/src-tauri/tauri.conf.json
   workflow_dispatch:
 

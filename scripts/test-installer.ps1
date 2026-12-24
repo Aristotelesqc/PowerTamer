@@ -78,11 +78,88 @@ function Test-CoreAnswers {
     $LASTEXITCODE -eq 0
 }
 
-# Stands in for a pwrtmr command that runs for a chosen number of seconds, then ends with code 7.
+function Set-Marks {
+    # An extra byte at the end marks each installed program, which ignores it.
+    foreach ($name in $programs.Keys) {
+        $marked = [IO.File]::Open((Join-Path $app $name), 'Append')
+        $marked.WriteByte(0)
+        $marked.Close()
+    }
+}
+
+function Get-Marks { ($programs.Keys | ForEach-Object { Get-Sha256 (Join-Path $app $_) }) -join ',' }
+
+function Start-Core {
+    $process = Start-Program $core @('--background')
+    Wait-Until 'the installed core answers' { Test-CoreAnswers }
+    $process
+}
+
+# The installer starts a core it stopped again, so a new one must answer.
+function Assert-Restarted($Previous) {
+    if (-not $Previous.HasExited) { throw 'The previous core still runs.' }
+    Wait-Until 'PowerTamer runs again' { (Get-Core) -and (Test-CoreAnswers) }
+}
+
+function Stop-Core {
+    & $client quit | Out-Host
+    Wait-Until 'the core has ended' { -not (Get-Core) }
+}
+
+function Assert-Log([string]$Expected) {
+    $lines = @(Get-Content -LiteralPath (Join-Path $app 'logs\installer.log'))
+    $line = $lines | Where-Object { $_ -clike '*core stopped by*' } | Select-Object -Last 1
+    if ($line -cnotlike "*core stopped by: $Expected (*") { throw "Unexpected end of the core: $line" }
+}
+
+# Puts the stand-in in place of pwrtmr, with the answers it gives, one for each call. For the answer
+# "real", it calls a true pwrtmr beside the core, where pwrtmr also works.
+function Set-Answers([string[]]$Answers) {
+    $folder = Split-Path $client
+    Copy-Item -LiteralPath (Join-Path $Built 'pwrtmr.exe') -Destination $app -Force
+    Copy-Item -LiteralPath $standIn -Destination $client -Force
+    Remove-Item -LiteralPath (Join-Path $folder 'stand-in.log') -ErrorAction SilentlyContinue
+    Set-Content -LiteralPath (Join-Path $folder 'stand-in.txt') -Value $Answers
+}
+
+# Gives back the calls that pwrtmr got, and removes what the stand-in left.
+function Get-Calls {
+    $folder = Split-Path $client
+    Get-Content -LiteralPath (Join-Path $folder 'stand-in.log')
+    Remove-Item -Path (Join-Path $folder 'stand-in.*'), (Join-Path $app 'pwrtmr.exe')
+}
+
+# Runs a program of the install folder as a service would, in session 0.
+$task = 'PowerTamer installer test'
+if ((Get-Process -Id $PID).SessionId -eq 0) { throw 'This test needs a runner outside session 0, where services run.' }
+function Start-Elsewhere([string]$Path) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($Path)
+    $null = Register-ScheduledTask -TaskName $task -Force `
+        -Action (New-ScheduledTaskAction -Execute $Path -Argument '600') `
+        -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest)
+    Start-ScheduledTask -TaskName $task
+    $find = {
+        Get-Process -Name $name -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $Path -and $_.SessionId -eq 0 }
+    }
+    Wait-Until 'the program runs in session 0' { & $find }
+    $process = & $find
+    # The installer has the same rights as this script. Without access to the program, it would leave it
+    # running whatever its session, and the step would prove nothing.
+    if ($null -eq $process.Handle) { throw 'This test needs the right to end a program of session 0.' }
+    $process
+}
+
+function Stop-Elsewhere($Process) {
+    $Process.Kill()
+    $Process.WaitForExit()
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+}
+
 $standIn = Join-Path $work 'stand-in.exe'
-$code = 'public static class P { public static int Main(string[] a) { System.Threading.Thread.Sleep(int.Parse(a[0]) * 1000); return 7; } }'
-powershell.exe -NoProfile -Command "Add-Type -OutputType ConsoleApplication -OutputAssembly '$standIn' -TypeDefinition '$code'"
-if ($LASTEXITCODE -ne 0) { throw 'Could not build the stand-in for pwrtmr.' }
+$compiler = Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $compiler /nologo "/out:$standIn" (Join-Path $PSScriptRoot 'test-installer-stand-in.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Could not build the stand-in for the programs.' }
 
 Write-Host '1. A new install holds the three programs, and pwrtmr finds the core beside its folder.'
 Install 0
@@ -93,92 +170,65 @@ $answer = (& $client quit | Out-String).TrimEnd()
 if ($LASTEXITCODE -ne 0 -or $answer -cne 'status=not_running') { throw "Unexpected answer to quit: $answer" }
 
 Write-Host '2. An install waits for a short command to end by itself.'
-$running = Start-Program $core
-Wait-Until 'the installed core answers' { Test-CoreAnswers }
-Copy-Item -LiteralPath $standIn -Destination $client -Force
+$running = Start-Core
+Set-Answers 'real'
 $short = Start-Program $client @('4')
 Install 0
+$null = Get-Calls
 if (-not $short.HasExited -or $short.ExitCode -ne 7) { throw 'The installer did not wait for the short command.' }
 # The installer stops the core just before it waits for pwrtmr.
 if (-not $running.HasExited -or ($short.ExitTime - $running.ExitTime).TotalSeconds -lt 1) {
     throw 'The short command ended before the installer waited for it.'
 }
 Assert-Installed
+Assert-Restarted $running
+Assert-Log 'clean quit'
+Stop-Core
 
 Write-Host '3. An install ends a long command of the installed pwrtmr, and no other pwrtmr.'
-Copy-Item -LiteralPath $standIn -Destination $client -Force
+Set-Answers 'real'
 $elsewhere = Join-Path $work 'pwrtmr.exe'
 Copy-Item -LiteralPath $standIn -Destination $elsewhere
 $other = Start-Program $elsewhere @('600')
 $long = Start-Program $client @('600')
 Install 0
+$null = Get-Calls
 if (-not $long.HasExited -or $long.ExitCode -ne 1) { throw 'The installer did not end the long command.' }
 if ($other.HasExited) { throw 'The installer ended a pwrtmr of another folder.' }
+if (Get-Core) { throw 'The installer started a core that did not run before.' }
 Assert-Installed
 
 Write-Host '4. An install leaves the installed pwrtmr of another Windows session running, and refuses.'
-Copy-Item -LiteralPath $standIn -Destination $client -Force
-$before = Get-Sha256 $client
-$session = (Get-Process -Id $PID).SessionId
-if ($session -eq 0) { throw 'This step needs a runner outside session 0, where services run.' }
-$task = 'PowerTamer installer test'
-$null = Register-ScheduledTask -TaskName $task `
-    -Action (New-ScheduledTaskAction -Execute $client -Argument '600') `
-    -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest)
-Start-ScheduledTask -TaskName $task
-Wait-Until 'the command runs in session 0' {
-    $script:service = Get-Process -Name pwrtmr -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $client -and $_.SessionId -eq 0 }
-    $service
-}
-$null = $service.Handle
+Set-Answers 'real'
+$before = Get-Marks
+$service = Start-Elsewhere $client
 $mine = Start-Program $client @('600')
 Install 2
+$null = Get-Calls
 if (-not $mine.HasExited -or $mine.ExitCode -ne 1) { throw 'The installer did not end the command of its own session.' }
 if ($service.HasExited) { throw 'The installer ended a pwrtmr of another session.' }
-if ((Get-Sha256 $client) -cne $before) { throw 'The refused install replaced pwrtmr.' }
-$service.Kill()
-$service.WaitForExit()
-Unregister-ScheduledTask -TaskName $task -Confirm:$false
+if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
+Stop-Elsewhere $service
 Install 0
 Assert-Installed
 
 Write-Host '5. An install that cannot replace pwrtmr changes nothing and leaves PowerTamer running.'
-# An extra byte at the end marks each installed program, which ignores it.
-$installed = $programs.Keys | ForEach-Object { Join-Path $app $_ }
-foreach ($path in $installed) {
-    $marked = [IO.File]::Open($path, 'Append')
-    $marked.WriteByte(0)
-    $marked.Close()
-}
-$before = ($installed | ForEach-Object { Get-Sha256 $_ }) -join ','
-$first = Start-Program $core
-Wait-Until 'the installed core answers' { Test-CoreAnswers }
+Set-Marks
+$before = Get-Marks
+$first = Start-Core
 $held = [IO.File]::Open($client, 'Open', 'Read', 'Read')
 try {
     Install 2
 } finally {
     $held.Close()
 }
-$after = ($installed | ForEach-Object { Get-Sha256 $_ }) -join ','
-if ($after -cne $before) { throw 'The refused install replaced a program.' }
-if (-not $first.HasExited) { throw 'The first core still runs.' }
-Wait-Until 'PowerTamer runs again' { (Get-Core) -and (Test-CoreAnswers) }
+if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
+Assert-Restarted $first
+$first = Get-Core
 
-Write-Host '6. An install stops the running core and replaces everything.'
-Install 0
-if (Get-Core) { throw 'The core still runs.' }
-Assert-Installed
-
-Write-Host '7. An install that meets a file in use during the copy fails, and the next one repairs it.'
-foreach ($path in $installed) {
-    $marked = [IO.File]::Open($path, 'Append')
-    $marked.WriteByte(0)
-    $marked.Close()
-}
+Write-Host '6. An install that fails during the copy starts PowerTamer again, and the next one repairs it.'
 $window = Join-Path $app 'powertamer-ui.exe'
 $before = Get-Sha256 $window
-# With no core to stop, the installer does not look at this file before the copy.
 $held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
 try {
     Install 2
@@ -187,22 +237,129 @@ try {
 }
 # The window is copied first, so a new one shows that the copy had started.
 if ((Get-Sha256 $window) -ceq $before) { throw 'The install failed before the copy.' }
+Assert-Restarted $first
+$first = Get-Core
+Install 0
+Assert-Installed
+Assert-Restarted $first
+Stop-Core
+
+Write-Host '7. An install refuses before it stops anything while an update holds the lock.'
+Set-Marks
+$before = Get-Marks
+$lock = [IO.File]::Open((Join-Path $app 'updates\update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+    Install 2
+} finally {
+    $lock.Close()
+}
+if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
+
+Write-Host '8. An install refuses before it stops anything while PowerTamer runs in another session.'
+Install 0
+Copy-Item -LiteralPath $standIn -Destination $window -Force
+$service = Start-Elsewhere $window
+$first = Start-Core
+Install 2
+if ($service.HasExited) { throw 'The installer ended a program of another session.' }
+if ($first.HasExited) { throw 'The refused install stopped the core.' }
+Stop-Elsewhere $service
+
+Write-Host '9. When the stop is not clean, the installer asks for a plain quit.'
+Set-Answers '5 status=refused reason=restoration_not_clean restoration=incomplete', 'real'
+Install 0
+$calls = @(Get-Calls)
+if ($calls.Count -ne 2 -or $calls[0] -cne '--kv quit --installer-stop --require-clean --timeout 30' -or
+    ($calls[1] -replace ' +', ' ') -cne '--kv quit --installer-stop --timeout 30') {
+    throw "Unexpected calls: $($calls -join ' | ')"
+}
+Assert-Installed
+Assert-Restarted $first
+Assert-Log 'plain quit'
+
+Write-Host '10. Any other refusal of the core stops the install, and the core stays.'
+$first = Get-Core
+Set-Answers '5 status=refused reason=update_in_progress'
+Install 2
+if (@(Get-Calls).Count -ne 1) { throw 'The installer asked again.' }
+if ($first.HasExited) { throw 'The refused install stopped the core.' }
+
+Write-Host '11. When pwrtmr does not work, the installer closes the window of the core.'
+Set-Answers '1 status=error reason=os_error'
+Install 0
+$null = Get-Calls
+Assert-Installed
+Assert-Restarted $first
+Assert-Log 'WM_CLOSE'
+Stop-Core
+
+Write-Host '12. A core that is stuck is ended last, and the new one runs.'
+foreach ($stage in 'restoring', 'connecting') {
+    Copy-Item -LiteralPath $standIn -Destination $core -Force
+    $stuck = Start-Program $core @('core')
+    Start-Sleep -Seconds 2
+    Set-Answers "12 status=timeout stage=$stage"
+    Install 0
+    $null = Get-Calls
+    if ($stuck.ExitCode -ne 1) { throw 'The installer did not end the stuck core.' }
+    Assert-Installed
+    Assert-Restarted $stuck
+    Assert-Log 'forced end'
+    Stop-Core
+}
+
+Write-Host '13. A program that keeps the lock without a core is ended, and no core is started.'
+Copy-Item -LiteralPath $standIn -Destination $window -Force
+$left = Start-Program $window @('lock')
+Start-Sleep -Seconds 2
+Install 0
+if (-not $left.HasExited -or $left.ExitCode -ne 1) { throw 'The installer did not end the program that kept the lock.' }
+if (Get-Core) { throw 'The installer started a core that did not run before.' }
+Assert-Installed
+
+Write-Host '14. The uninstaller never ends a core by force, because no other core would come after it.'
+Copy-Item -LiteralPath $standIn -Destination $core -Force
+$stuck = Start-Program $core @('core')
+Start-Sleep -Seconds 2
+Set-Answers '12 status=timeout stage=restoring'
+$uninstaller = Join-Path $app 'uninstall.exe'
+# With this option it runs in place, so its exit code can be read.
+$process = Start-Program $uninstaller @('/S', "_?=$app")
+if (-not $process.WaitForExit(120000)) { throw 'The uninstaller did not end.' }
+if ($process.ExitCode -ne 2) { throw "The uninstaller ended with $($process.ExitCode), not 2." }
+$null = Get-Calls
+if ($stuck.HasExited) { throw 'The uninstaller ended the core.' }
+$stuck.Kill()
+$stuck.WaitForExit()
 Install 0
 Assert-Installed
 
-Write-Host '8. The uninstaller ends a long command and removes the three programs.'
-Copy-Item -LiteralPath $standIn -Destination $client -Force
+Write-Host '15. The uninstaller stops the core, ends a long command and removes the three programs.'
+$first = Start-Core
+Set-Answers 'real'
 $long = Start-Program $client @('600')
-$null = Start-Program (Join-Path $app 'uninstall.exe') @('/S')
+$null = Start-Program $uninstaller @('/S')
 # The uninstaller continues from a copy, so its first process ends at once.
 Wait-Until 'the programs are removed' {
-    -not (Test-Path -LiteralPath (Join-Path $app 'uninstall.exe')) -and
-    -not (Test-Path -LiteralPath (Join-Path $app 'cli')) -and
+    -not (Test-Path -LiteralPath $uninstaller) -and
+    -not (Test-Path -LiteralPath $client) -and
     -not (Test-Path -LiteralPath $core) -and
-    -not (Test-Path -LiteralPath (Join-Path $app 'powertamer-ui.exe'))
+    -not (Test-Path -LiteralPath $window)
 }
+$null = Get-Calls
+if (-not $first.HasExited -or (Get-Core)) { throw 'The uninstaller left a core running.' }
 if (-not $long.HasExited -or $long.ExitCode -ne 1) { throw 'The uninstaller did not end the long command.' }
 if ($other.HasExited) { throw 'The uninstaller ended a pwrtmr of another folder.' }
-
 $other.Kill()
+
+Write-Host '16. With nothing running, the uninstaller also removes the folder of pwrtmr.'
+Install 0
+$null = Start-Program $uninstaller @('/S')
+Wait-Until 'the programs are removed' {
+    -not (Test-Path -LiteralPath $uninstaller) -and
+    -not (Test-Path -LiteralPath (Split-Path $client)) -and
+    -not (Test-Path -LiteralPath $core) -and
+    -not (Test-Path -LiteralPath $window)
+}
+Get-Content -LiteralPath (Join-Path $app 'logs\installer.log')
 Write-Host 'The installer passed.'

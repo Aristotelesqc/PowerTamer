@@ -3,12 +3,29 @@
 The development build of `pwrtmr.exe` uses the PowerTamer core of the same build.
 Use the console program beside `powertamer.exe` or in its `cli\` subfolder. The installer and the ZIP
 of a development build put it in `cli\`; the folder is not on `PATH` yet, so call the program by its
-full path. The installer still stops the core with a window message, not with `pwrtmr quit`
-([ADR 0035](adr/0035-command-line-client.md) §5). Then it waits up to 5 seconds for the installed
-`pwrtmr` to finish and ends the commands that still run in the same Windows session. If the file is
-still in use, it changes nothing, starts PowerTamer again if it had stopped it, and ends with code 2.
-If a program starts again during the copy, the installer also ends with code 2, but some files may
-already be replaced and the installer does not start PowerTamer again: run the installer again.
+full path.
+
+## What the installer does to a running PowerTamer
+
+Before it stops anything, the installer refuses while an update is being installed, or while
+PowerTamer runs from the same folder in another Windows session. Then it stops the core in this order
+([ADR 0035](adr/0035-command-line-client.md) §5), and goes on as soon as the core has ended:
+
+1. `pwrtmr quit --require-clean`;
+2. `pwrtmr quit`, only when the core answered that the stop would not be clean;
+3. a window message, when `pwrtmr` is missing or does not work;
+4. ending the core and the settings window of this folder and this session, when the core is stuck.
+
+It then waits up to 5 seconds for the installed `pwrtmr` to finish and ends the commands that still run
+in this session, and it keeps `update.lock` until the files are in place. If it stopped a core, it
+starts PowerTamer again, whatever the result.
+
+A refusal ends with code 2 and changes no file. If a program starts again during the copy, the
+installer also ends with code 2, but some files may already be replaced: run it again.
+`%LOCALAPPDATA%\PowerTamer\logs\installer.log` says which step ended the core.
+
+The uninstaller works the same way, but never ends a core by force and does not start one after a
+removal.
 
 ## Commands
 
@@ -53,7 +70,7 @@ with `status` and optional `reason`, `result` and `details`. Help and version us
 
 When the real pipe is missing, quit asks the matching executable once whether this session
 has a core. If present, quit retries the pipe every 250 ms within the original timeout.
-A timeout never proves that the core stopped. This build does not yet use window messages
+A timeout never proves that the core stopped. `pwrtmr` does not yet use window messages
 as a fallback. Do not use this check alone to decide whether files are safe to replace.
 
 ## Internal interface
