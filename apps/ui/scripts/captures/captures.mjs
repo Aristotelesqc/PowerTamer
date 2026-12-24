@@ -91,7 +91,8 @@ async function take(browser, base, request, shot, path) {
     await page.locator(`[data-route-id="${shot.page}"][aria-current="page"]`).first().waitFor({ state: 'attached' });
     await page.setViewportSize({ width: shot.width, height: 850 });
     await page.evaluate((text) => { document.documentElement.style.fontSize = text === 100 ? '' : `${text}%`; }, shot.text);
-    for (const text of request.click) await main.getByText(text, { exact: true }).first().click();
+    // Some controls hold a hidden copy of their text, to keep their width.
+    for (const text of request.click) await main.getByText(text, { exact: true }).filter({ visible: true }).first().click();
     if (request.expand) {
       // Unfolding one can show others inside it.
       const folded = main.locator('.pt-expander-summary[aria-expanded="false"]:not([aria-disabled="true"], :disabled):visible');
