@@ -751,6 +751,10 @@ in a trailing control slot.
 
 - A native auto popover anchors to its trigger, `0.25rem` (`--space-1`) away on the block axis, and can flip to fit. It uses `--surface-picker-solid`, `--stroke-flyout`, `--shadow-flyout` and the overlay radius, as WinUI's MenuFlyout casts a ThemeShadow. Items use the narrow `MenuFlyoutItemThemePaddingNarrow` in `MenuFlyout_themeresources.xaml` (`11,4,11,5`), with wrapping labels, a checkmark slot for checkable groups and internal keyboard focus outlines.
 
+### Tray Menu
+
+- The owner chose that the tray menu matches the Windows 11 XAML menus (File Explorer, the taskbar) in material, corners, shadow, outline and motion. The core draws it, outside the main window and its tokens, so the values live in [ADR 0024](docs/adr/0024-tray-menu-composition.md) and are not copied here. Not implemented yet (#206).
+
 ### InfoBar (`.pt-infobar`)
 
 - **Anatomy:** `min-block-size: 3rem` (`48 px`), `padding-block: 0.875rem` (`--infobar-padding-block`, the `14 px` title margin, which puts the icon `16 px` from the top as `InfoBarIconMargin` does), `padding-inline: 1rem`, `0.25rem` (`4 px`) radius, `1px solid var(--stroke-card)`, semantic background (`--status-*-bg` via `data-tone="info" | "success" | "caution" | "critical"`), `1rem` (`16 px`) semantic icon (`--status-*-fg`) `0.875rem` (`14 px`, `--infobar-icon-gap`) before the text, drawn for every tone as a filled circle with its glyph knocked out (information, check, exclamation for caution, cross for critical), `Body Strong` title, `Body` `--text-primary` message, optional inline-end action that can wrap below the message, and optional dismiss button on non-blocking notices (`--infobar-dismiss-size`, `2.375rem` / `38 px` from `InfoBarCloseButtonSize`).
