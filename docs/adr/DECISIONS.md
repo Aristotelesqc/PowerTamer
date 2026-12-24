@@ -71,7 +71,7 @@ marks a change that is accepted but not yet in effect.
 | [0041](0041-hybrid-gpu-temperature.md) GPU temperature on hybrid laptops | accepted | — |
 | [0042](0042-pwrtmr-hardware-and-signals.md) `pwrtmr hardware` and signals on `watch` | accepted | — |
 | [0043](0043-any-script-and-lagging-translations.md) Any script and direction, and translations that may lag | accepted | — |
-| [0045](0045-display-requests-at-lock.md) Display requests at lock | proposed, not in force | — (would partially supersede 0011 §4 for the pre-timeout Off at lock, and extend 0039 §§2, 3 and 6) |
+| [0045](0045-display-requests-at-lock.md) Display requests at lock | proposed, not in force | — (would partially supersede 0011 §4 for two triggers, the pre-timeout Off at lock and the Off after Windows' own display-off, and 0039 §4 for the first; would extend 0039 §§2, 3 and 6) |
 
 ## Process and repository
 
@@ -853,8 +853,10 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
 
 Not in force until accepted.
 
-- [ADR 0045](0045-display-requests-at-lock.md): the pre-timeout Off at lock turns the monitor off even
-  when an application asks to keep the displays on. A setting per monitor, off by default and offered
-  only once the core is shown to see such requests while locked, leaves the monitor on for as long as
-  the request lasts; an unknown state counts as a request. Unlocked, requests are still respected. The
-  owner reopens the default if the capture of #109 contradicts it (#17, #464).
+- [ADR 0045](0045-display-requests-at-lock.md): on a monitor where the user enabled the pre-timeout
+  Off at lock, that Off is sent even when an application asks to keep the displays on. A setting per
+  monitor, off by default and offered only once a test on Windows passes (§2), makes PowerTamer hold
+  back its own Off while a request is seen or the state is unknown; Windows can still turn the
+  displays off. The Off that follows Windows' own display-off is not checked against requests. Every
+  other new Off still yields to them, and every other veto stays. The owner reopens the default if
+  the capture of #109 contradicts it (#17, #464, #536).
