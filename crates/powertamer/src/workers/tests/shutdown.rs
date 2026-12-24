@@ -40,7 +40,7 @@ fn shutdown_never_writes_while_display_yielded() {
     assert_eq!(h.journal.entries().len(), 1);
 }
 
-struct BlockingJournalFs {
+pub(super) struct BlockingJournalFs {
     inner: FakeJournalFs,
     stall_writes: std::sync::atomic::AtomicBool,
     entered: Mutex<bool>,
@@ -49,7 +49,7 @@ struct BlockingJournalFs {
 }
 
 impl BlockingJournalFs {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             inner: FakeJournalFs::new(),
             stall_writes: std::sync::atomic::AtomicBool::new(false),
@@ -59,18 +59,18 @@ impl BlockingJournalFs {
         }
     }
 
-    fn arm_stall(&self) {
+    pub(super) fn arm_stall(&self) {
         self.stall_writes.store(true, Ordering::SeqCst);
     }
 
-    fn wait_entered(&self) {
+    pub(super) fn wait_entered(&self) {
         let mut g = self.entered.lock().unwrap_or_else(|p| p.into_inner());
         while !*g {
             g = self.cv.wait(g).unwrap_or_else(|p| p.into_inner());
         }
     }
 
-    fn release_all(&self) {
+    pub(super) fn release_all(&self) {
         self.released.store(true, Ordering::SeqCst);
         self.stall_writes.store(false, Ordering::SeqCst);
         self.cv.notify_all();
@@ -91,6 +91,13 @@ impl crate::journal::store::JournalFs for BlockingJournalFs {
         dir: &std::path::Path,
     ) -> std::io::Result<Vec<crate::journal::store::SessionFileEntry>> {
         self.inner.list_session_files(dir)
+    }
+
+    fn list_set_aside_files(
+        &self,
+        dir: &std::path::Path,
+    ) -> std::io::Result<Vec<crate::journal::store::SetAsideFile>> {
+        self.inner.list_set_aside_files(dir)
     }
 
     fn write_atomic_replace(

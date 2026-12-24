@@ -76,6 +76,11 @@ export const CONTRACTS = [
   { name: 'number-input', host: 'number-input.contract.playwright.js', url: SETTINGS, tags: ['number-input', 'expander', 'tiers'] },
   { name: 'tab-order', host: 'tab-order.contract.playwright.js', url: SETTINGS, tags: ['focus', 'general', 'keep-awake', 'tiers', 'status'] },
   { name: 'dialog-nav', host: 'dialog-nav.contract.playwright.js', url: SETTINGS, tags: ['dialog', 'navigation'], anchors: ['settings-card'] },
+  { name: 'navigation-fold', host: 'navigation-fold.contract.playwright.js', url: SETTINGS, tags: ['navigation', 'layout', 'focus'] },
+  {
+    name: 'navigation-fold-rtl', host: 'navigation-fold.contract.playwright.js', url: `${SETTINGS}&system=ar-XB`,
+    options: { locales: ['ar-XB'] }, tags: ['navigation', 'layout', 'focus', 'languages'],
+  },
   { name: 'motion', host: 'motion.contract.playwright.js', url: SETTINGS, tags: ['navigation', 'motion'] },
   {
     name: 'scenario-layout', host: 'scenario-layout.contract.playwright.js', url: SETTINGS,
@@ -111,6 +116,10 @@ export const CONTRACTS = [
     name: 'component-languages', host: 'component-languages.contract.playwright.js', url: 'harness/lab.html?lang=en-XA',
     anchors: ['curve-preview'],
     options: { known: [] }, tags: ['languages', 'layout', 'harness', 'windows-fonts'],
+  },
+  {
+    name: 'icons', host: 'icons.contract.playwright.js', url: 'harness/lab.html?lang=en',
+    tags: ['harness', 'icon'], anchors: ['icon'],
   },
   {
     name: 'script-fonts', host: 'script-fonts.contract.playwright.js', url: 'harness/primitives.html?lang=en',

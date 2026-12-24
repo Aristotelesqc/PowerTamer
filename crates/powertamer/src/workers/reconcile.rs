@@ -231,24 +231,54 @@ impl MonitorWorkerPool {
         }
     }
 
-    /// Updates console session authorization; relinquishes ownership if console is lost.
+    /// Updates console session authorization. Relinquishes ownership if the console is lost, and
+    /// lifts that block where nothing is left to resolve once this session holds it again.
     pub fn update_auth(&self, auth: SessionAuth) {
-        let callback = {
+        let (callback, lifted) = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let changed = state.auth != auth;
             state.auth = auth;
-            if changed {
+            let callback = if changed {
                 clear_restore_followups(&mut state);
                 state.on_followups_changed.clone()
             } else {
                 None
-            }
+            };
+            (callback, self.shared.lift_console_yield(&mut state))
         };
         if let Some(callback) = callback {
             callback();
         }
+        self.shared.console_yield_lifted(lifted);
         if !auth.holds_physical_console() {
             self.yield_ownership_all(YieldCause::OtherSessionActive);
+        }
+    }
+
+    /// Whether this session is not known to hold the console.
+    #[cfg(any(windows, test))]
+    pub fn console_lost(&self) -> bool {
+        !self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .auth
+            .holds_physical_console()
+    }
+
+    /// Asks again who holds the console, only while this session is not known to hold it.
+    ///
+    /// Windows can give no answer at the moment of the return, and sends no event once it can.
+    /// Any answer but "this session" changes nothing, so this can lift a block but never set one.
+    #[cfg(any(windows, test))]
+    pub fn recheck_lost_console(&self, query: impl FnOnce() -> SessionAuth) {
+        if !self.console_lost() {
+            return;
+        }
+        let auth = query();
+        if auth.holds_physical_console() {
+            self.update_auth(auth);
         }
     }
 
@@ -305,7 +335,7 @@ impl MonitorWorkerPool {
                 slot.generation = slot.generation.saturating_add(1);
                 slot.latest_intent = Some(DesiredIntent::YieldLoss { cause });
                 slot.pending = None;
-                slot.relinquished = true;
+                slot.yielded.get_or_insert(cause);
             }
         }
         self.cancel_restore_followups();
@@ -355,7 +385,7 @@ impl MonitorWorkerPool {
             slot.generation = slot.generation.saturating_add(1);
             slot.latest_intent = Some(DesiredIntent::YieldLoss { cause });
             slot.pending = None;
-            slot.relinquished = !confirmed_on;
+            slot.yielded = (!confirmed_on).then_some(cause);
             slot.followups
                 .take()
                 .and(state.on_followups_changed.clone())
@@ -506,9 +536,6 @@ impl MonitorWorkerPool {
                 if !slot.worker_running && slot.followups.is_none() {
                     slot.generation = slot.generation.max(entry.generation);
                 }
-                if entry.phase == EntryPhase::Relinquished {
-                    slot.relinquished = true;
-                }
             }
         }
 
@@ -644,7 +671,6 @@ impl MonitorWorkerPool {
                             ("cause", FieldValue::Str(cause.as_str())),
                         ],
                     );
-                    let mut relinquished_in_journal = false;
                     let _ = self.shared.journal.mutate_batch(
                         |list| {
                             if let Some(target) =
@@ -653,20 +679,12 @@ impl MonitorWorkerPool {
                                 target.phase = EntryPhase::Relinquished;
                                 target.generation = target.generation.saturating_add(1);
                                 target.updated_at_utc = now_utc.clone();
-                                relinquished_in_journal = true;
                                 return true;
                             }
                             false
                         },
                         &self.shared.logger,
                     );
-                    if relinquished_in_journal {
-                        let mut s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.slots
-                            .entry(Self::key(&entry.resource_id))
-                            .or_default()
-                            .relinquished = true;
-                    }
                 }
                 ReconcileAction::KeepAmbiguous => {
                     let rhash = resource_hash(&entry.resource_id);
@@ -902,15 +920,14 @@ impl MonitorWorkerPool {
                 if !slot.worker_running && slot.followups.is_none() {
                     slot.generation = slot.generation.max(entry.generation);
                 }
-                if entry.phase == EntryPhase::Relinquished {
-                    slot.relinquished = true;
-                }
 
                 if entry.phase.authorizes_automatic_restore()
                     && matches!(slot.latest_intent, Some(DesiredIntent::On))
                     && seen_pending.insert(key)
                 {
-                    let slot_relinquished = slot.relinquished;
+                    let slot_relinquished = self
+                        .shared
+                        .is_relinquished(&Self::key(&entry.resource_id), Some(slot));
                     let slot_degraded = slot.degraded;
                     let wake_at_lock = Self::effective_wake_at_lock_screen(
                         &settings_map,
@@ -1063,7 +1080,7 @@ pub(super) fn clear_restore_followups(state: &mut PoolState) {
 fn restore_followup_deadline(slot: &MonitorSlot) -> Option<u64> {
     let followups = slot.followups.as_ref()?;
     if slot.degraded
-        || slot.relinquished
+        || slot.yielded.is_some()
         || (!followups.verification_only && !matches!(slot.latest_intent, Some(DesiredIntent::On)))
     {
         return None;

@@ -87,12 +87,16 @@ jobs:
           Set-Content -LiteralPath $configPath -Value $config -Encoding utf8
           pnpm --dir apps/ui exec tauri build --config $configPath '--' --locked
           if ($LASTEXITCODE -ne 0) { throw 'tauri build failed.' }
-          # The languages come from tauri.conf.json, which this configuration is merged into.
+          # The languages come from tauri.conf.json, which this configuration is merged into. NSIS takes
+          # the first one when Windows uses a language that the installer does not have.
           $nsi = Get-ChildItem "$env:CARGO_TARGET_DIR/release/nsis" -Recurse -Filter installer.nsi
           if (@($nsi).Count -ne 1) { throw 'Expected exactly one generated installer script.' }
           $languages = @(Select-String -LiteralPath $nsi.FullName -Pattern '^!insertmacro MUI_LANGUAGE "(.+)"' |
             ForEach-Object { $_.Matches[0].Groups[1].Value })
-          if (($languages -join ',') -cne 'English,French') { throw "Unexpected installer languages: $languages" }
+          $expected = @((Get-Content -LiteralPath 'apps/ui/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).bundle.windows.nsis.languages)
+          if ($expected[0] -cne 'English' -or ($languages -join ',') -cne ($expected -join ',')) {
+            throw "Installer languages: '$($languages -join ',')', expected '$($expected -join ',')' with English first."
+          }
       - name: Package ZIP and checksum
         run: |
           $changes = git status --porcelain --untracked-files=no

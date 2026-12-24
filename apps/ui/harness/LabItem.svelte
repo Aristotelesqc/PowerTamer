@@ -15,6 +15,7 @@
   import Button from '../src/components/Button.svelte';
   import DisclosureButton from '../src/components/DisclosureButton.svelte';
   import DisclosurePanel from '../src/components/DisclosurePanel.svelte';
+  import Icon from '../src/components/Icon.svelte';
   import InfoBar from '../src/components/InfoBar.svelte';
   import MonitorLayout from '../src/components/MonitorLayout.svelte';
   import Select from '../src/components/Select.svelte';
@@ -24,6 +25,7 @@
   import Slider from '../src/components/Slider.svelte';
   import ToggleSwitch from '../src/components/ToggleSwitch.svelte';
   import { untrack } from 'svelte';
+  import { EXPLORATORY_ICONS, ICONS, type IconName } from '../src/icons';
   import { message } from './languages';
   import { MONITOR_ARRANGEMENTS } from './monitor-layout-samples';
 
@@ -81,14 +83,11 @@
   ] as const;
   const arrangement = $derived(MONITOR_ARRANGEMENTS[String(props.arrangement)] ?? MONITOR_ARRANGEMENTS['portrait-left']);
   const tiles = $derived(arrangement.tiles.map(({ labelKey, ...tile }) => ({ ...tile, label: text(labelKey) })));
+  const icons = $derived(props.name === 'all' ? [...ICONS, ...EXPLORATORY_ICONS] : [props.name as IconName]);
   const tone = $derived((props.tone as 'info' | 'success' | 'caution' | 'critical') ?? 'info');
 </script>
 
-{#snippet monitor()}
-  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-    <path d="M3.5 2A2.5 2.5 0 0 0 1 4.5v5A2.5 2.5 0 0 0 3.5 12h4v1.5h-2a.5.5 0 0 0 0 1h5a.5.5 0 0 0 0-1h-2V12h4A2.5 2.5 0 0 0 15 9.5v-5A2.5 2.5 0 0 0 12.5 2h-9ZM2 4.5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 9.5v-5Z" />
-  </svg>
-{/snippet}
+{#snippet monitor()}<Icon name="monitor" />{/snippet}
 
 {#snippet noticeAction()}
   <Button>{text('preview-notice-action')}</Button>
@@ -259,6 +258,13 @@
   >
     <p>{text('preview-dialog-body')}</p>
   </CalibrationDialog>
+{:else if component === 'Icon'}
+  <h2 id="{uid}-icons">{text('preview-icons')}</h2>
+  <ul class="lab-icons" aria-labelledby="{uid}-icons" style:--lab-icon-size="{Number(props.size) / 16}rem">
+    {#each icons as name (name)}
+      <li data-lab-icon={name}><span class="lab-icon"><Icon {name} /></span></li>
+    {/each}
+  </ul>
 {/if}
 
 {#snippet labCommands()}

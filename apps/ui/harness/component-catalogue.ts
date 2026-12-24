@@ -4,7 +4,7 @@
 // come from components.manifest.ts. component-catalogue.test.mjs keeps this list, the
 // component files, the lab entries and both catalogs in step.
 
-export type Family = 'action' | 'input' | 'container' | 'feedback' | 'navigation' | 'data' | 'overlay';
+export type Family = 'action' | 'input' | 'container' | 'feedback' | 'navigation' | 'data' | 'overlay' | 'icon';
 
 export interface CatalogueEntry {
   // The component's file in src/components, without `.svelte`.
@@ -26,7 +26,7 @@ export interface CatalogueEntry {
 
 export const CATALOGUE: readonly CatalogueEntry[] = [
   { file: 'Button', id: 'button', family: 'action', lab: 'Button', related: ['popup-menu'] },
-  { file: 'PopupMenu', id: 'popup-menu', family: 'action', lab: 'PopupMenu', related: ['button'] },
+  { file: 'PopupMenu', id: 'popup-menu', family: 'action', lab: 'PopupMenu', parts: ['icon'], related: ['button'] },
   { file: 'ToggleSwitch', id: 'toggle-switch', family: 'input', lab: 'ToggleSwitch', related: ['settings-card', 'radio-group'] },
   { file: 'Select', id: 'select', family: 'input', lab: 'Select', related: ['radio-group'] },
   { file: 'Slider', id: 'slider', family: 'input', lab: 'Slider', related: ['number-input'] },
@@ -34,10 +34,10 @@ export const CATALOGUE: readonly CatalogueEntry[] = [
   { file: 'RadioGroup', id: 'radio-group', family: 'input', lab: 'RadioGroup', parts: ['radio-button'], related: ['select', 'toggle-switch'] },
   { file: 'RadioButton', id: 'radio-button', family: 'input', lab: 'RadioGroup', related: ['radio-group'] },
   { file: 'SettingsCard', id: 'settings-card', family: 'container', lab: 'SettingsCard', versions: ['v1', 'v2'], related: ['settings-expander', 'toggle-switch'] },
-  { file: 'SettingsExpander', id: 'settings-expander', family: 'container', lab: 'SettingsExpander', related: ['settings-card', 'disclosure-button'] },
-  { file: 'DisclosureButton', id: 'disclosure-button', family: 'container', lab: 'Disclosure', related: ['disclosure-panel', 'settings-expander'] },
+  { file: 'SettingsExpander', id: 'settings-expander', family: 'container', lab: 'SettingsExpander', parts: ['icon'], related: ['settings-card', 'disclosure-button'] },
+  { file: 'DisclosureButton', id: 'disclosure-button', family: 'container', lab: 'Disclosure', parts: ['icon'], related: ['disclosure-panel', 'settings-expander'] },
   { file: 'DisclosurePanel', id: 'disclosure-panel', family: 'container', lab: 'Disclosure', related: ['disclosure-button'] },
-  { file: 'InfoBar', id: 'info-bar', family: 'feedback', lab: 'InfoBar', related: ['dialog'] },
+  { file: 'InfoBar', id: 'info-bar', family: 'feedback', lab: 'InfoBar', parts: ['icon'], related: ['dialog'] },
   { file: 'NavigationView', id: 'navigation-view', family: 'navigation', lab: 'NavigationView' },
   { file: 'LoadMeter', id: 'load-meter', family: 'data', lab: 'LoadMeter', related: ['metric-bar'] },
   { file: 'MetricBar', id: 'metric-bar', family: 'data', lab: 'MetricBar', versions: ['v1'], parts: ['load-meter'], related: ['curve-preview'] },
@@ -45,9 +45,10 @@ export const CATALOGUE: readonly CatalogueEntry[] = [
   { file: 'MonitorLayout', id: 'monitor-layout', family: 'data', lab: 'MonitorLayout', related: ['radio-group'] },
   { file: 'Dialog', id: 'dialog', family: 'overlay', lab: 'Dialog', related: ['info-bar', 'calibration-dialog'] },
   { file: 'CalibrationDialog', id: 'calibration-dialog', family: 'overlay', lab: 'CalibrationDialog', versions: ['v1'], parts: ['dialog'] },
+  { file: 'Icon', id: 'icon', family: 'icon', lab: 'Icon', related: ['button', 'settings-card'] },
 ];
 
-export const FAMILIES: readonly Family[] = ['action', 'input', 'container', 'feedback', 'navigation', 'data', 'overlay'];
+export const FAMILIES: readonly Family[] = ['action', 'input', 'container', 'feedback', 'navigation', 'data', 'overlay', 'icon'];
 
 // The catalogue entries a lab entry shows.
 export const catalogueFor = (lab: string): readonly CatalogueEntry[] => CATALOGUE.filter((entry) => entry.lab === lab);

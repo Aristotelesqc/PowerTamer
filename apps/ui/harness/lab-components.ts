@@ -1,3 +1,5 @@
+import { EXPLORATORY_ICONS, ICONS } from '../src/icons.ts';
+
 // What the lab can drive: each real component with the properties and states worth
 // exploring. A control is a boolean, an enumeration or a number; the lab renders the
 // component with the values the gallery posts. Sample texts come from ui-preview.ftl.
@@ -178,5 +180,14 @@ export const LAB_COMPONENTS: readonly LabComponent[] = [
     anchors: ['calibration-dialog'],
     controls: [{ name: 'open', type: 'boolean', value: true }],
     states: [],
+  },
+  {
+    id: 'Icon',
+    anchors: ['icon'],
+    controls: [
+      { name: 'name', type: 'enum', options: ['all', ...ICONS, ...EXPLORATORY_ICONS], value: 'all' },
+      { name: 'size', type: 'number', min: 12, max: 48, value: 20 },
+    ],
+    states: [{ id: 'size-12', props: { size: 12 } }, { id: 'size-16', props: { size: 16 } }, { id: 'size-20', props: {} }, { id: 'size-32', props: { size: 32 } }],
   },
 ];
