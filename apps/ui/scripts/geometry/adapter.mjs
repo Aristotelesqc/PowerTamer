@@ -108,6 +108,13 @@ export function createPlaywrightAdapter(core) {
       theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
       locale: root.lang || null,
       runtime: globalThis.chrome?.webview ? 'webview2' : 'browser',
+      platform: (() => {
+        const name = String(navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
+        if (name.startsWith('win')) return 'windows';
+        if (name.includes('linux')) return 'linux';
+        if (name.startsWith('mac')) return 'macos';
+        return name || null;
+      })(),
       userAgent: navigator.userAgent,
     };
   }

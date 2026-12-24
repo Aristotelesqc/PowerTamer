@@ -185,8 +185,9 @@ Measurement rules:
 
 Each run returns a JSON report (`ui-geometry-report/1`) with the scenario, invariant, expected
 and observed values, bounds before and after, displacement, tolerance, viewport,
-`devicePixelRatio`, text scale, theme, locale, runtime, revision and the reproduce command, plus
-one human line per invariant. Missing data is reported as `unavailable` with its reason.
+`devicePixelRatio`, text scale, theme, locale, runtime, platform (the operating system the browser
+ran on: `windows`, `linux` or `macos`, so a cloud Linux run is never read as Windows evidence, #457),
+revision and the reproduce command, plus one human line per invariant. Missing data is reported as `unavailable` with its reason.
 
 `playwright-cli run-code` accepts a single function expression without imports, so a host test
 (`async (page, { geometry, ...options }) => …`) is composed with the core and the adapter first.

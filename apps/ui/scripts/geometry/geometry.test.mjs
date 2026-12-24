@@ -274,6 +274,17 @@ test('the report carries the environment, policy and reproduce command', () => {
   assert.doesNotThrow(() => JSON.parse(JSON.stringify(result)));
 });
 
+test('the report names the operating system it was measured on, when known (#457)', () => {
+  const specs = [{ id: 'stable', kind: 'stable-bounds', subject: 's' }];
+  const states = [snap('a', { s: box(0, 0, 1, 1) }), snap('b', { s: box(0, 0, 1, 1) })];
+  const linux = report(specs, states, { runtime: 'browser', platform: 'linux' });
+  assert.equal(linux.environment.platform, 'linux');
+  assert.match(linux.summary[0], /, browser on linux\)$/);
+  const older = report(specs, states, { runtime: 'browser' });
+  assert.equal(older.environment.platform, 'unavailable');
+  assert.match(older.summary[0], /, browser\)$/);
+});
+
 test('malformed measurements and specs are rejected', () => {
   assert.throws(() => core.rect({ x: 0, y: 0, width: Number.NaN, height: 1 }), /finite number/);
   assert.throws(() => core.rect({ x: 0, y: 0, width: -1, height: 1 }), /negative size/);
