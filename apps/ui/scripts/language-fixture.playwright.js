@@ -34,6 +34,7 @@ async (page, { geometry } = {}) => {
     expect(`${tag} scrolled`, await defects('scrolled'));
     expect(`${tag} scrolled cut`, await defects('scrolled-cut'), /^cut by p\.one-line/);
     expect(`${tag} crossed`, await defects('crossed'), /^crossed/);
+    expect(`${tag} stacked symbols`, await defects('stacked-symbols'));
     expect(`${tag} glued`, await defects('glued'), /not translated/);
     expect(`${tag} glued elements`, await defects('glued-elements'), /not translated in p/);
     expect(`${tag} title and message`, await defects('title-and-message'), /not translated in p/);

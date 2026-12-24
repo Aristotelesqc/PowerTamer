@@ -17,6 +17,7 @@
       .icon { flex: none; inline-size: 1rem; block-size: 1rem; background: currentcolor; }
       .one-line { inline-size: 8rem; overflow: hidden; white-space: nowrap; }
       .fixed-height { block-size: 1.5rem; }
+      .stacked { display: inline-block; inline-size: 1rem; margin-inline-end: -1rem; }
       .squeezed { inline-size: 0; overflow: hidden; white-space: nowrap; }
       .button { display: block; inline-size: 6rem; border: 1px solid #888; white-space: nowrap; }
       .long-list { block-size: 1.5rem; overflow-y: auto; }
@@ -47,6 +48,7 @@
     <section data-region="scrolled"><div class="long-list"><p data-message="title"></p><p data-message="action"></p></div></section>
     <section data-region="scrolled-cut"><div class="long-list"><p>&nbsp;</p><p>&nbsp;</p><p class="one-line" data-message="help"></p></div></section>
     <section data-region="crossed"><p class="fixed-height" data-message="help"></p><p data-message="title"></p></section>
+    <section data-region="stacked-symbols"><p><span class="stacked">&#xF136;</span><span class="stacked">&#xF13F;</span></p></section>
     <section data-region="hard-coded"><p data-message="title"></p><p>Restart now</p></section>
     <section data-region="hard-coded-name"><button aria-label="Close" data-message="action"></button></section>
     <section data-region="glued"><p data-message="start end"></p></section>

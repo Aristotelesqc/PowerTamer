@@ -107,9 +107,11 @@ export function createLanguageChecks(core) {
         }
       }
       const crossed = [];
+      // Symbols of an icon font stacked on each other make one icon. Crossing a text, one still counts.
+      const symbol = ({ text }) => /^\p{Private_Use}+$/u.test(text);
       lines.forEach((a, index) => {
         for (const b of lines.slice(index + 1)) {
-          if (a.element === b.element) continue;
+          if (a.element === b.element || (symbol(a) && symbol(b))) continue;
           const inline = Math.min(a.right, b.right) - Math.max(a.left, b.left);
           const block = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
           if (inline > 1 && block > Math.min(a.bottom - a.top, b.bottom - b.top) / 4) crossed.push({ text: a.text, with: b.text });
