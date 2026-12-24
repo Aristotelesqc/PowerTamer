@@ -71,6 +71,7 @@ marks a change that is accepted but not yet in effect.
 | [0041](0041-hybrid-gpu-temperature.md) GPU temperature on hybrid laptops | accepted | — |
 | [0042](0042-pwrtmr-hardware-and-signals.md) `pwrtmr hardware` and signals on `watch` | accepted | — |
 | [0043](0043-any-script-and-lagging-translations.md) Any script and direction, and translations that may lag | accepted | — |
+| [0044](0044-source-install-through-core.md) A source build is installed by the running core | proposed, not in force | — (would change 0009, 0025, 0027, 0029, 0034, 0035, 0036 and 0038 for a source install only) |
 
 ## Process and repository
 
@@ -809,3 +810,9 @@ Not in force until accepted.
 - [ADR 0024](0024-tray-menu-composition.md): the core renders the tray menu with
   Windows.UI.Composition (XAML menu acrylic, corners, shadow, stroke and motion), falling
   back to the GDI renderer and then the classic menu (#206).
+- [ADR 0044](0044-source-install-through-core.md): over an installed core, `install.ps1 -FromSource`
+  has the running core install a merged commit built by `pt-build`, without a signature but with
+  every other updater protection. One approval covers the build and the replacement, developer
+  mode is required, and the script stops for a live stream or an open mock. When the clean stop
+  fails, it follows the installer's ordered stop (decision 5C). A revert to the signed build that a
+  source build replaced is allowed (#300).

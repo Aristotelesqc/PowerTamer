@@ -1,0 +1,253 @@
+# ADR 0044: A source build is installed by the running core
+
+- Status: proposed
+- Date: 2026-12-24
+- Partially supersedes: [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater)
+  §3, for a source install only: the signature and signed channel manifest checks, the refusal on
+  `local` builds, the comparison with the running version, and three refusals that no longer
+  apply once a clean stop has failed (§4 below)
+- Amends: [ADR 0025](0025-update-modes-pinning-downgrade.md) §3 (a revert that starts from a
+  source build) and §4 (who starts the core again after a forced stop),
+  [ADR 0029](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
+  §5 (how `-FromSource` replaces an installed core, one approval, developer mode),
+  [ADR 0034](0034-update-in-installer-folder.md) §§1–3 (a source package as a second kind of
+  update package), [ADR 0035](0035-command-line-client.md) §3 (one internal request that takes the
+  exclusive lock) and §5 (the ordered stop also serves `install.ps1 -FromSource`),
+  [ADR 0036](0036-updater-staged-build-and-capability-names.md) §§1–2 (a source package is never
+  the staged build), [ADR 0038](0038-resident-update-lock-transition.md) §3 (what both phases
+  verify, and a second way into Phase 2)
+- Extends: [ADR 0027](0027-developer-mode-gates-channel-switching.md) (`developer_mode` also gates
+  a source install over an installed core)
+- Builds on: [ADR 0005](0005-mutation-journal.md), [ADR 0006](0006-contracts-protocol-mock.md),
+  [ADR 0021](0021-dev-before-first-release.md), [ADR 0032](0032-openrgb-lighting-rules.md)
+- Issues: #300, #297, #57, #353, #354, #366, #367, #451
+
+## Context
+
+[ADR 0029 §5](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
+makes `install.ps1 -FromSource` a permanent way to install PowerTamer: a trusted tool builds a
+known commit, and the result is installed with `channel = local`, without a signing key. When a
+core is already installed, it asks for an explicit confirmation, a safe shutdown with owned
+restoration, the exclusive `update.lock`, a check of the data versions, a `.prev` backup and a
+startup rollback.
+
+Only one piece of code will do all of that: the updater inside the core, with its known-good
+supervisor ([ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater),
+[ADR 0038](0038-resident-update-lock-transition.md)). The per-user installer has no `.prev`, no
+restricted first start and no way back. But ADR 0009 §3 lets that updater install only a signed
+build that is newer than the running one, and nothing at all on a `local` build. ADR 0029 §5 waives
+part of this only for the opposite move, from `local` to a signed channel.
+
+Four more points have no answer in the accepted ADRs:
+
+- **When the clean stop fails.** Owner decision 5C
+  ([ADR 0035 §5](0035-command-line-client.md#5-quit)) gives four ordered steps, ending in
+  termination, to the installer hook only. ADR 0029 §5 asks for a safe shutdown with no bypass of
+  `updating_draining`. ADR 0009 §3 and ADR 0038 §5 say that the updater never sends `WM_CLOSE` and
+  never terminates the core.
+- **One approval or two.** ADR 0029 §4 asks for an approval before compiling. §5 "additionally
+  requires" an explicit confirmation to replace the core. Neither says whether one message may
+  carry both.
+- **A live stream or an open mock.** The updater refuses both (ADR 0009 §3, ADR 0038 §3). The
+  installer hook checks neither before it stops the core.
+- **Going back from a source build to the signed build it replaced.** ADR 0025 §3 offers the
+  revert "on any channel", asks the target to "match the channel", and waives only the version
+  comparison and the high-water marks. ADR 0009 §3 refuses every install on a `local` build.
+
+## Decision
+
+### 1. The core installs a source package, and only that
+
+`install.ps1 -FromSource`, when PowerTamer is already installed, asks the running core to install
+the package through the installed `pwrtmr` and a core action (ADR 0035 §14). The core uses the
+path it has for updates. For this path only:
+
+- **Not checked:** the Minisign signature, the signed channel manifest and what only it carries
+  (channel, address, publication date, high-water marks, `min_supported_upgrade_from`,
+  `stable_base_floor`), the refusal on a `local` build (`non_release_build`), and "newer than the
+  running build", because every local build of a version has the same number
+  ([ADR 0021 §2](0021-dev-before-first-release.md#2-versions-and-build-identity-before-publication)).
+- **Checked instead, by the core, in both phases of ADR 0038 §3:** a package manifest written by
+  `pt-build` with channel `local`, architecture `x64`, a full commit SHA equal to the one the
+  request names, the digest of the sealed source, and the size and SHA-256 of every file, with no
+  file missing or added and the path rules of ADR 0034 §2.
+- **Every other rule holds:** the installed build check and `install_location_unsupported`
+  (ADR 0034 §1), the hard safety gates and refusals of a user-confirmed install, the other-session
+  check, the data versions on disk against what the package can read, `staging.lock` and
+  `update.lock`, the drain, the clean stop with restoration, `update-tx.json`, `.prev`, the
+  known-good supervisor, the restricted first start, the automatic return to the previous build,
+  the restart of the core after any result, and `DisplayVersion`. Sections 3 and 4 give the only
+  exceptions.
+
+Limits:
+
+- The commit is already merged into `dev` or `main` of `Aristotelesqc/PowerTamer`. An open pull
+  request, an edited tree or a composition is never installed as the real core (ADR 0029 §5).
+- The trusted script and `pt-build` run from a checkout verified as such a merged commit, separate
+  from the sealed source, never from the sealed source or its `PATH` (ADR 0029 §2).
+- It is always asked for by a person. No update mode, check, schedule or network answer starts it,
+  and it never goes through or replaces the elevated helper (ADR 0007).
+- The installed build reports `local`. Automatic checks and installs stay off, and it never passes
+  for a signed build. It moves no high-water mark.
+
+**A package of its own.** The core copies the package into its own folder under `updates\`, named
+by the package digest, and verifies the copy. It is a folder of files, not the ZIP of ADR 0034 §3.
+It never becomes, replaces, hides or discards the staged signed build of ADR 0036 §1, and it is
+deleted after success, refusal or failure. So the rule of ADR 0036 §2, a refused install stays
+staged, does not apply to it: asking again costs a copy, not a download. A package that failed its
+first start is recorded by digest, not by version, so it does not block another build that has the
+same version number.
+
+A first `-FromSource` install, with nothing installed, stays as ADR 0029 §5 and ADR 0034 §1 set it.
+
+**Honest limit.** A local digest proves that the files are intact, not who made them. A program
+that runs as the same user can already replace files in the install folder, which that user owns,
+so this path gives it no new right (ADR 0006 §2 makes the same statement about the pipe).
+
+### 2. One approval, bound to what it names
+
+One message, shown after the source is sealed and before any of its code runs, covers both the
+build and the replacement. It says in plain words that the installed PowerTamer will be replaced,
+and it shows the full commit SHA, the digest of the sealed source, the build recipe with its tool
+versions, and the version and commit of the installed build.
+
+- The yes is bound to those values. If any of them changes before the core stops, the script asks
+  again. This satisfies Gate 1 of ADR 0029 §4 and the "explicit user confirmation" of §5.
+- An agent may show the message and pass on the person's answer to that message. Its own judgment,
+  an earlier yes, or a standing instruction is not an answer.
+- The two approvals of a preview (build, then launch) do not change.
+
+### 3. Developer mode, a live stream and an open mock
+
+- **Developer mode.** Over an installed core, the core accepts a source install only while
+  `developer_mode` is on, and otherwise refuses with `developer_mode_off`. The mode is always on in
+  `dev` and on by default in `local` and `pr`. In `stable` it is off by default (ADR 0027 §1).
+  This narrows "permanently supported" in ADR 0029 §5: the mode has to be turned on once. A first
+  install has no such condition.
+- **A live `Remote-stream lease`, or an installed mock that is open.** When the core answers that
+  one of them holds, the script says which one and stops there. It does not go on to the steps of
+  §4, although the installer would. The way out is part of the message: end the stream or close the
+  mock, then run the script again. A lease left behind by mistake ends when it expires
+  (at most 4 h, ADR 0004 §2) or when PowerTamer quits, because leases never outlive the core.
+- **Another Windows session** that uses the install folder stops the script, as ADR 0035 §5 sets
+  for the installer.
+
+These three are safety limits, not settings.
+
+### 4. When the clean stop fails: the steps of decision 5C
+
+A source install is a manual install for ADR 0035 §5. A clean stop that is itself broken must not
+block the build that repairs it. The steps and their limits are the installer's, in the same order:
+
+1. **Clean stop.** The core runs Phase 1 and Phase 2 of ADR 0038 §3 itself and hands over to the
+   supervisor. Nothing below happens when this works. A monitor command still running at admission
+   is waited for, 30 s at most.
+2. **Plain quit,** as an installer stop, only when the core has answered that the restoration was
+   not clean or that a monitor command is still running. Any other refusal ends the script, which
+   reports it and forces nothing: another update, a quit in progress, a live stream, an open mock,
+   developer mode off, another session, data that the package cannot read, or a bad package.
+3. **`WM_CLOSE`,** then 30 s, when the core never answers a connection.
+4. **Termination,** when the core accepted the stop and is still there after 30 s, or when it
+   outlives step 2 or 3. If the core has ended and a program of the install folder still holds
+   `update.lock` 5 s later, this step applies to that program. Only programs whose image is in the
+   install folder and that run in this Windows session are ended.
+
+- **Never during a swap.** Before each of steps 2 to 4, the script checks whether a supervisor
+  runs, and waits for it for a bounded time instead of acting. The exclusive lock alone does not
+  prove a supervisor, because the core itself holds it just before the hand-over (ADR 0038 §3).
+- **Checked before anything is stopped:** another session that uses the folder, whether the script
+  itself can read and write the real `AppData` (AGENTS.md, packaged hosts), and whether a program it
+  starts can outlive the caller's job (`job_no_breakaway`, ADR 0035 §4).
+- **`install_stop`** (ADR 0035 §13, #367) applies to a source install as to the installer:
+  `no_terminate` ends after step 3 and `clean_only` after step 1. The default is all four steps.
+- **What a forced stop gives up.** The refusals of ADR 0009 §3 for a failed restoration or a
+  monitor command in flight do not apply after steps 2 to 4, and the stream, monitor command and
+  yielded-session gates can no longer be read. When the core never answered, the script cannot know
+  whether a stream was live, and its result says so. The recovery records are kept, never discarded
+  (ADR 0005), and the core that starts next, new or previous, restores what is owed. Lighting
+  follows the maintenance rule of ADR 0032 §6.
+- **The updater itself does not change.** A signed update, automatic or confirmed, never uses steps
+  2 to 4 (ADR 0009 §3, ADR 0038 §5).
+
+**The swap after a forced stop.** The core that would have done the swap is gone. The script runs
+the **installed** `powertamer.exe` once, through the internal channel of ADR 0035 §3, with a request
+that only this path uses. That process:
+
+1. takes `staging.lock`, then `update.lock` exclusively, both without waiting, where other requests
+   take `update.lock` shared;
+2. settles a transaction record left behind, as an ordinary start does (ADR 0009 §3 step 6);
+3. checks again the other sessions, developer mode from the saved setting, the data versions and
+   the whole package;
+4. writes the transaction record, starts a copy of itself as the supervisor with the inherited
+   lock, and exits once that supervisor has confirmed.
+
+The rest is Phase 2 of ADR 0038 §3, with this process in the place of the core, including what
+that section does when the supervisor does not confirm. The new build never supervises its own
+install. If the swap cannot begin, the script starts the installed core again (ADR 0025 §4), and
+no one is left with PowerTamer stopped.
+
+If the installed program cannot do even this, the way out is the ordinary installer, which has the
+same steps but no `.prev`. An installed build too old to know the request is left untouched, and
+the script says to install an ordinary build first.
+
+### 5. Going back from a source build
+
+"Revert to previous version" (ADR 0025 §3, ADR 0027 §2) stays offered on a source build when the
+build it replaced was signed and its `.prev` set is intact, or its signed archive is still
+retained.
+
+- *Already settled:* a `local` build may move to the current `Stable` or `Dev` build on an explicit
+  confirmation (ADR 0029 §5), and the revert is offered whatever the developer mode (ADR 0027 §2).
+- *Settled here:* for that one confirmed target, "match the channel" in ADR 0025 §3 means the
+  channel in the local install record of the previous build, not `local`, and the
+  `non_release_build` refusal of ADR 0009 §3 is waived.
+- *Never waived:* the target's signature, architecture and `files[]`, `stable_base_floor`, the data
+  versions on disk, the hard safety gates, the drain, the locks and `.prev`.
+
+When the previous build was unsigned, the revert is not offered, because ADR 0025 §3 needs a target
+that verifies against the signing keys. The way back is a source install of an older merged commit
+that knows this path, or the ordinary installer. The automatic return after a failed first start
+does not depend on this: it always applies.
+
+## Owner decisions this ADR asks for
+
+Accepting the ADR accepts the recommended column. Each can be changed first.
+
+| # | Question | Recommended (written above) | Other choice |
+|---|---|---|---|
+| 1 | The clean stop fails: may the script force the app to close? (§4) | Yes, with the installer's four steps | Stop there: a build with a broken stop can then be repaired only by the ordinary installer, without the automatic return |
+| 2 | One yes for building and replacing, or two? (§2) | One, which says that the app will be replaced | Two: the install waits for a second answer after the build |
+| 3 | Require developer mode over an installed app? (§3) | Yes | No: any `stable` install can be replaced by an unsigned build in one approval |
+| 4 | A stream or a mock is open (§3) | Stop and say so | Go on like the installer: the stream loses its hold on the monitors, and the mock is closed |
+| 5 | Return from a source build to the signed build it replaced (§5) | Allowed, with every check but the two named | Not offered: reinstall the signed build by hand or through the ADR 0029 §5 transition |
+
+## Rejected alternatives
+
+- **The script runs the installer and keeps its own backup.** Less code in the core, but the new
+  build starts with full rights over the monitors before it has proven that it starts, and nothing
+  recovers if the PC stops midway. ADR 0029 §5 already requires `.prev` and startup rollback.
+- **A local signing key.** It would keep the signature check, but a key on the same account proves
+  nothing more than the digest does, and it is one more secret to protect.
+- **The new build supervises its own install after a forced stop.** ADR 0009 §3 forbids it: an
+  untested program must not be the one that brings the old one back.
+- **Making a source package the staged build.** A person could then lose a verified signed update,
+  or install an unsigned one from the ordinary "Install and restart" button.
+- **Reverting to an unsigned previous build.** Possible later, with file hashes recorded at install
+  time. It is left out until a need is shown, because the automatic return already covers a build
+  that does not start.
+
+## Consequences
+
+- #300 implements the script and this path, after #449, #353 and #354, the first slice of #297 and
+  the installer stop of #342 and #367. #451 implements §5. Nothing that depends on this ADR is coded
+  before it is accepted.
+- The core contract gains one action, the refusal `developer_mode_off` on it, and a readable result
+  of the last source install. `pwrtmr` reaches them without new code (ADR 0035 §14).
+- Tests: first install, replacement, a build that crashes, hangs or never becomes ready, an
+  interruption at each step, each step of §4, a hang just before the hand-over, a live stream, an
+  open mock, another session, developer mode off, a wrong digest or commit, newer data on disk, two
+  builds with the same version number, a waiting signed update left untouched, and the revert of §5.
+- To check on a real PC before #300 is written: whether an agent's terminal reads and writes the
+  real `AppData`, and how Smart App Control treats an unsigned local build.
+- **On acceptance:** dated notes in ADRs 0009, 0025, 0027, 0029, 0034, 0035, 0036 and 0038, the index
+  row, and the digest (status table and Updates section).

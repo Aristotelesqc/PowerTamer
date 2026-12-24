@@ -56,6 +56,7 @@ a rule, read its source sections here.
 ## Under review
 
 - [ADR 0024: Tray menu rendered with Windows.UI.Composition](0024-tray-menu-composition.md) (proposed, 2026-12-11, #206)
+- [ADR 0044: A source build is installed by the running core](0044-source-install-through-core.md) (proposed, 2026-12-24, #300)
 
 ## Writing a new ADR
 
