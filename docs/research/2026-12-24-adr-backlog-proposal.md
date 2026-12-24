@@ -3,9 +3,11 @@
 > **Proposal, not applied.** No issue was created, edited or commented on for it. Nothing here
 > changes until the owner approves it, as a whole or item by item.
 
-- **Author:** Claude (Claude Code), at the owner's request, 2026-12-24.
+**Provenance**
+
+- **Model:** Claude (Claude Code), at the owner's request, 2026-12-24.
 - **Revision examined:** `dev` at `eb916c5`; issue texts read on 2026-12-24 at 11:05 UTC.
-- **Prompt:** none kept. The owner asked which accepted ADRs had been forgotten, then asked for a
+- **Prompt:** no separate prompt. The owner asked which accepted ADRs had been forgotten, then asked for a
   pull request that records the backlog changes first, so that they can be audited.
 - **Method:** each accepted ADR was compared with the code, the issues and the plans. Two other
   agents tried to disprove 49 findings: 24 held, 24 were reworded or lowered, 1 was rejected.
