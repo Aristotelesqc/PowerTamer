@@ -46,12 +46,14 @@ export function reproduceCommand({ route, selector, viewport, colorScheme, textS
 
 export function buildInspectionContext({
   view, route, scenario = null, lab = null, locale, previewTheme, textScale,
-  viewport, selector, description, contracts, revision = null,
+  viewport, selector, description, contracts, revision = null, platform = null,
 }) {
   const { component, rect, box, tag, chain = [], scroll = null, colorScheme = null } = description;
   return {
     schema: INSPECTION_CONTEXT_SCHEMA,
     revision: revision ? { commit: revision.commit ?? null, dirty: revision.dirty ?? null } : null,
+    // The operating system of the browser that rendered it: text is not as wide on Linux (#457).
+    platform,
     view,
     route: relativeRoute(route),
     scenario: view === 'app' ? scenario : null,

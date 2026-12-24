@@ -152,6 +152,7 @@ async (page, { geometry, revision, command, artifactDir } = {}) => {
     // The copied context is the documented shape, for the card that was clicked.
     const context = copied?.context;
     expect(context?.schema === 'renderrail.inspection-context/1', `the context declares its schema (${context?.schema})`);
+    expect(['windows', 'linux', 'macos'].includes(context?.platform), `the context names the system that rendered it (${context?.platform})`);
     expect(context?.view === 'app' && context?.command?.startsWith("node apps/ui/scripts/geometry/inspector.mjs '/")
       && /--theme (light|dark)/.test(context?.command ?? ''),
       `the application context reproduces with a relative route (${context?.command})`);

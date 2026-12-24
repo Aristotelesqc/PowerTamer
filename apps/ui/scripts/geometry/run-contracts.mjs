@@ -14,15 +14,22 @@
 // invariant. Browser results measure geometry only: they are never visual
 // evidence of the Windows app (see apps/ui/README.md).
 //
+// It runs on any system Chrome runs on. The reference is named in harness/hosts.mjs: on another
+// system, a contract tagged as depending on the reference's fonts is ADVISORY (#457). Its result
+// is shown and never decides the exit code, unless its page raised an uncaught error.
+//
 // Chrome: `PT_CHROME=<path>` selects an executable; otherwise the installed Chrome
 // (`channel: 'chrome'`, present on GitHub's runners) is used.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { HOSTS } from '../../harness/hosts.mjs';
+import { createPlaywrightAdapter } from './adapter.mjs';
 import { composeRunCode } from './compose.mjs';
 import { CONTRACTS, selectContracts } from './contracts.mjs';
 import { digest, duplicateKeys, formatDigest } from './report-digest.mjs';
+import { usedFonts } from './used-fonts.mjs';
 
 const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -63,6 +70,20 @@ export function settleRun(contract, { result, error, pageErrors = [] }) {
     }
   }
   return { run, reports: contract.selfTest ? [] : reports };
+}
+
+// Whether a run only advises: its contract depends on the reference host's fonts and this is
+// another host. An uncaught page error is a defect on any host, so it keeps its verdict.
+export function isAdvisory(run, { tags = [] }, platform, hosts = HOSTS) {
+  return platform !== hosts.reference && tags.includes(hosts.advisoryTag) && !run.pageErrors;
+}
+
+export const succeeded = (runs) => runs.every(({ status, advisory }) => advisory || status === 'pass');
+
+export function runLine({ status, advisory, name, invariants, seconds }, platform, hosts = HOSTS) {
+  const measured = `${name} (${invariants} checks, ${seconds}s)`;
+  if (!advisory) return `${status === 'pass' ? 'PASS' : 'FAIL'} ${measured}`;
+  return `ADVISORY ${measured}: ${status} on ${platform}, judged on ${hosts.reference}`;
 }
 
 // One failing entry when two reports of the run share a scenario and invariant, since
@@ -106,6 +127,7 @@ export async function runContracts({ only = [], url, outDir, site }) {
     : { channel: 'chrome' });
   const base = server.url.endsWith('/') ? server.url : `${server.url}/`;
   const browserVersion = browser.version();
+  const platform = createPlaywrightAdapter(null).platformName(process);
   const runs = [];
   const reports = [];
   try {
@@ -116,9 +138,11 @@ export async function runContracts({ only = [], url, outDir, site }) {
       const pageErrors = [];
       page.on('pageerror', (error) => pageErrors.push(error.message));
       const outcome = {};
+      let fonts = null;
       try {
         await page.goto(new URL(contract.url, base).href);
         await page.waitForLoadState('networkidle');
+        fonts = await usedFonts(page);
         const source = readFileSync(join(uiRoot, 'scripts', contract.host), 'utf8');
         const code = composeRunCode(source, {
           revision: 'local', command: `pnpm --dir apps/ui test:geometry -- --only ${contract.name}`, artifactDir: outDir, ...contract.options,
@@ -130,8 +154,10 @@ export async function runContracts({ only = [], url, outDir, site }) {
       } finally {
         const { run, reports: measured } = settleRun(contract, { ...outcome, pageErrors });
         run.seconds = Math.round((Date.now() - started) / 100) / 10;
+        run.fonts = fonts;
+        if (isAdvisory(run, contract, platform)) run.advisory = true;
         runs.push(run);
-        reports.push(...measured);
+        reports.push(...measured.map((report) => ({ ...report, contract: contract.name })));
         await context.close();
       }
     }
@@ -143,8 +169,8 @@ export async function runContracts({ only = [], url, outDir, site }) {
   if (duplicates) runs.push(duplicates);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'geometry-report.json'), JSON.stringify({ reports }, null, 2));
-  writeFileSync(join(outDir, 'run-summary.json'), JSON.stringify({ schema: 'ui-geometry-run/1', browser: browserVersion, runs }, null, 2));
-  return { runs, reports, browser: browserVersion };
+  writeFileSync(join(outDir, 'run-summary.json'), JSON.stringify({ schema: 'ui-geometry-run/1', browser: browserVersion, platform, runs }, null, 2));
+  return { runs, reports, browser: browserVersion, platform };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
@@ -154,16 +180,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       process.stdout.write(`${name}\t${tags.join(',')}${anchors.length ? `\tanchors: ${anchors.join(',')}` : ''}\n`);
     }
   } else {
-    const { runs, reports, browser } = await runContracts(args);
-    process.stdout.write(`Browser: Chrome ${browser}\n`);
+    const { runs, reports, browser, platform } = await runContracts(args);
+    process.stdout.write(`Browser: Chrome ${browser} on ${platform}${platform === HOSTS.reference ? '' : ` (the reference is ${HOSTS.reference})`}\n`);
     for (const run of runs) {
-      process.stdout.write(`${run.status === 'pass' ? 'PASS' : 'FAIL'} ${run.name} (${run.invariants} checks, ${run.seconds}s)\n`);
+      process.stdout.write(`${runLine(run, platform)}\n`);
       for (const line of run.summary ?? []) process.stdout.write(`  ${line}\n`);
       if (run.error) process.stdout.write(`  error: ${run.error}\n`);
       for (const message of run.pageErrors ?? []) process.stdout.write(`  page error: ${message}\n`);
     }
     if (reports.length) process.stdout.write(`\n${formatDigest(digest({ reports }))}\n`);
     process.stdout.write(`Reports: ${join(args.outDir, 'geometry-report.json')}\n`);
-    process.exitCode = runs.every(({ status }) => status === 'pass') ? 0 : 1;
+    process.exitCode = succeeded(runs) ? 0 : 1;
   }
 }

@@ -426,6 +426,7 @@ the machine: no absolute path, host, port or user name (`inspector.test.mjs` che
 |---|---|
 | `schema` | `"renderrail.inspection-context/1"`; a change to a key's meaning gets a new number |
 | `revision` | `{ commit, dirty }` from the dev server's `git` at copy time (`dirty`: tracked files changed), or `null` |
+| `platform` | the operating system of the browser that rendered it (`windows`, `linux`, `macos`), or `null` |
 | `view` | `"app"`, `"lab"` or `"preview"` |
 | `route` | the preview's path and query, relative to the dev server, as the preview holds them when you click (in the application view, with the open page) |
 | `scenario` | the application scenario (`"app"` view only) |
