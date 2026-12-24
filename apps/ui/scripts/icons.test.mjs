@@ -63,7 +63,7 @@ test('each build ships its icons as files, and stable only those it shows', { ti
     // An icon without its drawing shows as a solid square.
     const code = output.filter(({ type }) => type === 'chunk').map((chunk) => chunk.code).join('\n');
     for (const name of EXPLORATORY_ICONS) {
-      assert.doesNotMatch(code, new RegExp(`["'\`]${name}["'\`]`), `stable names ${name}, an icon it does not ship: move it to ICONS`);
+      assert.ok(!new RegExp(`["'\`]${name}["'\`]`).test(code), `stable names ${name}, an icon it does not ship: move it to ICONS`);
     }
   }
 });
