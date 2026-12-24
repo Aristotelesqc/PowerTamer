@@ -6,8 +6,9 @@ only PNG files that `captures.json` lists, with the names the capture script giv
 the manifest is written here from checked values.
 
 Usage:
-  publish-ui-captures.py CAPTURES_DIR CHECKOUT --pull-request N --commit SHA --run-url URL
+  publish-ui-captures.py CAPTURES_DIR CHECKOUT --pull-request N --commit SHA --run-url URL [--request JSON]
 
+The request holds the inputs of the workflow: the manifest says which ones changed what is shown.
 CHECKOUT is a clone of `ui-screenshots`. The script changes files and commits nothing.
 Standard library only.
 """
@@ -15,6 +16,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import shutil
@@ -30,6 +32,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_FILES = 40
 MAX_BYTES = 10 * 1024 * 1024
 RUNS_HEADING = "## Runs\n"
+VIEW_INPUTS = ("click", "profile", "scenario")
 
 
 class Refused(Exception):
@@ -60,6 +63,14 @@ def read_captures(directory: Path) -> tuple[str, list[str]]:
     return browser, names
 
 
+def view(request: dict) -> str:
+    """What the captures show beyond the plain page, as text for a table cell."""
+    parts = [f"{name} {request[name]}" for name in VIEW_INPUTS if request.get(name)]
+    if request.get("expand") in (False, "false"):
+        parts.append("expanders as they are")
+    return re.sub(r"[^\w .,:()&#;/-]", " ", html.escape("; ".join(parts)).replace("|", "&#124;"))
+
+
 def manifest(pull_request: int, commit: str, runs: list[dict]) -> str:
     """The manifest of a folder. The latest run that took a file is the one that describes it."""
     latest = {name: run for run in runs for name in run["files"]}
@@ -70,25 +81,26 @@ def manifest(pull_request: int, commit: str, runs: list[dict]) -> str:
         "`windows-latest`, from the browser fixture with simulated data. Mica is replaced by a plain",
         "color, and fonts can differ from Windows 11. These images do not replace native captures.",
         "",
-        "| Image | Page | State | Language | Scheme | Width | Text | Chrome |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Image | Page | State | Language | Scheme | Width | Text | View | Chrome |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for name, run in sorted(latest.items()):
         shot = FILE_RE.fullmatch(name).groupdict()
         lines.append(
             f"| [{name}]({name}) | {shot['page']} | {shot['state']} | {shot['language']} | {shot['scheme']} "
-            f"| {shot['width']} px | {shot['text'] or '100'} % | [{run['browser']}]({run['url']}) |"
+            f"| {shot['width']} px | {shot['text'] or '100'} % | {run.get('view', '')} | [{run['browser']}]({run['url']}) |"
         )
     return "\n".join([*lines, ""])
 
 
-def publish(captures: Path, checkout: Path, pull_request: int, commit: str, url: str) -> Path:
+def publish(captures: Path, checkout: Path, pull_request: int, commit: str, url: str, request: dict) -> Path:
     browser, names = read_captures(captures)
     folder = checkout / f"pr-{pull_request}" / commit[:7] / "chrome"
     folder.mkdir(parents=True, exist_ok=True)
     record = folder / "runs.json"
     runs = json.loads(record.read_text(encoding="utf-8")) if record.exists() else []
-    runs = [run for run in runs if run["url"] != url] + [{"url": url, "browser": browser, "files": names}]
+    run = {"url": url, "browser": browser, "view": view(request), "files": names}
+    runs = [earlier for earlier in runs if earlier["url"] != url] + [run]
     for name in names:
         shutil.copyfile(captures / name, folder / name)
     record.write_text(json.dumps(runs, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -113,11 +125,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--pull-request", type=int, required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--run-url", required=True)
+    parser.add_argument("--request", type=json.loads, default={})
     args = parser.parse_args(argv)
     try:
         if not re.fullmatch(r"[0-9a-f]{40}", args.commit) or args.pull_request < 1:
             raise Refused("the pull request or its commit is not valid")
-        folder = publish(args.captures, args.checkout, args.pull_request, args.commit, args.run_url)
+        folder = publish(args.captures, args.checkout, args.pull_request, args.commit, args.run_url, args.request or {})
     except (Refused, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

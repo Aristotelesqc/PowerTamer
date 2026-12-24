@@ -28,8 +28,16 @@ test('a value that could reach a path, an address or a selector is refused', () 
   for (const request of [
     { pages: '../monitors' }, { pages: 'monitors"]' }, { pages: ',' }, { languages: 'en&page=x' }, { languages: 'e' },
     { schemes: 'blue' }, { widths: '96' }, { widths: '9999' }, { widths: '1e3' }, { text: '300' },
-    { state: 'a/b' }, { state: 'A' }, { state: 'a-b' }, { profile: 'x y' }, { scenario: '../x' },
+    { state: 'a/b' }, { state: 'A' }, { state: 'a-b' }, { state: 'a,b' },
+    { state: 'x', profile: 'explore' }, { state: 'x', scenario: '../x' },
   ]) assert.throws(() => readRequest(request), JSON.stringify(request));
+});
+
+test('a view that is not the plain one needs a name', () => {
+  for (const view of [{ click: 'Details' }, { profile: 'exploratory' }, { scenario: 'disconnected' }, { expand: false }]) {
+    assert.throws(() => readRequest(view), /name it with state/);
+    assert.equal(readRequest({ ...view, state: 'named' }).shots.length, 4);
+  }
 });
 
 test('the number of captures is bounded', () => {
