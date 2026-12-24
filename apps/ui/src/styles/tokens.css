@@ -25,6 +25,8 @@
   --font-symbol: "Segoe Fluent Icons", "Segoe MDL2 Assets";
   /* Monochrome SVGs follow their surrounding text or signal color. */
   --icon-fill: currentcolor;
+  --symbol-size: 100cqmin;
+  --leading-symbol: 1;
   /* CaptionTextBlockStyle and BodyTextBlockStyle: Normal */
   --weight-regular: 400;
   /* BaseTextBlockStyle: SemiBold */
@@ -270,6 +272,8 @@
   --text-tertiary: light-dark(#00000072, #ffffff87);
   /* TextFillColorDisabled */
   --text-disabled: light-dark(#0000005c, #ffffff5d);
+  /* TextFillColorInverse */
+  --text-inverse: light-dark(#fff, #000000e4);
   /* TextOnAccentFillColorPrimary */
   --text-on-accent-primary: light-dark(#fff, #000);
   /* TextOnAccentFillColorDisabled */
@@ -385,6 +389,7 @@
     --text-secondary: CanvasText;
     --text-tertiary: CanvasText;
     --text-disabled: GrayText;
+    --text-inverse: Canvas;
     --text-on-accent-primary: HighlightText;
     --text-on-accent-disabled: GrayText;
     /* AccentTextFillColorPrimaryBrush → SystemColorWindowTextColor. */
