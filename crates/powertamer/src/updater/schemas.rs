@@ -9,6 +9,16 @@ use serde::Deserialize;
 
 use super::manifest::UpdateError;
 
+/// The highest config schema version this build reads: the `schema_ceilings.config` of its manifest.
+///
+/// One number covers every file of `config\`, and one every file of `journal\`. So the files of a
+/// folder share one sequence: a file whose format changes takes a number above all the others, and
+/// raises this constant. Two files that counted on their own could hide a file that a build
+/// cannot read behind another that it can.
+pub(crate) const CONFIG: u32 = 1;
+/// The same for `journal\`: `schema_ceilings.journal`.
+pub(crate) const JOURNAL: u32 = 1;
+
 /// The highest config and journal schema versions found under `data_dir`, in that order.
 ///
 /// Every `*.json` directly in `config\` and `journal\` counts, so the journals of all sessions do
@@ -28,10 +38,12 @@ fn highest_in(folder: &Path) -> io::Result<u32> {
     };
     let mut highest = 0;
     for entry in entries {
-        let path = entry?.path();
-        if !path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir()
+            || !path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
         {
             continue;
         }
@@ -138,19 +150,44 @@ mod tests {
         assert_eq!(on_disk(&data.0), Ok((0, 0)));
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_file_that_cannot_be_opened_stops_the_update() {
+        use std::os::windows::fs::OpenOptionsExt;
         let data = Data::new("unreadable");
-        // A folder in place of a file fails to read on every platform.
-        fs::create_dir(data.0.join("config").join("general.json")).unwrap();
+        fs::create_dir(data.0.join("config").join("folder.json")).unwrap();
+        data.write("config/general.json", r#"{"schema_version":1}"#);
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(data.0.join("config").join("general.json"))
+            .unwrap();
         assert_eq!(on_disk(&data.0), Err(UpdateError::FileError));
+        drop(held);
+        assert_eq!(on_disk(&data.0), Ok((1, 0)));
     }
 
-    /// Fails on purpose when a schema is raised, as a reminder: the update must first back up the
-    /// config it converts, and the manifest must declare the new version (ADR 0009 §3).
+    #[cfg(windows)]
     #[test]
-    fn raising_a_schema_needs_a_config_backup_and_a_new_ceiling() {
-        assert_eq!(crate::journal::model::JOURNAL_SCHEMA_VERSION, 1);
-        assert_eq!(crate::monitors::config::MONITORS_CONFIG_SCHEMA_VERSION, 1);
+    fn the_declared_versions_are_the_highest_that_the_readers_accept() {
+        let config = [
+            u64::from(crate::pipe::real::SECTION_SCHEMA_VERSION),
+            crate::keep_awake::config::SCHEMA_VERSION,
+            crate::monitors::config::MONITORS_CONFIG_SCHEMA_VERSION,
+            crate::monitors::salt::SCHEMA_VERSION,
+        ];
+        let journal = [
+            crate::journal::model::JOURNAL_SCHEMA_VERSION,
+            u64::from(crate::lighting::runtime::STATE_SCHEMA),
+        ];
+        assert_eq!(config.iter().max(), Some(&u64::from(CONFIG)));
+        assert_eq!(journal.iter().max(), Some(&u64::from(JOURNAL)));
+    }
+
+    /// Fails on purpose when a schema is raised. Before the change is merged, the update must back
+    /// up the config that it converts, so that a rollback finds it again (ADR 0009 §3).
+    #[test]
+    fn raising_a_schema_needs_a_config_backup() {
+        assert_eq!((CONFIG, JOURNAL), (1, 1));
     }
 }

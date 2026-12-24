@@ -332,9 +332,6 @@ pub(crate) fn decide(
     if running < &floor {
         return Err(UpdateError::ArchiveInvalid);
     }
-    if !manifest.schema_ceilings.read(on_disk_schemas) {
-        return Err(UpdateError::ArchiveInvalid);
-    }
     if manifest.channel == Channel::Stable && &candidate < stable_base_floor {
         return Err(UpdateError::RollbackBlocked);
     }
@@ -353,6 +350,10 @@ pub(crate) fn decide(
         return Err(UpdateError::RollbackBlocked);
     }
     if &candidate > running || (confirmed_channel_switch && candidate != *running) {
+        // Only for a build that would be installed: nothing is offered to one already up to date.
+        if !manifest.schema_ceilings.read(on_disk_schemas) {
+            return Err(UpdateError::ArchiveInvalid);
+        }
         Ok(Decision::Available)
     } else {
         Ok(Decision::UpToDate)
@@ -661,21 +662,24 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
             run(&m, "0.0.9", &State::default(), false),
             Err(UpdateError::ArchiveInvalid)
         );
-        let with_disk = |manifest: &Manifest, on_disk| {
+        let decide_on = |running, manifest: &Manifest, on_disk| {
             decide(
                 manifest,
-                &sv("0.1.0-dev.4"),
+                &sv(running),
                 &State::default(),
                 &sv("0.1.0"),
                 on_disk,
                 false,
             )
         };
+        let with_disk = |manifest: &Manifest, on_disk| decide_on("0.1.0-dev.4", manifest, on_disk);
         // Data newer than the target reads is refused, whichever part it is.
         assert_eq!(with_disk(&m, (2, 1)), Err(UpdateError::ArchiveInvalid));
         assert_eq!(with_disk(&m, (1, 2)), Err(UpdateError::ArchiveInvalid));
         assert_eq!(with_disk(&m, (1, 1)), Ok(Decision::Available));
         assert_eq!(with_disk(&m, (0, 0)), Ok(Decision::Available));
+        // The running build itself is offered nothing, so newer data is not an error.
+        assert_eq!(decide_on("0.1.0-dev.5", &m, (2, 2)), Ok(Decision::UpToDate));
         // The first build that raises a version still reads the older data.
         let mut raised = manifest("dev", "0.1.0-dev.5+abc1234");
         raised.schema_ceilings = SchemaCeilings {
