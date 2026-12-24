@@ -13,11 +13,11 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 4 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 5 |
 | [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 41 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 2 |
-| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 189 |
+| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 188 |
 | unclassified | 0 |
 
 ## Priority
@@ -512,6 +512,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#213](https://github.com/Aristotelesqc/PowerTamer/issues/213) Stop validation feedback from shifting the Tiers custom-limits editor | blocked | p1 | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | bug |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
 | [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | [#540](https://github.com/Aristotelesqc/PowerTamer/pull/540), [#542](https://github.com/Aristotelesqc/PowerTamer/pull/542) (draft) | enhancement |
+| [#511](https://github.com/Aristotelesqc/PowerTamer/issues/511) Navigation leaves too little room for the page with large text | review | — | — | [#544](https://github.com/Aristotelesqc/PowerTamer/pull/544) | bug |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window | in-progress | p1 | — | — | — |
 | [#29](https://github.com/Aristotelesqc/PowerTamer/issues/29) Prototype to verify the stack | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -606,7 +607,6 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#490](https://github.com/Aristotelesqc/PowerTamer/issues/490) Tooltip, notifications and message boxes: names inside right-to-left sentences | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
 | [#492](https://github.com/Aristotelesqc/PowerTamer/issues/492) RenderRail: its own catalogs and its own language | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#507](https://github.com/Aristotelesqc/PowerTamer/issues/507) Small follow-ups from the reviews of the language foundations (\#494 to \#497) | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
-| [#511](https://github.com/Aristotelesqc/PowerTamer/issues/511) Navigation leaves too little room for the page with large text | backlog | — | — | [#544](https://github.com/Aristotelesqc/PowerTamer/pull/544) | bug |
 | [#513](https://github.com/Aristotelesqc/PowerTamer/issues/513) Tray menu: support one level of submenu | backlog | — | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | enhancement |
 | [#515](https://github.com/Aristotelesqc/PowerTamer/issues/515) Mock launcher in the settings window (ADR 0028) | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
 | [#516](https://github.com/Aristotelesqc/PowerTamer/issues/516) Build identity: finish what ADR 0009 describes | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | — |
@@ -736,5 +736,4 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#465](https://github.com/Aristotelesqc/PowerTamer/issues/465): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#466](https://github.com/Aristotelesqc/PowerTamer/issues/466): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#467](https://github.com/Aristotelesqc/PowerTamer/issues/467): sub-issue of \#459 but its body has no `Parent #459` line.
-- [#511](https://github.com/Aristotelesqc/PowerTamer/issues/511): status:backlog but an open pull request names it.
 - [#537](https://github.com/Aristotelesqc/PowerTamer/issues/537): status:backlog but an open pull request names it.
