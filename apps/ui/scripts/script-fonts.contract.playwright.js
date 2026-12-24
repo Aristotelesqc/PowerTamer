@@ -5,8 +5,11 @@ async (page) => {
   const CASES = [
     ['zh-Hans', '设置直', 'Microsoft YaHei UI'], ['zh-CN', '设置直', 'Microsoft YaHei UI'],
     ['zh-Hant', '設定直', 'Microsoft JhengHei UI'], ['zh-TW', '設定直', 'Microsoft JhengHei UI'],
+    ['zh-HK', '設定直', 'Microsoft JhengHei UI'], ['zh-MO', '設定直', 'Microsoft JhengHei UI'],
     ['ja', '設定直かな', 'Yu Gothic UI'], ['ja-XC', '設定直かな', 'Yu Gothic UI'],
     ['ko', '설정', 'Malgun Gothic'], ['th', 'การตั้งค่า', 'Leelawadee UI'], ['hi', 'सेटिंग्स', 'Nirmala UI'],
+    ['lo', 'ການຕັ້ງຄ່າ', 'Leelawadee UI'], ['km', 'ការកំណត់', 'Leelawadee UI'],
+    ['ta', 'அமைப்புகள்', 'Nirmala UI'], ['bn', 'সেটিংস', 'Nirmala UI'],
     ['ar', 'الإعدادات', 'Segoe UI'], ['he', 'הגדרות', 'Segoe UI'], ['ru', 'Настройки', 'Segoe UI'],
   ];
   const failures = [];
