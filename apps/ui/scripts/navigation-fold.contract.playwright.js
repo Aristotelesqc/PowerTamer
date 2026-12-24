@@ -4,8 +4,8 @@ async (page, {
   // The menu folds into the drawer when the room left for the page is too narrow for its text (#511).
   // While the menu is open, the page keeps at least 29 rem, whatever the text size, and nothing
   // overflows. With text at 100 % the menu folds under 760 px of window. When the menu comes back,
-  // after a change of the window or of the text size, the open drawer closes and the focus stays on
-  // something visible. Runs in the browser fixture (settings-pages.html), and once from right to left.
+  // after a change of the window or of the text size, the open drawer closes and the focus goes to the
+  // page title. A focus that is already in the page stays there. Runs in the browser fixture (settings-pages.html), and once from right to left.
   const main = page.getByRole('main');
   const heading = main.getByRole('heading', { level: 1 });
   const locale = page.locator('[data-setting="locale"]').getByRole('combobox');
@@ -28,6 +28,10 @@ async (page, {
     await item.and(page.locator('[aria-current="page"]')).waitFor();
     await heading.waitFor();
   };
+  // The window is drawn once before it changes again, as for a person.
+  const drawn = () => page.evaluate(() => new Promise((done) => {
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  }));
   const measure = () => main.evaluate((element) => {
     const shell = element.closest('[data-settings-shell]');
     const pane = shell.querySelector('.navigation').getBoundingClientRect();
@@ -94,10 +98,7 @@ async (page, {
             await menu.click();
             await drawer.waitFor();
           } else await menu.focus();
-          // The window is drawn once before it changes again, as for a person.
-          await page.evaluate(() => new Promise((done) => {
-            requestAnimationFrame(() => requestAnimationFrame(done));
-          }));
+          await drawn();
           await widen();
           const settled = await page.waitForFunction(() => {
             const focus = document.activeElement;
@@ -105,6 +106,15 @@ async (page, {
           }, undefined, { timeout: 3000 }).then(() => true, () => false);
           expect(settled, `${name}: the drawer is closed and the page title has the focus`);
           expect(await menu.getAttribute('aria-expanded') === 'false', `${name}: the button says that the drawer is closed`);
+
+          // The next time that the menu folds and comes back, the focus is in the page.
+          await main.getByRole('button').filter({ visible: true }).first().focus();
+          for (const change of [narrow, widen]) {
+            await change();
+            await drawn();
+          }
+          await drawn();
+          expect(await page.evaluate(() => document.activeElement?.matches('main button')), `${name}: later, the focus stays in the page`);
         }
       }
     }

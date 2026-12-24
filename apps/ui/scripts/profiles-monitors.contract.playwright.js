@@ -292,7 +292,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   }
   await measureLayout('monitors-layout-fr-dark-480-200');
   await measure('monitors-fr-dark-480-200', 'dark', monitorBlocks);
-  // Large text in a wide window: the navigation stays, so the card is narrow and each value goes under its label.
+  // Large text in a wide window: the card has room for few words, so each value goes under its label.
   const stacked = () => facts.locator('.fact').evaluateAll((rows) => rows.map((row) => {
     const [name, value] = [...row.children].map((cell) => cell.getBoundingClientRect());
     return value.top >= name.bottom - 1;
