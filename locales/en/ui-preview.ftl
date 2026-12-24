@@ -298,6 +298,6 @@ preview-catalogue-calibration-dialog-purpose = Asks to confirm or cancel a calib
 preview-catalogue-calibration-dialog-use = Exploratory: calibration flows only; built on Dialog.
 preview-catalogue-calibration-dialog-a11y = Inherits Dialog's modal behaviour, title and focus handling.
 preview-catalogue-icon-purpose = Shows one symbol of the shared list, in the color of the text around it.
-preview-catalogue-icon-use = Inside a component or a page that needs an SVG symbol: give its name, and let the container set the size. A new drawing goes in the list, never in the component that shows it. Symbols that the Windows font has stay characters.
+preview-catalogue-icon-use = Inside a component or a page that needs an SVG symbol: give its name, and let the container set the size. A new drawing goes in the list, never in the component that shows it. A symbol that a page already shows as a character of the Windows font stays one.
 preview-catalogue-icon-a11y = Decorative and hidden from assistive technology: the control or the text beside it carries the name.
 preview-icons = Icons by name

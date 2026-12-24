@@ -59,5 +59,11 @@ test('each build ships its icons as files, and stable only those it shows', { ti
     assert.doesNotMatch(css, /url\(\s*["']?data:/i, `${channel} ${mode}: an image in the stylesheet`);
     const variables = new Set([...css.matchAll(/--icon-([a-z-]+):\s*url\(/g)].map(([, name]) => name));
     assert.deepEqual([...variables].toSorted(), expected.toSorted(), `${channel} ${mode}: variables`);
+    if (channel !== 'stable') continue;
+    // An icon without its drawing shows as a solid square.
+    const code = output.filter(({ type }) => type === 'chunk').map((chunk) => chunk.code).join('\n');
+    for (const name of EXPLORATORY_ICONS) {
+      assert.doesNotMatch(code, new RegExp(`["'\`]${name}["'\`]`), `stable names ${name}, an icon it does not ship: move it to ICONS`);
+    }
   }
 });

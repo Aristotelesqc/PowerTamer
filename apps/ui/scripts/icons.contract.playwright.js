@@ -1,8 +1,9 @@
 async (page, { artifactDir } = {}) => {
   // The shared icons (#537). Under the window's rule for images, each icon draws the same picture
   // as its SVG placed in the page, at the sizes in use and at 100, 150 and 200 % display scale.
-  // In each component that shows one, the icon has the color of the text around it, also under the
-  // pointer, disabled and in high contrast. With `artifactDir` it saves screenshots.
+  // In each component that shows one, the icon has the size of its slot and the color of the text
+  // around it, also under the pointer, disabled and in high contrast. With `artifactDir` it saves
+  // screenshots.
   const icon = '[data-ui-component="icon"]';
   const url = new URL(page.url());
   const failures = [];
@@ -32,10 +33,15 @@ async (page, { artifactDir } = {}) => {
   expect(JSON.stringify(shown) === JSON.stringify(names.map((name) => `var(--icon-${name})`)), `the lab shows the ${names.length} icons`);
 
   const session = await page.context().newCDPSession(page);
-  // The chevron only shows at 12 px (ExpanderChevronGlyphSize). The browser smooths the edges of a
-  // mask and of an inline SVG apart at some scales, by less than a quarter of the ink of one pixel.
-  const sizes = [12, 16, 20];
-  const inUse = (name, size) => name !== 'chevron-down' || size === 12;
+  // Only the sizes in use count: at some others the browser smooths the edges of a mask and of an
+  // inline SVG differently (the chevron at 20 px and 150 %, by 73 of 255 on its edge pixels).
+  const SIZES = {
+    'chevron-down': [12], checkmark: [12], dismiss: [16, 24], info: [16], success: [16], caution: [16], critical: [16],
+    monitor: [16, 20], fan: [20], 'curve-graph': [16, 20], 'curve-mix': [20], 'sensor-mix': [20], 'sensor-average': [20], help: [14],
+  };
+  expect(JSON.stringify(Object.keys(SIZES).toSorted()) === JSON.stringify(names.toSorted()), 'every icon has its sizes');
+  const sizes = [...new Set(Object.values(SIZES).flat())].toSorted((a, b) => a - b);
+  const inUse = (name, size) => SIZES[name]?.includes(size);
   const CELL = 40;
   for (const scale of [1, 1.5, 2]) {
     await session.send('Emulation.setDeviceMetricsOverride', { width: 960, height: 800, deviceScaleFactor: scale, mobile: false });
@@ -106,7 +112,23 @@ async (page, { artifactDir } = {}) => {
   await session.send('Emulation.clearDeviceMetricsOverride');
   await page.evaluate(() => document.querySelector('#icon-pairs').remove());
 
-  // 2. The colors.
+  // 2. The sizes and the colors.
+  const SLOTS = {
+    Disclosure: { '.pt-disclosure-chevron': 12 },
+    SettingsExpander: { '.pt-expander-chevron': 12, '.pt-expander-icon': 20 },
+    PopupMenu: { '.pt-menu-chevron': 12 },
+    InfoBar: { '.pt-infobar-icon': 16 },
+    NavigationView: { '.pt-nav-icon': 16 },
+    SettingsCard: { '.pt-card-icon': 20, '.pt-card-v2-icon': 20 },
+  };
+  const measure = async (scope, slot, size, line) => {
+    const boxes = await page.locator(`${scope} ${slot} > ${icon}`).evaluateAll((nodes) => nodes.map((node) => {
+      const { width, height } = node.getBoundingClientRect();
+      return `${width} × ${height}`;
+    }));
+    const wrong = [...new Set(boxes)].filter((box) => box !== `${size} × ${size}`);
+    expect(boxes.length > 0 && wrong.length === 0, `${line} ${slot}: ${boxes.length} icon(s) of ${size} px${wrong.length ? `, except ${wrong.join('; ')}` : ''}`);
+  };
   const gaps = (scope) => page.locator(`${scope} ${icon}:visible`).evaluateAll((nodes) => ({
     count: nodes.length,
     wrong: nodes.map((node) => ({ icon: getComputedStyle(node).backgroundColor, text: getComputedStyle(node.parentElement).color }))
@@ -127,8 +149,9 @@ async (page, { artifactDir } = {}) => {
     for (const forcedColors of ['none', 'active']) {
       const theme = `${colorScheme}${forcedColors === 'active' ? ', high contrast' : ''}`;
       await page.emulateMedia({ colorScheme, forcedColors, reducedMotion: 'reduce' });
-      for (const component of ['Disclosure', 'SettingsExpander', 'PopupMenu', 'InfoBar', 'NavigationView', 'SettingsCard']) {
+      for (const [component, slots] of Object.entries(SLOTS)) {
         await show(component, 'matrix');
+        for (const [slot, size] of Object.entries(slots)) await measure('table', slot, size, `${component}, ${theme},`);
         await judge('table', `${component}, ${theme}`);
         if (artifactDir) await page.screenshot({ path: `${artifactDir}/icons-${component}-${colorScheme}-${forcedColors}.png`, fullPage: true });
         const controls = page.locator(`table button:has(${icon}):visible`);
@@ -142,6 +165,7 @@ async (page, { artifactDir } = {}) => {
       await page.locator('.pt-menu-anchor button').first().click();
       const checked = page.locator('.pt-menu-item[aria-checked="true"]');
       await checked.waitFor();
+      await measure('.pt-menu', '.pt-menu-mark', 12, `open menu, ${theme},`);
       await judge('.pt-menu', `open menu, ${theme}`);
       await checked.hover();
       await judge('.pt-menu', `open menu, ${theme}, pointer on the checked item`);

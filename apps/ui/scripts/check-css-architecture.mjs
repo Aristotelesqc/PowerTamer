@@ -27,6 +27,7 @@ function inspectMarkup(node, requireRule) {
   if (!node || typeof node !== 'object') return;
   if (node.type === 'StyleDirective') {
     requireRule(/^--[a-z][\w-]*$/.test(node.name), 'style directives must set custom properties');
+    requireRule(!/\burl\(/i.test(JSON.stringify(node.value)), 'images belong in the icon lists of src/styles');
   }
   if (node.type === 'Attribute' && node.name === 'style') {
     const value = Array.isArray(node.value) && node.value.every(({ type }) => type === 'Text')
@@ -36,6 +37,7 @@ function inspectMarkup(node, requireRule) {
       /^\s*--[a-z][\w-]*\s*:[^;]+(?:;\s*--[a-z][\w-]*\s*:[^;]+)*;?\s*$/.test(value),
       'inline style must contain only custom property declarations',
     );
+    requireRule(!/\burl\(/i.test(value), 'images belong in the icon lists of src/styles');
   }
   for (const child of Object.values(node)) inspectMarkup(child, requireRule);
 }
@@ -43,7 +45,7 @@ function inspectMarkup(node, requireRule) {
 function countDrawings(node) {
   if (!node || typeof node !== 'object') return 0;
   return Object.values(node).reduce((sum, child) => sum + countDrawings(child),
-    node.type === 'RegularElement' && node.name === 'svg' ? 1 : 0);
+    node.type === 'RegularElement' && ['svg', 'img'].includes(node.name) ? 1 : 0);
 }
 
 function inspectEntry(css, requireRule) {
