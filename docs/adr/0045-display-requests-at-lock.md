@@ -1,6 +1,6 @@
 # ADR 0045: At lock, the pre-timeout Off ignores display requests by default, with a setting per monitor
 
-- Status: accepted; takes effect when #464 ships, the setting of §2 with #536
+- Status: accepted
 - Date: 2026-12-24
 - Accepted: 2026-12-24
 - Partially supersedes: [ADR 0011](0011-monitor-capabilities.md#4-apply-authorized-modes-and-recover-owned-changes)
