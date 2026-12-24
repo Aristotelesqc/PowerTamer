@@ -655,6 +655,9 @@ impl JournalWriter {
 
     /// Durably writes a batch of post-hardware outcomes.
     ///
+    /// A record marked `relinquished` stays so: the console can be lost after the caller chose its
+    /// outcome, and that record must not authorize an automatic write again (ADR 0005 §1).
+    ///
     /// On failure, marks the writer `degraded = true` while keeping the last committed `intent`
     /// intact on disk.
     pub fn persist_outcomes(
@@ -674,7 +677,13 @@ impl JournalWriter {
             state.entries.clone()
         };
         for entry in entries {
-            upsert_entry(&mut candidate, entry.clone());
+            let mut entry = entry.clone();
+            if candidate.iter().any(|current| {
+                current.record_id == entry.record_id && current.phase == EntryPhase::Relinquished
+            }) {
+                entry.phase = EntryPhase::Relinquished;
+            }
+            upsert_entry(&mut candidate, entry);
         }
         match persist_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
             Ok(()) => {
