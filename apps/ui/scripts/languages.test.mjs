@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { canonicalTag, catalogSources, directionOf, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
+import { canonicalTag, catalogSources, directionOf, isolated, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
 import { catalogs, languages } from './catalogs.mjs';
 import { createLanguages } from './geometry/languages.mjs';
 
@@ -64,6 +64,10 @@ test('a translated name inside a translated sentence is no defect of the pseudo-
       assert.deepEqual(untranslated(text, ['5 min']), [], `${tag}: ${text}`);
     }
   }
+});
+
+test('a name inside other text stands between isolates', () => {
+  assert.equal(isolated('0.1.0-dev'), '\u20680.1.0-dev\u2069');
 });
 
 test('catalog files are grouped by language', () => {
