@@ -1,0 +1,41 @@
+name: "Temporary: #511"
+# Runs the new contract on the shell of dev, then on the changed one. Never merged.
+on:
+  push:
+    branches: [tmp/511-fold-proof]
+permissions:
+  contents: read
+jobs:
+  contract:
+    name: ${{ matrix.shell }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [before, after]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/ui/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm --dir apps/ui install --frozen-lockfile
+      - name: Put back the shell of dev
+        if: matrix.shell == 'before'
+        run: git checkout origin/dev -- apps/ui/src/views/SettingsView.svelte
+      - name: Run
+        shell: bash
+        run: |
+          set +e
+          pnpm --dir apps/ui run test:geometry -- --only navigation-fold --only navigation-fold-rtl; code=$?
+          node -e '
+            const fs=require("fs"),path=require("path");
+            const walk=(d)=>fs.readdirSync(d,{withFileTypes:true}).flatMap((e)=>e.isDirectory()?walk(path.join(d,e.name)):[path.join(d,e.name)]);
+            for(const f of walk("target/geometry")) if(/json|txt|md/.test(f)) for(const m of new Set(fs.readFileSync(f,"utf8").match(/(PASS|FAIL) [^"\n]*/g)||[])) console.log(m);
+          '
+          exit $code
