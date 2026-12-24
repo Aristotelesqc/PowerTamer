@@ -280,6 +280,11 @@ jobs:
           persist-credentials: false
       - name: Test the backlog index generator
         run: python3 scripts/test_backlog_index.py
+      - name: Test the agent launchers
+        run: |
+          set -euo pipefail
+          python3 .agents/skills/agy/scripts/test_run_agy.py
+          python3 .agents/skills/claude-cli-worker/scripts/test_run_claude.py
 
   gate:
     name: CI Gate
