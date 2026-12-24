@@ -299,23 +299,25 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   off; a failed save of the force blocks forced writes, a failed evidence save does not. It never
   lifts the capabilities-request ban, the written-code limit, restore and recovery, an
   unresolved prior Off, identity and continuity, one Off per lock with 60 seconds between attempts
-  and a new lock after a core restart, the lease, explicit sleep, console and inhibitor yields,
-  the ADR 0005 journal guards, or the ADR 0031 probe exclusion list and guards
+  and a new lock after a core restart, the lease, explicit sleep, console ownership, the inhibitor
+  rules in force for the Off trigger (next bullet), the ADR 0005 journal guards, or the ADR 0031
+  probe exclusion list and guards
   ([§3](0039-per-instance-monitor-management.md#3-a-forced-mode-overrides-what-was-learned-and-persists)).
   The pre-timeout Off at lock is a separate choice that the user can enable before its wake path
-  is verified; the rest of ADR 0011 §4 holds (no deadline when Never, `probable_local` wake, no
-  Off over an unowned DPMS state). No build migrates anything: a clean install leaves every
+  is verified; the rest of ADR 0011 §4 holds, except its yield to display requests and presentations
+  (next bullet): no deadline when Never, `probable_local` wake, no Off over an unowned DPMS state.
+  No build migrates anything: a clean install leaves every
   monitor to Windows; the owner's installation is set up once by hand, keeping the working build
   if identity, persistence or equivalence cannot be shown, with identifiers off Git; the version 1
   file keeps `opted_in` only for a Hard off choice. [ADR 0039 §§1–7](0039-per-instance-monitor-management.md#decision)
-- **Display requests at lock (in effect when #464 ships):** on a monitor where the user enabled the
+- **Display requests at lock (in effect when #464 ships, its setting with #536):** on a monitor where the user enabled the
   pre-timeout Off at lock, that Off is sent even when an application asks to keep the displays on or
   a presentation runs. The Off that follows Windows' own display-off is not checked against
   requests. Every other new Off still yields to them, and every other veto stays, forced mode or
   not. The core logs whether a request was seen, not seen or unknown, never the application. A
   setting per monitor, off by default, makes PowerTamer hold back its own pre-timeout Off while a
-  display request is seen or the state is unknown, checking again every 60 seconds while the session
-  is locked and the displays are on; Windows can still turn the displays off. It is offered only once
+  display request is seen or the state is unknown (presentations are not covered), checking again
+  every 60 seconds while the session is locked and the displays are on; Windows can still turn the displays off. It is offered only once
   a test on Windows passes, with and without keep-awake (#536); if the test fails, it does not ship
   and the owner decides again. The owner reopens the default if the capture of #109 contradicts it.
   [ADR 0045 §§1–6](0045-display-requests-at-lock.md#decision)

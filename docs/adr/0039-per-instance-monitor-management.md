@@ -101,8 +101,9 @@ Each monitor instance, bound to its identity and connection (ADR 0011 §1), has 
 
 *Extended on 2026-12-24 by [ADR 0045](0045-display-requests-at-lock.md#3-order-between-the-triggers)
 §3 (in effect when #464 ships): it gives "the inhibitor rules in force for the Off trigger" below
-for the pre-timeout Off at lock and for the Off sent when Windows reports its displays off. A forced
-mode does not change the setting of ADR 0045 §2.*
+for the pre-timeout Off at lock and for the Off sent when Windows reports its displays off. The first
+ignores display requests and presentations by default (note on §4); the second does not check them
+again. A forced mode does not change the setting of ADR 0045 §2.*
 
 The user can force Standby or Hard off on one monitor through a separate action that names the
 mode, explains physical recovery and asks the user to confirm that the monitor's power button, or

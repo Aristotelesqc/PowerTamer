@@ -79,9 +79,10 @@ amendments to ADR 0004, ADR 0005 and ADR 0006 take effect with it):*
 *Partially superseded by [ADR 0045](0045-display-requests-at-lock.md#decision) (accepted
 2026-12-24; takes effect when the mode slice #464 ships):*
 - *Replaced: §4, the yield of new Off actions to display-required and presentation inhibitors, for
-  two triggers only: the pre-timeout Off at lock, which ignores them unless the user turned on that
-  monitor's setting for display requests (ADR 0045 §2, #536), and the Off sent when Windows reports
-  its displays off, where they are not checked again.*
+  two triggers only. The pre-timeout Off at lock ignores both by default; the setting of ADR 0045 §2
+  (off by default, in effect with #536) restores the yield to display requests only, never to
+  presentations, on the monitors where the user turns it on. The Off sent when Windows reports its
+  displays off does not check them again.*
 - *Survives: that yield for every other new Off, locked or not, and everything else in §4.*
 
 ## Decision

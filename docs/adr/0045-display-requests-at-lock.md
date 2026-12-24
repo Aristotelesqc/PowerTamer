@@ -39,9 +39,9 @@ distinguishing the lock. On 2026-12-06 the owner decided the opposite for the lo
 
 Three points stayed open there: the order between the triggers when a request appears late (point 2),
 a fresh check just before the command (point 3), and reading a monitor before turning it back on
-(point 4). This ADR proposes an answer to point 2 and, for the setting below, to point 3. The test
-before the setting is offered, counting an unknown state as a request, and the check every 60 seconds
-were proposals too. The owner accepted them with this ADR on 2026-12-24.
+(point 4). This ADR answers point 2 and, for the setting below, point 3. The test before the setting
+is offered, counting an unknown state as a request, and the check every 60 seconds were proposed with
+it. The owner accepted them with this ADR on 2026-12-24.
 
 For the monitors that it manages today (opted in and listed in the model table), the code already
 turns them off at lock without looking at requests, and does not record them at that moment. No ADR
@@ -100,9 +100,9 @@ and §1 applies. If the test fails, the setting does not ship and the question g
 
 ### 3. Order between the triggers
 
-| Trigger | Display request |
+| Trigger | Display request or presentation |
 |---|---|
-| Pre-timeout Off at lock | Ignored by default; respected with the setting of §2 |
+| Pre-timeout Off at lock | Both ignored by default; display requests respected with the setting of §2 |
 | Windows reports its displays off | Not checked again: Windows has already taken requests into account |
 | Any other new Off (`Away`, per-monitor timeouts), locked or not | Respected: ADR 0004 §2 and ADR 0011 §4 do not change |
 
@@ -194,5 +194,6 @@ Until then `dev` keeps the model table (ADR 0039 §7) and its present behavior.
 - `docs/spec.md`, Monitors: the default at lock, the setting, and its check every 60 seconds as the one
   exception to "Events, no polling".
 - `docs/adr/README.md` and `docs/adr/DECISIONS.md`: from proposed to accepted.
-- Issues: #17 (its decision points to this ADR), #464 (default and log), #536 (the setting and its test), #465 and #466 (the setting in the
-  page and in `pwrtmr`), #80 (its rule on requests, for the lock), #109 (the capture).
+- Issues: #17 (its decision points to this ADR), #464 (default and log), #536 (the setting and its
+  test), #465 and #466 (the setting in the page and in `pwrtmr`), #80 (its rule on requests, for the
+  lock), #109 (the capture).
