@@ -560,6 +560,7 @@ mod tests {
             "tray-mock-status-launch-failed",
             "tray-mock-status-launch-timeout",
             "tray-mock-status-launch-unverified",
+            "tray-mock-status-launch-updating",
             "tray-mock-status-breakaway-limited",
         ];
 
