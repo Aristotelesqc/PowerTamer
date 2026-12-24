@@ -417,7 +417,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#515](https://github.com/Aristotelesqc/PowerTamer/issues/515) Mock launcher in the settings window (ADR 0028) | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
 | [#516](https://github.com/Aristotelesqc/PowerTamer/issues/516) Build identity: finish what ADR 0009 describes | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | — |
 | [#536](https://github.com/Aristotelesqc/PowerTamer/issues/536) Monitors: setting to hold back the Off at lock while an application asks to keep the screen on | backlog | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | enhancement |
-| [#539](https://github.com/Aristotelesqc/PowerTamer/issues/539) Flaky Windows test: closing the window UI expects an unchanged foreground window | backlog | — | — | [#548](https://github.com/Aristotelesqc/PowerTamer/pull/548) | bug |
+| [#539](https://github.com/Aristotelesqc/PowerTamer/issues/539) Flaky Windows test: closing the window UI expects an unchanged foreground window | backlog | — | — | [#549](https://github.com/Aristotelesqc/PowerTamer/pull/549) | bug |
 | [#543](https://github.com/Aristotelesqc/PowerTamer/issues/543) Tell the user when the monitor journal was set aside as unreadable | backlog | — | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | enhancement |
 | [#547](https://github.com/Aristotelesqc/PowerTamer/issues/547) Flaky Windows test: the core start-up test gives the config lock 500 ms | backlog | — | — | — | bug |
 
