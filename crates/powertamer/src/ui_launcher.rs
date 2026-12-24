@@ -354,6 +354,14 @@ fn check_instance_mutex(mutex_name: &[u16]) -> MutexPresence {
     }
 }
 
+/// Whether a UI process for `target` holds its instance mutex, which it creates once it has its
+/// `update.lock` lease. A mutex this process may not open exists all the same.
+#[cfg(powertamer_mock)]
+pub(crate) fn ui_instance_exists(target: &PipeTarget) -> bool {
+    instance_mutex_name(target, windows_pipe::session_id())
+        .is_some_and(|name| !matches!(check_instance_mutex(&name), MutexPresence::Absent))
+}
+
 #[cfg_attr(test, allow(clippy::too_many_arguments))]
 fn close_ui_for_target(
     prop_name: &[u16],

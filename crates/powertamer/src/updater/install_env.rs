@@ -114,6 +114,26 @@ pub(crate) fn resolve_registered_install_dir(
     is_on_updates_volume(&install_final, data_dir).then_some(install_final)
 }
 
+/// The registered install folder, when `exe_path` sits directly in it (ADR 0034 §1).
+///
+/// Does not look at the volume: an install on another volume cannot update itself, but its
+/// programs still run from the install folder. An absent, empty or unreadable `InstallLocation`
+/// means that the build is not installed.
+pub(crate) fn registered_folder_of(
+    exe_path: &Path,
+    registry: &dyn UninstallRegistry,
+) -> Option<PathBuf> {
+    let recorded = registry.read_install_location().ok()??;
+    let install_text = strip_wrapping_quotes(&recorded);
+    if install_text.is_empty() {
+        return None;
+    }
+    let exe_final = final_path(exe_path.parent()?).ok()?;
+    let install_final = final_path(Path::new(install_text)).ok()?;
+    (normalize_for_compare(&exe_final) == normalize_for_compare(&install_final))
+        .then_some(install_final)
+}
+
 /// Verifies that `exe_path` sits in the folder recorded by `InstallLocation`, on the same volume
 /// as `updates\`, and (when `require_writable` is true) that the folder is writable.
 pub(crate) fn check_install_folder_with_probe(
@@ -122,24 +142,9 @@ pub(crate) fn check_install_folder_with_probe(
     registry: &dyn UninstallRegistry,
     require_writable: bool,
 ) -> InstallEligibility {
-    let Some(exe_dir) = exe_path.parent() else {
+    let Some(install_final) = registered_folder_of(exe_path, registry) else {
         return InstallEligibility::Unavailable("not_installed");
     };
-    let recorded = match registry.read_install_location() {
-        Ok(Some(value)) => value,
-        Ok(None) | Err(_) => return InstallEligibility::Unavailable("not_installed"),
-    };
-    let install_text = strip_wrapping_quotes(&recorded);
-    if install_text.is_empty() {
-        return InstallEligibility::Unavailable("not_installed");
-    }
-    let install_dir = PathBuf::from(install_text);
-    let (Ok(exe_final), Ok(install_final)) = (final_path(exe_dir), final_path(&install_dir)) else {
-        return InstallEligibility::Unavailable("not_installed");
-    };
-    if normalize_for_compare(&exe_final) != normalize_for_compare(&install_final) {
-        return InstallEligibility::Unavailable("not_installed");
-    }
     if !is_on_updates_volume(&install_final, data_dir) {
         return InstallEligibility::Unavailable("install_location_unsupported");
     }
