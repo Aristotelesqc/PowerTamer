@@ -213,8 +213,9 @@ Measurement rules:
 
 Each run returns a JSON report (`ui-geometry-report/1`) with the scenario, invariant, expected
 and observed values, bounds before and after, displacement, tolerance, viewport,
-`devicePixelRatio`, text scale, theme, locale, runtime, revision and the reproduce command, plus
-one human line per invariant. Missing data is reported as `unavailable` with its reason.
+`devicePixelRatio`, text scale, theme, locale, runtime, platform (the operating system the browser
+ran on: `windows`, `linux` or `macos`, so a cloud Linux run is never read as Windows evidence, #457),
+revision and the reproduce command, plus one human line per invariant. Missing data is reported as `unavailable` with its reason.
 
 `playwright-cli run-code` accepts a single function expression without imports, so a host test
 (`async (page, { geometry, ...options }) => …`) is composed with the core and the adapter first.
@@ -386,6 +387,55 @@ A new `*.contract.playwright.js` must be added to `contracts.mjs` (a test fails 
 browser run: geometry only, never visual evidence. The native window still runs through
 `Capture-MockWindow.ps1 -GeometryTest`.
 
+### Contracts on Linux
+
+Windows is the reference: `ci.yml` runs every contract there on each pull request, and that run judges. Linux gives a
+first answer to someone who has no Windows machine (#457). It is the same Chrome engine with other fonts, so
+[`harness/LINUX-GAP.md`](harness/LINUX-GAP.md) says what its answer is worth, and for which kind of check. A contract takes as
+long on both systems: ask for the few you need with `--only`, since a full run takes about eleven minutes.
+
+A contract whose result depends on the Windows fonts carries the `windows-fonts` tag in `contracts.mjs`. On another
+system, unless Selawik drew its page (below), the runner prints it as `ADVISORY` with what it measured: neither a pass
+nor a failure, and it does not change the exit code. A contract that checks something only Windows has carries `windows-only`
+and is always `ADVISORY` elsewhere. A contract that throws, or whose page raises an uncaught error, still fails.
+`run-summary.json` names the system and, for each contract, the fonts that drew its page.
+
+**With Chrome or Chromium on your Linux machine or sandbox**, from the repository root, with the dependencies installed:
+
+```sh
+export "$(node apps/ui/scripts/geometry/host-fonts.mjs selawik)"   # once per shell; needs unzip
+PT_CHROME=/usr/bin/chromium pnpm --dir apps/ui run test:geometry -- --only tiers   # without PT_CHROME: the installed Chrome
+```
+
+The first line downloads [Selawik](https://github.com/microsoft/Selawik), Microsoft's open-source stand-in for Segoe UI
+(SIL Open Font License), into `target/host-fonts/`, checks its SHA-256 and prints a `FONTCONFIG_FILE` that only the
+programs of that shell read. It installs nothing on the system, and the application never contains it.
+
+To open the workbench itself, run `pnpm --dir apps/ui run dev` and open `http://localhost:1420/harness/` in that browser,
+or use the published [browser preview](https://aristotelesqc.github.io/PowerTamer/harness/).
+
+**Without a browser**, as in many cloud agent sandboxes, ask GitHub Actions. The `RenderRail hosts` workflow runs on any
+branch of this repository that contains it:
+
+```sh
+gh workflow run renderrail-hosts.yml --ref <branch> -f only='tiers select-card'   # Linux only; empty runs every contract
+gh workflow run renderrail-hosts.yml --ref <branch> -f compare=true               # Windows, Linux and the gap report
+gh api -X POST repos/{owner}/{repo}/actions/workflows/renderrail-hosts.yml/dispatches -f ref=<branch> -f 'inputs[only]=tiers'   # the same, REST only
+```
+
+The log of each `Contracts` job holds the results, and the log and summary of `Compare with Windows` hold the gap. The
+reports are artifacts of the run. These runs publish no image: see
+[Captures from CI](#captures-from-ci), on Windows.
+
+`host-gap.mjs` compares any runs of the same revision, the reference first, when you have their output folders:
+
+```sh
+node apps/ui/scripts/geometry/host-gap.mjs windows=target/windows linux=target/linux --out gap.md
+```
+
+What is specific to this project (the reference, the tag, the fonts and the pages the report sums up) is in
+[`harness/hosts.mjs`](harness/hosts.mjs).
+
 ## Scenario catalogue
 
 [`src/scenario-catalogue.ts`](src/scenario-catalogue.ts) defines each scenario's ID, adapter,
@@ -486,6 +536,7 @@ the machine: no absolute path, host, port or user name (`inspector.test.mjs` che
 |---|---|
 | `schema` | `"renderrail.inspection-context/1"`; a change to a key's meaning gets a new number |
 | `revision` | `{ commit, dirty }` from the dev server's `git` at copy time (`dirty`: tracked files changed), or `null` |
+| `platform` | the operating system of the browser that rendered it (`windows`, `linux`, `macos`), or `null` |
 | `view` | `"app"`, `"lab"` or `"preview"` |
 | `route` | the preview's path and query, relative to the dev server, as the preview holds them when you click (in the application view, with the open page) |
 | `scenario` | the application scenario (`"app"` view only) |
