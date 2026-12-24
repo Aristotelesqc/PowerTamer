@@ -1,0 +1,21 @@
+[
+  {
+    "url": "https://github.com/Aristotelesqc/PowerTamer/actions/runs/51686109816",
+    "browser": "159.0.8154.59",
+    "view": "",
+    "files": [
+      "chrome-before-tiers-en-light-960.png",
+      "chrome-before-tiers-en-dark-960.png",
+      "chrome-before-monitors-en-light-960.png",
+      "chrome-before-monitors-en-dark-960.png",
+      "chrome-before-status-en-light-960.png",
+      "chrome-before-status-en-dark-960.png",
+      "chrome-before-general-en-light-960.png",
+      "chrome-before-general-en-dark-960.png",
+      "chrome-before-keepAwake-en-light-960.png",
+      "chrome-before-keepAwake-en-dark-960.png",
+      "chrome-before-lighting-en-light-960.png",
+      "chrome-before-lighting-en-dark-960.png"
+    ]
+  }
+]
