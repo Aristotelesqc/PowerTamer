@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import { catalogSources, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
+import { canonicalTag, catalogSources, languageName, matchLanguage, orderLanguages } from '../src/languages.ts';
 import { languages } from './catalogs.mjs';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -12,13 +12,21 @@ const root = fileURLToPath(new URL('../../..', import.meta.url));
 test('the window picks a language as the core does', () => {
   const lines = readFileSync(new URL('../../../crates/powertamer-contracts/tests/language-cases.txt', import.meta.url), 'utf8')
     .split(/\r?\n/).filter((line) => line && !line.startsWith('#'));
-  const available = orderLanguages(lines.shift().replace('catalogs: ', '').split(' '));
+  // In any order: the rule puts them in its own.
+  const available = lines.shift().replace('catalogs: ', '').split(' ').reverse();
   assert.ok(lines.length > 25);
   for (const line of lines) {
     const [list, expected] = line.split(' = ');
     const picked = list.split(' ').map((tag) => matchLanguage(tag, available)).find(Boolean);
     assert.equal(picked ?? 'none', expected, list);
   }
+});
+
+test('the window formats numbers with a tag that Windows or a file writes with an underscore', () => {
+  assert.equal(canonicalTag('fr_CA'), 'fr-CA');
+  assert.equal(canonicalTag('fr-ca-u-hc-h23'), 'fr-CA-u-hc-h23');
+  assert.equal(canonicalTag('fr-x-true'), 'fr');
+  for (const text of ['', 'fr-12', 'fr-x', 'invalid!']) assert.equal(canonicalTag(text), undefined, text);
 });
 
 test('English is first, French is shipped, and every language has a name of its own', () => {
