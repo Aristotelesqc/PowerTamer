@@ -1667,6 +1667,7 @@ fn an_external_edit_refreshes_shared_intent_without_retargeting_the_local_reques
 
 #[test]
 fn monitors_publish_discovery_and_save_the_layout_scale() {
+    use crate::monitors::facts::{Known, MonitorFacts, Source, Status};
     use crate::monitors::identity::{
         AmbiguousDisplay, DiscoveredMonitor, DisplayMode, MonitorDetails, PhysicalSize,
     };
@@ -1794,9 +1795,16 @@ fn monitors_publish_discovery_and_save_the_layout_scale() {
                 refresh_hz: Some(144),
                 rotation: 90,
             }),
-            physical_size_mm: Some(PhysicalSize {
-                width: 597,
-                height: 336,
+            facts: Some(MonitorFacts {
+                physical_size: Some(Known {
+                    value: PhysicalSize {
+                        width: 597,
+                        height: 336,
+                    },
+                    status: Status::Reported,
+                    source: Source::Edid,
+                }),
+                ..MonitorFacts::default()
             }),
         }],
     ));
@@ -1817,6 +1825,14 @@ fn monitors_publish_discovery_and_save_the_layout_scale() {
     assert_eq!(
         observed["monitors"][0]["physical_size_mm"],
         json!({"width": 597, "height": 336})
+    );
+    assert_eq!(
+        observed["monitors"][0]["facts"]["physical_size_mm"],
+        json!({"value": {"width": 597, "height": 336}, "status": "reported", "source": "edid"})
+    );
+    assert_eq!(
+        observed["monitors"][0]["facts"]["luminance_nits"],
+        json!({"value": null, "status": "absent", "source": null})
     );
     assert_eq!(
         observed["ambiguous_displays"][0]["reason"],
@@ -1913,7 +1929,15 @@ fn monitors_view_settings_coexist_with_the_monitor_opt_ins() {
 
 #[test]
 fn basic_topology_stays_visible_without_details_and_keeps_known_details() {
+    use crate::monitors::facts::{Known, MonitorFacts, Source, Status};
     use crate::monitors::identity::{DiscoveredMonitor, DiscoverySnapshot, MonitorDetails};
+    fn known<T>(value: T) -> Option<Known<T>> {
+        Some(Known {
+            value,
+            status: Status::Reported,
+            source: Source::Ccd,
+        })
+    }
     let snapshot = DiscoverySnapshot {
         monitors: vec![DiscoveredMonitor {
             display_name: r"\\.\DISPLAY1".into(),
@@ -1924,16 +1948,65 @@ fn basic_topology_stays_visible_without_details_and_keeps_known_details() {
         }],
         ambiguous: Vec::new(),
     };
-    let details = vec![MonitorDetails {
-        monitor_name: Some("Example 27".into()),
+    let details = |facts| {
+        vec![MonitorDetails {
+            monitor_name: None,
+            facts: Some(facts),
+            ..Default::default()
+        }]
+    };
+    let lasting = MonitorFacts {
+        name: known("Example 27".into()),
         ..Default::default()
-    }];
-    let known = MonitorsObservation::Observed(snapshot.clone(), details.clone());
+    };
+    let known = MonitorsObservation::Observed(
+        snapshot.clone(),
+        details(MonitorFacts {
+            hdr_supported: known(true),
+            bits_per_color: known(10),
+            ..lasting.clone()
+        }),
+    );
 
-    // Basic observation of the same topology keeps the details; another topology drops them.
+    // Basic observation of the same topology keeps the details, without what a display change can
+    // alter; another topology drops them.
     let mut basic = MonitorsObservation::from_result(Ok((&snapshot, &[])));
     basic.keep_details_of(Some(&known));
-    assert_eq!(basic, known);
+    assert_eq!(
+        basic,
+        MonitorsObservation::Observed(snapshot.clone(), details(lasting))
+    );
+    // The fast sources do not take away what WMI said, until it answers again.
+    let from_wmi = || MonitorFacts {
+        name: Some(Known {
+            value: "Example 27".into(),
+            status: Status::Reported,
+            source: Source::Wmi,
+        }),
+        ..Default::default()
+    };
+    let answered = MonitorsObservation::Observed(snapshot.clone(), details(from_wmi()));
+    for (wmi_pending, kept) in [(true, from_wmi()), (false, MonitorFacts::default())] {
+        let read = MonitorFacts {
+            wmi_pending,
+            ..Default::default()
+        };
+        let mut next = MonitorsObservation::Observed(snapshot.clone(), details(read));
+        next.keep_details_of(Some(&answered));
+        let kept = MonitorFacts {
+            wmi_pending,
+            ..kept
+        };
+        assert_eq!(
+            next,
+            MonitorsObservation::Observed(snapshot.clone(), details(kept))
+        );
+    }
+    // The name of the facts stands in for the one the live connection did not give.
+    assert_eq!(
+        monitors_context(Some(&basic))["monitors"][0]["monitor_name"],
+        "Example 27"
+    );
     let mut other = snapshot.clone();
     other.monitors[0].resource_id = "ID2".into();
     let mut replugged = MonitorsObservation::from_result(Ok((&other, &[])));
@@ -1944,6 +2017,7 @@ fn basic_topology_stays_visible_without_details_and_keeps_known_details() {
     let context = monitors_context(Some(&replugged));
     assert_eq!(context["monitors"][0]["resource_id"], "ID2");
     assert_eq!(context["monitors"][0]["monitor_name"], Value::Null);
+    assert_eq!(context["monitors"][0]["facts"], Value::Null);
 }
 
 struct TestQuitWindow {

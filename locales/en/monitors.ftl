@@ -25,6 +25,36 @@ monitors-resolution = Desktop resolution
 monitors-dimensions = { $width } × { $height }
 monitors-refresh = Refresh rate
 monitors-refresh-value = { $rate } Hz
+monitors-refresh-up-to = { $rate } Hz (the monitor supports up to { $best } Hz)
+monitors-resolution-recommended = { $current } (the monitor recommends { $best })
+monitors-hdr = HDR
+monitors-hdr-on = On
+monitors-hdr-available = Available, turned off
+monitors-hdr-off = Off
+monitors-hdr-unsupported = Not supported
+monitors-color-depth = Color depth
+monitors-color-depth-value = { $count ->
+    [one] { $count } bit per channel
+   *[other] { $count } bits per channel
+}
+monitors-peak-brightness = Peak brightness
+monitors-peak-brightness-value = { $count ->
+    [one] { $count } nit
+   *[other] { $count } nits
+}
+monitors-connection = Connection
+monitors-connection-vga = VGA
+monitors-connection-dvi = DVI
+monitors-connection-hdmi = HDMI
+monitors-connection-displayport = DisplayPort
+monitors-connection-internal = Built-in screen
+monitors-connection-miracast = Wireless (Miracast)
+monitors-connection-indirect-wired = USB or other display adapter
+monitors-connection-virtual = Virtual display
+monitors-connection-other = Other
+monitors-manufactured = Manufactured
+monitors-manufactured-week = { $year }, week { $week }
+monitors-model-year = Model year
 monitors-model = EDID model
 monitors-output = Windows output
 monitors-ambiguous = Outputs not matched to a single monitor: { $outputs }

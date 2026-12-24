@@ -1,5 +1,7 @@
 //! Monitor instance identity parsing and clone/ambiguity classification.
 
+use super::facts::MonitorFacts;
+
 /// Presence classification for a target `resource_id` in the latest topology snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MonitorPresence {
@@ -42,8 +44,15 @@ pub struct MonitorDetails {
     pub adapter_name: Option<String>,
     /// Current desktop mode of the output.
     pub desktop_mode: Option<DisplayMode>,
-    /// Visible image size from the EDID, in millimetres, in the panel's native orientation.
-    pub physical_size_mm: Option<PhysicalSize>,
+    /// What Windows knows about the monitor (ADR 0031 §2). `None` until they are read.
+    pub facts: Option<MonitorFacts>,
+}
+
+impl MonitorDetails {
+    /// Visible image size in millimetres, in the panel's native orientation.
+    pub fn physical_size_mm(&self) -> Option<PhysicalSize> {
+        Some(self.facts.as_ref()?.physical_size.as_ref()?.value)
+    }
 }
 
 /// Image size of a monitor in millimetres.

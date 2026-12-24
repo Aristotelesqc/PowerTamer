@@ -174,6 +174,10 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await facts.getByText(/^\W*531\W+×\W+299\W+mm\W*$/).waitFor();
   await facts.getByText(/^\W*-1080\W*,\W+-240\W*$/).waitFor();
   await facts.getByText('Windows output', { exact: true }).waitFor();
+  // What the monitor could do better is said beside what is in use, and a Windows default is not shown.
+  await facts.getByText(/^\W*60\W+Hz\W+the monitor supports up to\W+75\W+Hz\W*$/).waitFor();
+  await facts.getByText('Not supported', { exact: true }).waitFor();
+  if (await facts.getByText('Peak brightness', { exact: true }).count()) throw new Error('A Windows default is not a fact');
   await measure('monitors-details-en-light', 'light', monitorBlocks);
   await page.keyboard.press('Space');
   await facts.waitFor({ state: 'hidden' });
@@ -183,7 +187,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await layout.getByRole('radio', { name: 'Example 24' }).focus();
   await page.keyboard.press('ArrowRight');
   await monitorTitle('Example 27').waitFor();
-  await summary.filter({ hasText: /^\W*27\W+in\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W*$/ }).waitFor();
+  await summary.filter({ hasText: /^\W*27\W+in\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W+·\W+HDR\W*$/ }).waitFor();
   if (/Portrait|Landscape/.test(await summary.innerText())) throw new Error('A native orientation is not worth a word');
   await layout.locator('label', { hasText: 'Example 24' }).click();
   await monitorTitle('Example 24').waitFor();
@@ -253,7 +257,7 @@ async (page, { geometry, revision, command, captures } = {}) => {
   await visit('monitors', 480, 200);
   await main.getByRole('radiogroup', { name: 'Disposition des écrans' }).locator('label', { hasText: 'Example 27' }).click();
   await main.getByRole('heading', { level: 2, name: 'Example 27', exact: true }).waitFor();
-  await main.locator('.monitor-summary').filter({ hasText: /^\W*27\W+po\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W*$/ }).waitFor();
+  await main.locator('.monitor-summary').filter({ hasText: /^\W*27\W+po\W+·\W+2560\W+×\W+1440\W+·\W+144\W+Hz\W+·\W+HDR\W*$/ }).waitFor();
   await main.getByRole('button', { name: 'Détails', exact: true }).click();
   await main.locator('.facts').getByText('Fréquence de rafraîchissement', { exact: true }).waitFor();
   await main.locator('.facts').getByText('Position sur le bureau', { exact: true }).waitFor();
@@ -288,6 +292,18 @@ async (page, { geometry, revision, command, captures } = {}) => {
   }
   await measureLayout('monitors-layout-fr-dark-480-200');
   await measure('monitors-fr-dark-480-200', 'dark', monitorBlocks);
+  // Large text in a wide window: the navigation stays, so the card is narrow and each value goes under its label.
+  const stacked = () => facts.locator('.fact').evaluateAll((rows) => rows.map((row) => {
+    const [name, value] = [...row.children].map((cell) => cell.getBoundingClientRect());
+    return value.top >= name.bottom - 1;
+  }));
+  await visit('monitors', 960, 200);
+  await facts.waitFor();
+  const large = await stacked();
+  if (!large.length || large.includes(false)) throw new Error('With large text, each value goes under its label');
+  await measureLayout('monitors-layout-fr-dark-960-200');
+  await visit('monitors', 960);
+  if ((await stacked()).includes(true)) throw new Error('With normal text, each value sits beside its label');
 
   return { status: reports.every(({ status }) => status === 'pass') ? 'pass' : 'fail',
     summary: reports.flatMap(({ summary }) => summary), reports, screenshots };

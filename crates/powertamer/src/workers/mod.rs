@@ -8,9 +8,9 @@ pub use self::pool::MonitorWorkerPool;
 use crate::clock::Clock;
 use crate::events::DisplayState;
 use crate::journal::store::JournalWriter;
-use crate::log::Logger;
+use crate::log::{FieldValue, Logger};
 use crate::monitors::ddc::DdcBackend;
-use crate::monitors::discovery::MonitorDiscovery;
+use crate::monitors::discovery::{DetailsSink, MonitorDiscovery, WmiGap};
 use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails, extract_edid_model_id};
 use crate::monitors::policy::{
     ControlMode, MonitorInstanceSettings, OffTrigger, SessionAuth, YieldCause,
@@ -381,6 +381,13 @@ struct PresentationState {
     closed: bool,
 }
 
+impl PresentationState {
+    /// Whether the observation `sequence` is still the latest one.
+    fn is_current(&self, sequence: u64) -> bool {
+        !self.closed && self.sequence == sequence
+    }
+}
+
 impl Presentation {
     fn lock(&self) -> std::sync::MutexGuard<'_, PresentationState> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
@@ -392,7 +399,7 @@ impl Presentation {
         self.wake.notify_all();
     }
 
-    fn run(&self, discovery: &dyn MonitorDiscovery, notify: &DiscoveryCallback) {
+    fn run(&self, discovery: &dyn MonitorDiscovery, notify: &DiscoveryCallback, logger: &Logger) {
         loop {
             let (sequence, snapshot) = {
                 let mut state = self.lock();
@@ -406,17 +413,53 @@ impl Presentation {
                     state = self.wake.wait(state).unwrap_or_else(|p| p.into_inner());
                 }
             };
-            // No lock is held during the native calls.
-            let details = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                discovery.describe(&snapshot)
+            let mut sink = ObservedDetails {
+                presentation: self,
+                sequence,
+                snapshot: &snapshot,
+                notify,
+                logger,
+            };
+            // No lock is held during the native calls. What was published before a panic stays.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                discovery.describe(&snapshot, &mut sink);
             }));
-            let Ok(details) = details else { continue };
-            // The check and the publication are atomic with respect to newer observations.
-            let state = self.lock();
-            if !state.closed && state.sequence == sequence {
-                notify(Ok((&snapshot, &details)));
-            }
         }
+    }
+}
+
+/// The details of one observation, published while it is the latest.
+struct ObservedDetails<'a> {
+    presentation: &'a Presentation,
+    sequence: u64,
+    snapshot: &'a DiscoverySnapshot,
+    notify: &'a DiscoveryCallback,
+    logger: &'a Logger,
+}
+
+impl DetailsSink for ObservedDetails<'_> {
+    fn publish(&mut self, details: Vec<MonitorDetails>) {
+        // The check and the publication are atomic with respect to newer observations.
+        let state = self.presentation.lock();
+        if state.is_current(self.sequence) {
+            (self.notify)(Ok((self.snapshot, &details)));
+        }
+    }
+
+    fn is_current(&self) -> bool {
+        self.presentation.lock().is_current(self.sequence)
+    }
+
+    fn wmi_incomplete(&self, gap: WmiGap) {
+        self.logger.info(
+            "monitor_wmi_facts_incomplete",
+            &[
+                ("expected", FieldValue::U64(gap.expected as u64)),
+                ("matched", FieldValue::U64(gap.matched as u64)),
+                ("rows", FieldValue::U64(gap.rows as u64)),
+                ("os_error", FieldValue::I64(gap.error.map_or(0, i64::from))),
+            ],
+        );
     }
 }
 
@@ -466,9 +509,10 @@ impl PoolShared {
         }
         let presentation = Arc::clone(&self.presentation);
         let discovery = Arc::clone(&self.discovery);
+        let logger = Arc::clone(&self.logger);
         let spawned = std::thread::Builder::new()
             .name("monitor-presentation".to_owned())
-            .spawn(move || presentation.run(discovery.as_ref(), &notify));
+            .spawn(move || presentation.run(discovery.as_ref(), &notify, &logger));
         if spawned.is_err() {
             self.logger.warn("monitor_presentation_spawn_failed", &[]);
         }

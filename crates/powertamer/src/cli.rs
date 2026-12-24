@@ -1826,6 +1826,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// These tests are about lost updates, not about the wait: a slow disk on a CI runner can hold
+    /// the lock for half a second per edit.
+    const LOCK_WAIT_MS: u64 = 60_000;
+
     #[test]
     fn issue17_concurrent_opt_in_edits_to_distinct_monitors_preserve_both_without_lost_updates() {
         use crate::gate::test_support::FakeConfigLock;
@@ -1848,7 +1852,15 @@ mod tests {
         let bar_a = Arc::clone(&barrier);
         let t_a = std::thread::spawn(move || {
             bar_a.wait();
-            update_opt_state_locked(Ok(false), &*lock_a, &path_a, MON_A, true, Some(true), 2_000)
+            update_opt_state_locked(
+                Ok(false),
+                &*lock_a,
+                &path_a,
+                MON_A,
+                true,
+                Some(true),
+                LOCK_WAIT_MS,
+            )
         });
 
         let path_b = Arc::clone(&config_path);
@@ -1863,7 +1875,7 @@ mod tests {
                 MON_B,
                 true,
                 Some(false),
-                2_000,
+                LOCK_WAIT_MS,
             )
         });
 
@@ -1914,13 +1926,21 @@ mod tests {
             let opted_in = idx % 2 == 0;
             handles.push(std::thread::spawn(move || {
                 b.wait();
-                update_opt_state_locked(Ok(false), &*l, &p, MON_A, opted_in, Some(true), 2_000)
+                update_opt_state_locked(
+                    Ok(false),
+                    &*l,
+                    &p,
+                    MON_A,
+                    opted_in,
+                    Some(true),
+                    LOCK_WAIT_MS,
+                )
             }));
         }
 
         for h in handles {
-            let (code, _) = h.join().expect("join editor");
-            assert_eq!(code, 0);
+            let (code, lines) = h.join().expect("join editor");
+            assert_eq!(code, 0, "{lines:?}");
         }
 
         let loaded = MonitorsConfig::load_strict(&config_path).expect("valid serialized json");

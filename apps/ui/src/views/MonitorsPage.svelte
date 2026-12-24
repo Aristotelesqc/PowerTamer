@@ -15,8 +15,9 @@
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
-  import { formatList, formatPlainNumber, t } from '../i18n.svelte';
+  import { amount, formatList, formatPlainNumber, t } from '../i18n.svelte';
   import type { PatchSetting, SectionSnapshot } from '../section-client';
+  import { betterResolution, higherRefresh, type Connection, type Hdr } from './monitor-facts';
   import {
     canAdjustPlacement, layOut, monitorLabels, readDiscovery, type LayoutAnchor, type LayoutScale, type Monitor, type Rotation,
   } from './monitors-layout';
@@ -65,6 +66,15 @@
   const orientationKeys: Record<Rotation, string> = {
     0: 'monitors-landscape', 90: 'monitors-portrait', 180: 'monitors-landscape-flipped', 270: 'monitors-portrait-flipped',
   };
+  const connectionKeys: Record<Connection, string> = {
+    vga: 'monitors-connection-vga', dvi: 'monitors-connection-dvi', hdmi: 'monitors-connection-hdmi',
+    displayport: 'monitors-connection-displayport', internal: 'monitors-connection-internal',
+    miracast: 'monitors-connection-miracast', indirect_wired: 'monitors-connection-indirect-wired',
+    virtual: 'monitors-connection-virtual', other: 'monitors-connection-other',
+  };
+  const hdrKeys: Record<Hdr, string> = {
+    on: 'monitors-hdr-on', available: 'monitors-hdr-available', off: 'monitors-hdr-off', unsupported: 'monitors-hdr-unsupported',
+  };
   // Known facts only.
   const dimensions = (width: number, height: number) =>
     t('monitors-dimensions', { width: formatPlainNumber(width), height: formatPlainNumber(height) });
@@ -76,21 +86,52 @@
       diagonal(item) > 0 ? t('monitors-diagonal', { inches: formatPlainNumber(diagonal(item)) }) : '',
       mode ? dimensions(mode.width, mode.height) : '',
       mode?.refresh_hz ? t('monitors-refresh-value', { rate: formatPlainNumber(mode.refresh_hz) }) : '',
+      item.facts?.hdr === 'on' ? t('monitors-hdr') : '',
       mode && mode.rotation !== 0 ? t(orientationKeys[mode.rotation]) : '',
     ].filter(Boolean);
+  };
+  // What the monitor can do better is worth a word only when it is not already in use.
+  const resolutionOf = ({ facts, desktop_mode: mode }: Monitor): string => {
+    if (!mode) return '';
+    const best = facts ? betterResolution(facts, mode) : undefined;
+    const current = dimensions(mode.width, mode.height);
+    return best ? t('monitors-resolution-recommended', { current, best: dimensions(best.width, best.height) }) : current;
+  };
+  const refreshOf = ({ facts, desktop_mode: mode }: Monitor): string => {
+    if (!mode?.refresh_hz) return '';
+    const best = facts ? higherRefresh(facts, mode) : undefined;
+    const rate = formatPlainNumber(mode.refresh_hz);
+    return best ? t('monitors-refresh-up-to', { rate, best: formatPlainNumber(best) }) : t('monitors-refresh-value', { rate });
+  };
+  const manufacturedOf = ({ facts }: Monitor): [string, string] => {
+    const date = facts?.manufactured;
+    if (!date) return ['', ''];
+    const year = formatPlainNumber(date.year);
+    return [
+      t(date.model_year ? 'monitors-model-year' : 'monitors-manufactured'),
+      date.week ? t('monitors-manufactured-week', { year, week: formatPlainNumber(date.week) }) : year,
+    ];
   };
   const detailsOf = (item: Monitor): [string, string][] => {
     const mode = item.desktop_mode;
     const size = item.physical_size_mm;
+    const facts = item.facts;
     return ([
       [t('monitors-physical-size'), size ? t('monitors-size-mm', {
         width: formatPlainNumber(Math.round(size.width)), height: formatPlainNumber(Math.round(size.height)),
       }) : ''],
-      [t('monitors-resolution'), mode ? dimensions(mode.width, mode.height) : ''],
-      [t('monitors-refresh'), mode?.refresh_hz ? t('monitors-refresh-value', { rate: formatPlainNumber(mode.refresh_hz) }) : ''],
+      [t('monitors-resolution'), resolutionOf(item)],
+      [t('monitors-refresh'), refreshOf(item)],
+      [t('monitors-hdr'), facts?.hdr ? t(hdrKeys[facts.hdr]) : ''],
+      [t('monitors-color-depth'), facts?.bits_per_color
+        ? t('monitors-color-depth-value', { count: amount(facts.bits_per_color) }) : ''],
+      [t('monitors-peak-brightness'), facts?.peak_nits
+        ? t('monitors-peak-brightness-value', { count: amount(facts.peak_nits) }) : ''],
       [t('monitors-orientation'), mode ? t(orientationKeys[mode.rotation]) : ''],
       [t('monitors-position'), mode ? t('monitors-position-value', { x: formatPlainNumber(mode.x), y: formatPlainNumber(mode.y) }) : ''],
+      [t('monitors-connection'), facts?.connection ? t(connectionKeys[facts.connection]) : ''],
       [t('monitors-adapter'), item.adapter_name ?? ''],
+      manufacturedOf(item),
       [t('monitors-model'), item.edid_model_id ?? ''],
       [t('monitors-output'), item.display_name],
     ] as [string, string][]).filter(([, value]) => value !== '');
@@ -182,11 +223,13 @@
     </header>
     <SettingsExpander title={t('monitors-details')} expanded={remembered.detailsOpen}
       onRequestExpanded={(value) => { remembered.detailsOpen = value; }}>
-      <dl class="facts u-tabular">
-        {#each detailsOf(selected) as [name, value], i (i)}
-          <div class="fact"><dt>{name}</dt><dd><bdi>{value}</bdi></dd></div>
-        {/each}
-      </dl>
+      <div class="details">
+        <dl class="facts u-tabular">
+          {#each detailsOf(selected) as [name, value], i (i)}
+            <div class="fact"><dt>{name}</dt><dd><bdi>{value}</bdi></dd></div>
+          {/each}
+        </dl>
+      </div>
     </SettingsExpander>
   {/if}
   {#if isTauri() && !simulated}
@@ -234,7 +277,7 @@
 
   .monitor-header {
     display: grid;
-    margin-block-start: var(--space-4);
+    margin-block: var(--space-4) var(--space-1);
   }
 
   .monitor-title {
@@ -250,10 +293,14 @@
     overflow-wrap: anywhere;
   }
 
-  /* Label and value in two columns; one column when the page is narrow or zoomed. */
+  .details {
+    container: monitor-details / inline-size;
+  }
+
+  /* Label and value in two columns; one column when the card is narrow or its text is large. */
   .facts {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-columns: fit-content(50%) minmax(0, 1fr);
     gap: var(--space-2) var(--space-4);
     margin: 0;
   }
@@ -271,13 +318,13 @@
     overflow-wrap: anywhere;
   }
 
-  @media (width <= 30em) {
+  @container monitor-details (inline-size < 26rem) {
     .facts {
       grid-template-columns: minmax(0, 1fr);
       gap: 0;
     }
 
-    .fact dd {
+    .fact:not(:last-child) dd {
       margin-block-end: var(--space-2);
     }
   }
