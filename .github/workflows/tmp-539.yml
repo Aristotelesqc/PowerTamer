@@ -47,7 +47,7 @@ jobs:
         shell: bash
         working-directory: crates/powertamer
         run: |
-          failed=0; other=0
+          set +e +o pipefail; failed=0; other=0; took=0
           name=close_ui_closes_marked_hidden_and_visible_windows_and_times_out_unresponsive
           for i in $(seq 1 60); do
             ../../out/tests.exe --nocapture > log.txt 2>&1
@@ -60,7 +60,6 @@ jobs:
             elif [ "$i" -le 2 ]; then
               echo "== run $i passed: $result"; grep -a 'PROOF' log.txt
             fi
-            grep -aA1 'PROOF neighbour' log.txt | head -0
             w=$(grep -a 'PROOF neighbour' log.txt | sed 's/.*window=//' | tr -d '\r')
             if [ -n "$w" ] && grep -a 'PROOF   1' log.txt | grep -aq "hwnd=$w "; then took=$((took+1)); fi
           done
