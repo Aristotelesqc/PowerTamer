@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shell: [before, after]
+        shell: [before, stale, after]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +28,9 @@ jobs:
       - name: Put back the shell of dev
         if: matrix.shell == 'before'
         run: git checkout origin/dev -- apps/ui/src/views/SettingsView.svelte
+      - name: Put back the first version of this change, whose flag could stay set
+        if: matrix.shell == 'stale'
+        run: git checkout d6837cab9a770d76b938aeec9a07b1725e3ab641 -- apps/ui/src/views/SettingsView.svelte
       - name: Run
         shell: bash
         run: |
