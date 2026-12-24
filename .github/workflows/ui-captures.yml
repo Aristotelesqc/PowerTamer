@@ -38,6 +38,14 @@ on:
         description: Texts to click first, in order, separated by |
         default: ''
         type: string
+      profile:
+        description: Profile of the fixture, such as exploratory
+        default: ''
+        type: string
+      scenario:
+        description: Named scenario of the fixture
+        default: ''
+        type: string
       expand:
         description: Unfold the expanders
         default: true
