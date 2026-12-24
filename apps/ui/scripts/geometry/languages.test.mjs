@@ -70,6 +70,7 @@ test('a text written in code or glued to a message is found; declared data is no
   assert.equal(untranslated(start + end).length, 1, 'two messages glued together');
   assert.equal(untranslated(`${start}: ${end}`).length, 1, 'two messages glued by a sign');
   assert.deepEqual(untranslated(`${start}5${end}`), [], 'one message around a value');
+  assert.deepEqual(untranslated(`${start} · ${end} | ${end}`), [], 'separate items in a row');
   assert.deepEqual(untranslated(`${start}DELL${end}`, ['DELL']), [], 'one message around a name');
   const inner = transform('Balanced');
   assert.deepEqual(untranslated(`\u2068${inner}\u2069${start}\u2068${inner}\u2069`), [], 'one message around another');

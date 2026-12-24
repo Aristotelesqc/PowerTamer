@@ -88,12 +88,13 @@ export function createLanguages() {
    * visible text that did not go through it: written in code, or missing from the host's `data`. In
    * `en-XA` it also finds two messages glued together, by their brackets. A message around a value has
    * the value there; if that value is a message too, the host puts it between Unicode isolates
-   * (U+2066 to U+2069), as a right-to-left sentence needs anyway.
+   * (U+2066 to U+2069), as a right-to-left sentence needs anyway. Separate items in a row, with a
+   * middle dot, a bullet or a bar between them, make no sentence and are not glued.
    */
   const PSEUDO_LANGUAGES = [
     {
       tag: 'en-XA', direction: 'ltr', pseudo: true, transform: longer,
-      untranslated: leftovers(/\[[^[\]]*\]/gu, /\][^\p{L}\p{N}\ufffc\u2066-\u2069[\]]*\[/gu),
+      untranslated: leftovers(/\[[^[\]]*\]/gu, /\](?!\s*[·•|]\s*\[)[^\p{L}\p{N}\ufffc\u2066-\u2069[\]]*\[/gu),
     },
     {
       tag: 'ar-XB', direction: 'rtl', pseudo: true, transform: rightToLeft,
