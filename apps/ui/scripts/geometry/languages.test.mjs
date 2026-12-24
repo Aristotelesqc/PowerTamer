@@ -22,7 +22,7 @@ test('every pseudo-language is stable and keeps placeholders, markup, entities a
       assert.equal(/^\s*/.exec(result)[0], /^\s*/.exec(text)[0], `${tag}: leading space`);
       assert.equal(/\s*$/.exec(result)[0], /\s*$/.exec(text)[0], `${tag}: trailing space`);
     }
-    for (const text of ['', ' ', '12 %', ' · ', '×']) assert.equal(transform(text), text, `${tag}: nothing to translate in "${text}"`);
+    for (const text of ['', ' ', '12 %', ' · ', '×', '{count}', '{count} %', '%s', '&nbsp;', '<b></b>']) assert.equal(transform(text), text, `${tag}: nothing to translate in "${text}"`);
   }
 });
 
@@ -63,13 +63,20 @@ test('a text written in code or glued to a message is found; declared data is no
     assert.deepEqual(untranslated(`${shown} off`), ['off'], tag);
     assert.deepEqual(untranslated(`${shown} DELL U2720Q`, ['DELL U2720Q']), [], tag);
     assert.deepEqual(untranslated(transform('Press [Ctrl]+[C]')), [], tag);
+    assert.deepEqual(untranslated(transform('&Quit')), [], `${tag}: an access key keeps its letter`);
+    assert.deepEqual(untranslated(`${shown} off`, ['']), ['off'], `${tag}: an empty name is no data`);
   }
   const { transform, untranslated } = language('en-XA');
   const [start, end] = ['Sleep in ', 'five minutes'].map(transform);
   assert.equal(untranslated(start + end).length, 1, 'two messages glued together');
   assert.equal(untranslated(`${start}: ${end}`).length, 1, 'two messages glued by a sign');
   assert.deepEqual(untranslated(`${start}5${end}`), [], 'one message around a value');
+  assert.deepEqual(untranslated(`${start} · ${end} | ${end}`), [], 'separate items in a row');
   assert.deepEqual(untranslated(`${start}DELL${end}`, ['DELL']), [], 'one message around a name');
+  const inner = transform('Balanced');
+  assert.deepEqual(untranslated(`\u2068${inner}\u2069${start}\u2068${inner}\u2069`), [], 'one message around another');
+  assert.equal(untranslated(`\u2068${inner}\u2069${start}${end}`).length, 1, 'glued beside a message that is a value');
+  assert.deepEqual(untranslated(`${start}${end} off`), ['] [', 'off'], 'the glue does not hide the word');
 });
 
 test('a host declares its languages; the harness adds the pseudo-languages', () => {
@@ -77,6 +84,7 @@ test('a host declares its languages; the harness adds the pseudo-languages', () 
   assert.deepEqual(all.map(({ tag, direction }) => `${tag} ${direction}`),
     ['de ltr', 'he rtl', 'zh-Hant ltr', 'az ltr', 'en-XA ltr', 'ar-XB rtl', 'ja-XC ltr']);
   assert.equal(directionOf('ur-PK'), 'rtl');
+  assert.equal(declareLanguages({ source: 'DE', languages: ['de'] })[0].tag, 'de');
   assert.throws(() => declareLanguages({ source: 'en', languages: ['de'] }), /source language en/);
   assert.throws(() => declareLanguages({ source: 'de', languages: ['de', 'de'] }), /declared twice/);
   assert.throws(() => declareLanguages({ source: 'de', languages: ['de', 'DE'] }), /declared twice/);
@@ -146,11 +154,17 @@ test('the language checks name each defect of a region', async () => {
   assert.deepEqual(await checks.mirroringDefects(turn(layout(90, 60, 42)), { selector: 'td' }), []);
   assert.deepEqual(await checks.mirroringDefects(turn(layout(90, 10, 53)), { selector: 'td' }),
     ['does not turn: 1 label (right 60 instead of 10, left 10 instead of 60)', 'moves: 2 dot (right 2 instead of 13, left 13 instead of 2)']);
+  const turned = layout(90, 60, 42);
+  assert.deepEqual(await checks.mirroringDefects(turn([...turned, ...turned]), { selector: 'td' }),
+    ['1 regions from left to right, 2 from right to left']);
+  turned[0].members[1].name = '1 other';
+  assert.deepEqual(await checks.mirroringDefects(turn(turned), { selector: 'td' }), ['the two directions do not show the same elements']);
+  assert.deepEqual(await checks.mirroringDefects(page([{ rect: at(0, 100), members: [] }]), { selector: 'td' }), ['no element to compare']);
 });
 
 test('the generic part names no host, message format or shipped language', () => {
   for (const file of ['languages.mjs', 'language-checks.mjs', 'core.mjs', 'adapter.mjs']) {
-    const code = readFileSync(new URL(file, import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    const code = readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.doesNotMatch(code, /\bimport\b|fluent|locales\/|powertamer|['"](?:en|fr)['"]/i, file);
   }
 });

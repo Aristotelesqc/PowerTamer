@@ -6,14 +6,16 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
   //
   // `known` lists the defects that have their issue: { component, check, pattern, issue },
   // where the check is a language tag or `mirroring` and the pattern fits every defect of it.
-  // They are reported and do not fail; an entry whose defect is gone does, so the list only
-  // shrinks. With `artifactDir` it saves screenshots.
+  // They are reported and do not fail. An entry whose defect is gone fails, and so does one that
+  // names no component or check, or repeats another: the list only shrinks. With `artifactDir` it saves screenshots.
   const { languages: { PSEUDO_LANGUAGES }, languageChecks } = geometry;
   const PHYSICAL = '[data-ui-slot="diagram"], [data-ui-slot="screen"], [data-ui-component="curve-preview"] svg';
   const url = new URL(page.url());
   const passes = [];
   const failing = new Map(); // component -> its lines, so that a report names every component
   const accepted = [];
+  const judged = new Set();
+  const pair = ({ component, check }) => `${component} ${check}`;
 
   async function open(tag) {
     url.searchParams.set('lang', tag);
@@ -34,6 +36,7 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
   const fail = (component, line) => failing.set(component, [...(failing.get(component) ?? []), line]);
 
   async function judge(component, check, measure) {
+    judged.add(pair({ component, check }));
     let defects;
     try {
       defects = await measure();
@@ -41,7 +44,7 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
       fail(component, `${check}: not measured, ${error?.message ?? error}`);
       return;
     }
-    const entry = known.find((item) => item.component === component && item.check === check);
+    const entry = known.find((item) => pair(item) === pair({ component, check }));
     const issue = entry?.issue;
     if (!defects.length) {
       if (issue) fail(component, `${check}: ${issue} is fixed here, remove it from the known defects`);
@@ -72,6 +75,11 @@ async (page, { geometry, artifactDir, known = [] } = {}) => {
   for (const entry of entries) {
     await judge(entry.id, 'mirroring', async () => languageChecks.mirroringDefects(page, { selector: await show('en', entry), physical: PHYSICAL }));
   }
+
+  known.forEach((entry, index) => {
+    if (!judged.has(pair(entry))) fail(entry.component, `${entry.check}: a known defect of ${entry.issue}, but nothing has this name`);
+    if (known.findIndex((other) => pair(other) === pair(entry)) !== index) fail(entry.component, `${entry.check}: known twice`);
+  });
 
   const failures = [...failing].map(([component, lines]) => `${component} ${lines.join(' | ')}`);
   const status = failures.length ? 'fail' : 'pass';

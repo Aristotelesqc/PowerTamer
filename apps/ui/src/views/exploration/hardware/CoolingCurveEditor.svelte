@@ -494,6 +494,9 @@
 
   .plot-svg {
     display: block;
+
+    /* Its text is placed for a plot that starts on the left, whatever the language. */
+    direction: ltr;
     inline-size: 100%;
     max-block-size: var(--cooling-plot-max-block-size);
     touch-action: none;

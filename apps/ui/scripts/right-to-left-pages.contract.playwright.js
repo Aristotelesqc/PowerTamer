@@ -1,0 +1,66 @@
+async (page, { geometry, revision, command, artifactDir } = {}) => {
+  // The whole pages from right to left (#486), which component-languages does not open: each one
+  // opens without overflow, the axis of the curve editor keeps its numbers outside the plot, and
+  // the arrow of a closed section points to its title. With `artifactDir` it saves screenshots.
+  const { adapter } = geometry;
+  const nav = page.getByRole('navigation').first();
+  const main = page.getByRole('main');
+  const root = page.locator('html');
+  const failures = [];
+  const passes = [];
+  const reports = [];
+  const expect = (condition, text) => (condition ? passes : failures).push(text);
+  const shot = async (name) => {
+    if (artifactDir) await page.screenshot({ path: `${artifactDir}/right-to-left-${name}.png`, fullPage: true });
+  };
+  const open = async (route) => {
+    await nav.locator(`[data-route-id="${route}"]`).click();
+    await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();
+    await main.getByRole('heading', { level: 1 }).waitFor();
+  };
+
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await main.getByRole('heading', { level: 1 }).waitFor();
+  expect(await root.getAttribute('dir') === 'rtl', 'the page is laid out from right to left');
+
+  const routes = await nav.locator('[data-route-id]:visible').evaluateAll((items) => items.map(({ dataset }) => dataset.routeId));
+  expect(routes.includes('monitors') && routes.includes('cooling'), `the pages are found (${routes.join(', ')})`);
+  for (const route of routes) {
+    await open(route);
+    reports.push(await adapter.run({
+      page, scenario: `right-to-left-${route}`, component: 'settings-window', states: [{ name: 'visible' }], subjects: { main, root }, revision, command,
+      invariants: [
+        { id: 'no-window-overflow', kind: 'no-overflow', subject: 'root', axis: 'inline' },
+        { id: 'no-page-overflow', kind: 'no-overflow', subject: 'main', axis: 'inline' },
+      ],
+    }));
+    await shot(route);
+  }
+
+  await open('cooling');
+  // A chevron drawn downwards points left, to its title, after a quarter turn clockwise.
+  for (const [name, section] of [['tuning', main.locator('.tuning-details').first()], ['summary', main.locator('.simulation-drawer')]]) {
+    const turn = () => section.locator(`.${name}-chevron`).evaluate((node) => getComputedStyle(node).rotate);
+    const closed = await turn();
+    expect(closed === '90deg', `the closed ${name} arrow points to its title (${closed})`);
+    await section.locator('summary').click();
+    const opened = await turn();
+    expect(['0deg', 'none'].includes(opened), `the open ${name} arrow points down (${opened})`);
+  }
+  await main.locator('.sparkline-button').first().click();
+  const plot = page.locator('.plot-svg');
+  await plot.waitFor();
+  const { ticks, frame } = await plot.evaluate((svg) => ({
+    ticks: [...svg.querySelectorAll('.plot-tick-y')].map((tick) => tick.getBoundingClientRect().right),
+    frame: svg.querySelector('.plot-frame').getBoundingClientRect().left,
+  }));
+  expect(ticks.length > 1 && ticks.every((right) => right <= frame), `the numbers of the axis end before the plot (${ticks.map(Math.round).join(', ')} and ${Math.round(frame)})`);
+  await shot('curve-editor');
+
+  const status = failures.length || reports.some((report) => report.status !== 'pass') ? 'fail' : 'pass';
+  return {
+    status, failures, reports,
+    summary: [...failures.map((line) => `FAIL ${line}`), ...passes.map((line) => `PASS ${line}`), ...reports.flatMap((report) => report.summary)],
+  };
+}
