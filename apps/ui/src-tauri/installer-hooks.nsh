@@ -454,6 +454,10 @@ Function ${UN}PtStopCore
     ${EndIf}
   ${EndIf}
 
+  ${If} $2 == "close"
+    StrCpy $1 "its own exit" ; Nothing has asked it to stop yet.
+  ${EndIf}
+
   ; The end of the process decides, not the answer alone. The window may have come meanwhile.
   Call ${UN}PtSeeCore
   Push 0
@@ -462,7 +466,7 @@ Function ${UN}PtStopCore
   ${If} $3 != ""
   ${AndIf} $PtCore P= 0
     ${If} $PtCoreSeen = 1
-      ; pwrtmr already waited 30 s for this core, which still has no window to close.
+      ; pwrtmr used up its 30 s, and this core still has no window to close.
       StrCpy $2 "end"
     ${ElseIf} $PtMayForce = 1
       ; No core runs. pwrtmr asks through a powertamer.exe that it starts, and that one is stuck. This
@@ -477,9 +481,6 @@ Function ${UN}PtStopCore
   ${If} $0 = 0
   ${AndIf} $2 != "end"
     ; A core that is starting gets its window a moment later. Once asked, it has 30 s.
-    ${If} $2 == "close"
-      StrCpy $1 "its own exit"
-    ${EndIf}
     ${For} $2 0 60
       Push 0
       Call ${UN}PtWaitCore
