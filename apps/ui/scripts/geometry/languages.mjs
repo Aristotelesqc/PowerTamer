@@ -34,9 +34,9 @@ export function createLanguages() {
   /** Applies `change` to the text between the kept parts, and leaves the outer spaces outside. */
   function inside(text, wrap, change) {
     const [, before, body, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
-    if (!LETTER.test(body)) return text;
-    const changed = body.split(KEPT).map((part, index) => (index % 2 ? part : change(part))).join('');
-    return before + wrap(changed, body) + after;
+    const parts = body.split(KEPT); // every second part is kept
+    if (!parts.some((part, index) => index % 2 === 0 && LETTER.test(part))) return text;
+    return before + wrap(parts.map((part, index) => (index % 2 ? part : change(part))).join(''), body) + after;
   }
 
   /** Accented and longer, between brackets: at least 40 % longer, twice as long for one or two words. */
@@ -70,25 +70,30 @@ export function createLanguages() {
       .replace(/(?<=\P{ASCII}) (?=\P{ASCII})/gu, ''));
   }
 
-  /** What remains of a visible text once its transformed parts and the declared data are removed. */
-  function leftovers(transformed, glued = /(?!)/) {
+  /**
+   * What remains of a visible text once its transformed parts, the declared data and the access keys
+   * are removed, after the places where two messages are glued.
+   */
+  function leftovers(transformed, glued = /(?!)/g) {
     return (text, data = []) => {
-      const own = [...data].sort((a, b) => b.length - a.length)
+      const own = [...data].filter(Boolean).sort((a, b) => b.length - a.length)
         .reduce((value, known) => value.replaceAll(known, '\ufffc'), text);
-      return own.match(glued) ?? own.replace(transformed, ' ').match(/\p{L}[\p{L}\p{M}’'-]*/gu) ?? [];
+      const words = own.replace(transformed, ' ').replace(/&\p{L}/gu, ' ').match(/\p{L}[\p{L}\p{M}’'-]*/gu);
+      return [...own.match(glued) ?? [], ...words ?? []];
     };
   }
 
   /**
    * `transform` turns a source text into the pseudo-language. `untranslated` lists the words of a
    * visible text that did not go through it: written in code, or missing from the host's `data`. In
-   * `en-XA` it also finds two messages glued together, by their brackets; a message around a value has
-   * the value there.
+   * `en-XA` it also finds two messages glued together, by their brackets. A message around a value has
+   * the value there; if that value is a message too, the host puts it between Unicode isolates
+   * (U+2066 to U+2069), as a right-to-left sentence needs anyway.
    */
   const PSEUDO_LANGUAGES = [
     {
       tag: 'en-XA', direction: 'ltr', pseudo: true, transform: longer,
-      untranslated: leftovers(/\[[^[\]]*\]/gu, /\][^\p{L}\p{N}\ufffc[\]]*\[/u),
+      untranslated: leftovers(/\[[^[\]]*\]/gu, /\][^\p{L}\p{N}\ufffc\u2066-\u2069[\]]*\[/gu),
     },
     {
       tag: 'ar-XB', direction: 'rtl', pseudo: true, transform: rightToLeft,
@@ -119,8 +124,9 @@ export function createLanguages() {
     const lost = declared.find(({ direction }) => !['ltr', 'rtl'].includes(direction));
     if (lost) throw new Error(`the direction of ${lost.tag} must be ltr or rtl`);
     const tags = declared.map(({ tag }) => tag);
+    const [origin] = Intl.getCanonicalLocales(source);
     if (new Set(tags).size !== tags.length) throw new Error(`a language is declared twice: ${tags.join(', ')}`);
-    if (!tags.includes(source)) throw new Error(`the source language ${source} is not declared`);
+    if (!tags.includes(origin)) throw new Error(`the source language ${source} is not declared`);
     const reserved = PSEUDO_LANGUAGES.find(({ tag }) => tags.includes(tag));
     if (reserved) throw new Error(`${reserved.tag} is a pseudo-language of the harness`);
     return [...declared, ...PSEUDO_LANGUAGES];
