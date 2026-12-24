@@ -64,9 +64,9 @@ async (page, { artifactDir } = {}) => {
         document.body.append(board);
         await new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); });
       }, { names, size, CELL });
-      const shot = await page.screenshot({
-        clip: { x: 0, y: 0, width: names.length * CELL, height: 2 * CELL }, scale: 'device', animations: 'disabled',
-        ...(artifactDir && { path: `${artifactDir}/icons-drawings-${size}-${scale * 100}.png` }),
+      // Taken by the browser itself: page.screenshot keeps the scale the page was opened with.
+      const { data: shot } = await session.send('Page.captureScreenshot', {
+        format: 'png', clip: { x: 0, y: 0, width: names.length * CELL, height: 2 * CELL, scale: 1 },
       });
       const compared = await page.evaluate(async ({ png, names, CELL }) => {
         const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
@@ -89,7 +89,7 @@ async (page, { artifactDir } = {}) => {
           });
           return { name, most, share: drawn ? sum / drawn : Infinity };
         }) };
-      }, { png: shot.toString('base64'), names, CELL });
+      }, { png: shot, names, CELL });
       const where = `${size} px at ${scale * 100} %`;
       expect(compared.ratio === scale, `${where}: the picture has the display scale (${compared.ratio})`);
       for (const { name, most, share } of compared.icons) {
@@ -108,7 +108,13 @@ async (page, { artifactDir } = {}) => {
     wrong: nodes.map((node) => ({ icon: getComputedStyle(node).backgroundColor, text: getComputedStyle(node.parentElement).color }))
       .filter(({ icon, text }) => icon !== text).map(({ icon, text }) => `${icon} beside ${text}`),
   }));
+  // A control fades from one color to the next: the colors are read once it has settled.
+  const settle = () => page.evaluate(async () => {
+    const fades = document.getAnimations().filter((animation) => Number.isFinite(animation.effect.getComputedTiming().endTime));
+    await Promise.allSettled(fades.map((animation) => animation.finished));
+  });
   const judge = async (scope, line) => {
+    await settle();
     const { count, wrong } = await gaps(scope);
     expect(count > 0 && wrong.length === 0, `${line}: ${count} icon(s) in the color of their text${wrong.length ? `, except ${[...new Set(wrong)].join('; ')}` : ''}`);
   };
