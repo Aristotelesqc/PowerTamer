@@ -98,5 +98,5 @@ Never accept the result on the report alone.
    corrected brief. Name the cause first. After a second failure, stop and report. Never clean up
    with `git checkout -- .`: it keeps new files and erases uncommitted work that may not be yours.
 5. Commit, push and post yourself, under the [pull request rules](../../../AGENTS.md#pull-requests).
-   State the model, the commit examined and what stays unverified. Remove a review worktree when you are done. The worker's author role does
-   not replace the independent review.
+   State the model, the commit examined and what stays unverified. The worker's part as author does
+   not replace the independent review. Remove a review worktree when you are done.
