@@ -812,7 +812,8 @@ Not in force until accepted.
   back to the GDI renderer and then the classic menu (#206).
 - [ADR 0044](0044-source-install-through-core.md): over an installed core, `install.ps1 -FromSource`
   has the running core install a merged commit built by `pt-build`, without a signature but with
-  every other updater protection. One approval covers the build and the replacement, developer
+  the other updater protections. One approval covers the build and the replacement, developer
   mode is required, and the script stops for a live stream or an open mock. When the clean stop
-  fails, it follows the installer's ordered stop (decision 5C). A revert to the signed build that a
-  source build replaced is allowed (#300).
+  fails, it follows the installer's ordered stop (decision 5C), which gives up the restoration
+  before exit but keeps the recovery records. The revert of ADR 0025 §3 also works from a source
+  build when the previous build was signed (#300).
