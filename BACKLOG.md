@@ -13,8 +13,8 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 2 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 39 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 3 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 38 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 1 |
 | [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 177 |
@@ -99,7 +99,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#474](https://github.com/Aristotelesqc/PowerTamer/issues/474) Setting: read the temperature of a hybrid laptop's dedicated GPU that drives no display (advanced) · backlog · no priority
 
 - [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation · in-progress · p0 · 0/10 sub-issues closed
-  - [#506](https://github.com/Aristotelesqc/PowerTamer/issues/506) Choose the same language in the core, the window and pwrtmr for every tag · in-progress · no priority
+  - [#506](https://github.com/Aristotelesqc/PowerTamer/issues/506) Choose the same language in the core, the window and pwrtmr for every tag · review · no priority
   - [#484](https://github.com/Aristotelesqc/PowerTamer/issues/484) Build the language list from the catalogs, with script-aware matching and plural-ready checks · backlog · no priority
   - [#485](https://github.com/Aristotelesqc/PowerTamer/issues/485) ADR 0043: any script and direction, and translations that may lag behind English · backlog · no priority
   - [#486](https://github.com/Aristotelesqc/PowerTamer/issues/486) Settings window: right-to-left layout and language-aware text · backlog · no priority
@@ -260,6 +260,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
+| [#506](https://github.com/Aristotelesqc/PowerTamer/issues/506) Choose the same language in the core, the window and pwrtmr for every tag | review | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | [#508](https://github.com/Aristotelesqc/PowerTamer/pull/508) | bug |
 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) Core process | in-progress | p0 | — | — | — |
 | [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14) Tray icon and native menu | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -278,7 +279,6 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) (draft) | — |
 | [#469](https://github.com/Aristotelesqc/PowerTamer/issues/469) Collection: extend the registry for ADR 0037 signals and add its driver | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#471](https://github.com/Aristotelesqc/PowerTamer/issues/471) ADR 0040: telemetry subscriptions next to a connection's other topics (extends ADR 0006 and ADR 0037) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
-| [#506](https://github.com/Aristotelesqc/PowerTamer/issues/506) Choose the same language in the core, the window and pwrtmr for every tag | in-progress | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | [#508](https://github.com/Aristotelesqc/PowerTamer/pull/508) | bug |
 | [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) | verified | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
 | [#12](https://github.com/Aristotelesqc/PowerTamer/issues/12) Keep-awake with readable reasons | backlog | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#13](https://github.com/Aristotelesqc/PowerTamer/issues/13) Tier engine (event-driven) | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
@@ -478,6 +478,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | --- | --- | --- | --- | --- | --- |
 | [#213](https://github.com/Aristotelesqc/PowerTamer/issues/213) Stop validation feedback from shifting the Tiers custom-limits editor | blocked | p1 | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | bug |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
+| [#506](https://github.com/Aristotelesqc/PowerTamer/issues/506) Choose the same language in the core, the window and pwrtmr for every tag | review | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | [#508](https://github.com/Aristotelesqc/PowerTamer/pull/508) | bug |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window | in-progress | p1 | — | — | — |
 | [#29](https://github.com/Aristotelesqc/PowerTamer/issues/29) Prototype to verify the stack | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -497,7 +498,6 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#127](https://github.com/Aristotelesqc/PowerTamer/issues/127) Fan pages: sensors, controls, curve editor and fan profiles | in-progress | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | — | — |
 | [#323](https://github.com/Aristotelesqc/PowerTamer/issues/323) RenderRail: workbench chrome with independent overlays and a stable viewport | in-progress | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | [#500](https://github.com/Aristotelesqc/PowerTamer/pull/500) (draft) | — |
-| [#506](https://github.com/Aristotelesqc/PowerTamer/issues/506) Choose the same language in the core, the window and pwrtmr for every tag | in-progress | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | [#508](https://github.com/Aristotelesqc/PowerTamer/pull/508) | bug |
 | [#32](https://github.com/Aristotelesqc/PowerTamer/issues/32) Accessible telemetry chart | backlog | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#53](https://github.com/Aristotelesqc/PowerTamer/issues/53) Pages, wave 3: CPU and Process Lasso | backlog | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59) Composable profiles and meta-profile orchestration | backlog | p1 | — | — | — |
