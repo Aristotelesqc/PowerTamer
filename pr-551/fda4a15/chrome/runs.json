@@ -17,5 +17,14 @@
       "chrome-before-lighting-en-light-960.png",
       "chrome-before-lighting-en-dark-960.png"
     ]
+  },
+  {
+    "url": "https://github.com/Aristotelesqc/PowerTamer/actions/runs/51686112254",
+    "browser": "159.0.8154.59",
+    "view": "profile exploratory",
+    "files": [
+      "chrome-before-cooling-en-light-960.png",
+      "chrome-before-cooling-en-dark-960.png"
+    ]
   }
 ]
