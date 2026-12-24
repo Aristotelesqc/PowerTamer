@@ -6,6 +6,8 @@ color, and fonts can differ from Windows 11. These images do not replace native 
 
 | Image | Page | State | Language | Scheme | Width | Text | View | Chrome |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [chrome-before-cooling-en-dark-960.png](chrome-before-cooling-en-dark-960.png) | cooling | before | en | dark | 960 px | 100 % | profile exploratory | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51649758846) |
+| [chrome-before-cooling-en-light-960.png](chrome-before-cooling-en-light-960.png) | cooling | before | en | light | 960 px | 100 % | profile exploratory | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51649758846) |
 | [chrome-before-general-en-dark-960.png](chrome-before-general-en-dark-960.png) | general | before | en | dark | 960 px | 100 % |  | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51649755156) |
 | [chrome-before-general-en-light-960.png](chrome-before-general-en-light-960.png) | general | before | en | light | 960 px | 100 % |  | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51649755156) |
 | [chrome-before-monitors-en-dark-960.png](chrome-before-monitors-en-dark-960.png) | monitors | before | en | dark | 960 px | 100 % |  | [159.0.8154.59](https://github.com/Aristotelesqc/PowerTamer/actions/runs/51649755156) |
