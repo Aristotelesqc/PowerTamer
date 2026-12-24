@@ -13,19 +13,20 @@ PowerTamer runs from the same folder in another Windows session. Then it stops t
 
 1. `pwrtmr quit --require-clean`;
 2. `pwrtmr quit`, only when the core answered that the stop would not be clean;
-3. a window message, when `pwrtmr` is missing or does not work;
+3. a window message, when `pwrtmr` is missing, does not work or gets no connection;
 4. ending the core and the settings window of this folder and this session, when the core is stuck.
 
 It then waits up to 5 seconds for the installed `pwrtmr` to finish and ends the commands that still run
 in this session, and it keeps `update.lock` until the files are in place. If it stopped a core, it
-starts PowerTamer again, whatever the result.
+starts PowerTamer again after a success and after a refusal.
 
 A refusal ends with code 2 and changes no file. If a program starts again during the copy, the
-installer also ends with code 2, but some files may already be replaced: run it again.
-`%LOCALAPPDATA%\PowerTamer\logs\installer.log` says which step ended the core.
+installer also ends with code 2, but some files may already be replaced: run it again. After such a
+failed copy, a silent install starts PowerTamer again at once; otherwise it starts when the installer
+window is closed. `%LOCALAPPDATA%\PowerTamer\logs\installer.log` says which step ended the core.
 
 The uninstaller works the same way, but never ends a core by force and does not start one after a
-removal.
+removal. When the core could not confirm that its monitors are on again, a message says so.
 
 ## Commands
 

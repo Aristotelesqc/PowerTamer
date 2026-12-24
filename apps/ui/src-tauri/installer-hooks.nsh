@@ -5,12 +5,15 @@
 ; 2. Stop the core: clean quit, plain quit, `WM_CLOSE`, and last, end the programs of this folder and
 ;    session. The core owns monitor power, so the first three let it turn monitors back on. After a
 ;    forced end, the core that starts next does it from its journal.
-; 3. Wait for `pwrtmr`, which keeps its own file in use.
+; 3. Wait for `pwrtmr` and the core, which keep their own files in use.
 ; 4. Hold `update.lock` exclusively until the files are in place, so that no core starts meanwhile.
-; 5. Start the core again if it was stopped, whatever the result (ADR 0025 §4).
+; 5. Start the core again if it was stopped, whatever the result (ADR 0025 §4). When the copy fails, NSIS
+;    gives these hooks no chance before the installer closes: at once in silent mode, else when the
+;    person closes its window.
 ;
 ; A refusal changes no file and ends with code 2. The uninstaller never ends a core by force: without
-; a next core, a monitor could stay off (#56, #526).
+; a next core, a monitor could stay off. This departs from ADR 0035 §5 until the uninstaller restores
+; monitors itself (#56, #526).
 ; `logs\installer.log` keeps which step ended the core.
 
 !include LogicLib.nsh
@@ -31,6 +34,8 @@ Var PtForced      ; 1 when the core was ended by force.
 Var PtLock        ; Handle of `update.lock` while it is held, or 0.
 Var PtCode        ; Exit code of the last `pwrtmr`.
 Var PtReply       ; Its line of output.
+Var PtCoreAtOpen  ; 1 when a core ran when the installer window opened.
+Var PtStartResult ; 0 when the core was started again, else an error.
 
 ; Sets OUT to 1 when TEXT starts with START.
 !macro PtStartsWith OUT TEXT START
@@ -109,6 +114,7 @@ FunctionEnd
 ; Takes a kind from the stack and gives back how many running programs it found:
 ;   "client"    ends the installed pwrtmr in this Windows session;
 ;   "programs"  ends the installed core and settings window in this session;
+;   "window"    ends only the settings window in this session;
 ;   "elsewhere" only counts the core and settings window of this folder in other sessions.
 ; Any doubt about a process leaves it running.
 Function ${UN}PtScan
@@ -133,6 +139,9 @@ Function ${UN}PtScan
     Push "$INSTDIR\powertamer.exe"
     Call ${UN}PtFinalPath
     Pop $1
+    ${If} $0 == "window"
+      StrCpy $1 ""
+    ${EndIf}
     Push "$INSTDIR\powertamer-ui.exe"
     Call ${UN}PtFinalPath
     Pop $2
@@ -171,6 +180,7 @@ Function ${UN}PtScan
             ${EndIf}
             ${If} $6 == "elsewhere there"
             ${OrIf} $6 == "programs here"
+            ${OrIf} $6 == "window here"
             ${OrIf} $6 == "client here"
               System::Call 'kernel32::QueryFullProcessImageNameW(p r7, i 0, w .r8, *i ${NSIS_MAX_STRLEN}) i .r6'
               ${If} $6 <> 0
@@ -298,10 +308,9 @@ Function ${UN}PtRestart
     ${Else}
       nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" ""
     ${EndIf}
-    Exch $0
-    Push "core started again (result $0)"
+    Pop $PtStartResult
+    Push "core started again (result $PtStartResult)"
     Call ${UN}PtLog
-    Pop $0
   ${EndIf}
 FunctionEnd
 
@@ -356,23 +365,37 @@ Function ${UN}PtQuit
   Pop $0
 FunctionEnd
 
+; Notes the core that has a window now, to know later when its process has ended.
+Function ${UN}PtSeeCore
+  Push $0
+  Push $1
+  System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
+  ${If} $0 P<> 0
+    StrCpy $PtCoreSeen 1
+    ${If} $PtCore P= 0
+      System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r1)'
+      System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r1) p .r1' ; SYNCHRONIZE
+      StrCpy $PtCore $1
+    ${EndIf}
+  ${EndIf}
+  Pop $1
+  Pop $0
+FunctionEnd
+
 ; Stops the core of this session, or refuses.
 Function ${UN}PtStopCore
   Push $0
   Push $1
   Push $2
+  Push $3
   StrCpy $PtCore 0
   StrCpy $PtCoreSeen 0
-  System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
-  ${If} $0 P<> 0
-    StrCpy $PtCoreSeen 1
-    System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r1)'
-    System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r1) p .r1' ; SYNCHRONIZE
-    StrCpy $PtCore $1
-  ${EndIf}
+  Call ${UN}PtSeeCore
 
   ; $2 = what to do next: "" when the core ended, "close" for WM_CLOSE, "end" for a forced end.
+  ; $3 = the stage that pwrtmr names when it gives up.
   StrCpy $2 "close"
+  StrCpy $3 ""
   ${If} ${FileExists} "${PT_CLIENT}"
     StrCpy $1 "clean quit"
     Push "--require-clean"
@@ -394,20 +417,26 @@ Function ${UN}PtStopCore
       StrCpy $PtCoreSeen 1
       StrCpy $2 ""
     ${ElseIf} $PtCode == 12
-      ; A core is there but does not answer, or it has started to stop and is stuck.
-      StrCpy $PtCoreSeen 1
-      StrCpy $0 $PtReply "" -16
-      ${If} $0 != "stage=connecting"
+      !insertmacro PtStartsWith $0 $PtReply "status=timeout stage="
+      ${If} $0 = 1
+        ; Without a stage, pwrtmr could not even ask whether a core runs.
+        StrCpy $PtCoreSeen 1
+        StrCpy $3 $PtReply "" 21
+      ${EndIf}
+      ; Only a core that has started to stop and is stuck skips WM_CLOSE.
+      ${If} $3 == "restoring"
+      ${OrIf} $3 == "exiting"
         StrCpy $2 "end"
       ${EndIf}
     ${EndIf}
   ${EndIf}
 
-  ; The end of the process decides, not the answer alone.
+  ; The end of the process decides, not the answer alone. The window may have come meanwhile.
+  Call ${UN}PtSeeCore
   Push 0
   Call ${UN}PtWaitCore
   Pop $0
-  ${If} $PtCode == 12
+  ${If} $3 != ""
   ${AndIf} $PtCore P= 0
     ; This core has no window to close or to watch.
     StrCpy $0 0
@@ -453,9 +482,41 @@ Function ${UN}PtStopCore
     Push "core stopped by: $1 ($PtReply)"
     Call ${UN}PtLog
   ${EndIf}
+  Pop $3
   Pop $2
   Pop $1
   Pop $0
+FunctionEnd
+
+; Takes a number of half seconds, then a file, from the stack, and gives back 1 when the file is missing
+; or can be replaced within that time. Windows refuses write access to the file of a running program.
+Function ${UN}PtWaitFile
+  Exch $0
+  Exch
+  Exch $1
+  Push $2
+  ${Do}
+    ${IfNot} ${FileExists} "$0"
+      StrCpy $0 1
+      ${Break}
+    ${EndIf}
+    ClearErrors
+    FileOpen $2 "$0" a
+    ${IfNot} ${Errors}
+      FileClose $2
+      StrCpy $0 1
+      ${Break}
+    ${EndIf}
+    ${If} $1 <= 0
+      StrCpy $0 0
+      ${Break}
+    ${EndIf}
+    Sleep 500
+    IntOp $1 $1 - 1
+  ${Loop}
+  Pop $2
+  Pop $1
+  Exch $0
 FunctionEnd
 
 ; Waits up to 5 s until no process runs the installed pwrtmr.exe, then ends those left in this Windows
@@ -463,40 +524,26 @@ FunctionEnd
 ; still in use after that, for example from another session.
 Function ${UN}PtWaitForClient
   Push $0
-  Push $1
-  Push $2
-  ${For} $2 1 2
-    ${For} $1 0 10
-      ${IfNot} ${FileExists} "${PT_CLIENT}"
-        ${ExitFor}
-      ${EndIf}
-      ; Windows refuses write access to the file of a running program.
-      ClearErrors
-      FileOpen $0 "${PT_CLIENT}" a
-      ${IfNot} ${Errors}
-        FileClose $0
-        ${ExitFor}
-      ${EndIf}
-      Sleep 500
-    ${Next}
-    ${If} $1 <= 10
-      ${ExitFor}
+  Push 10
+  Push "${PT_CLIENT}"
+  Call ${UN}PtWaitFile
+  Pop $0
+  ${If} $0 = 0
+    Push "client"
+    Call ${UN}PtScan
+    Pop $0
+    Push "pwrtmr commands ended: $0"
+    Call ${UN}PtLog
+    Push 10
+    Push "${PT_CLIENT}"
+    Call ${UN}PtWaitFile
+    Pop $0
+    ${If} $0 = 0
+      Push "$(PtSayInUse)"
+      Push "pwrtmr.exe is in use"
+      Call ${UN}PtRefuse
     ${EndIf}
-    ${If} $2 = 1
-      Push "client"
-      Call ${UN}PtScan
-      Pop $0
-      Push "pwrtmr commands ended: $0"
-      Call ${UN}PtLog
-    ${EndIf}
-  ${Next}
-  ${If} $2 > 2
-    Push "$(PtSayInUse)"
-    Push "pwrtmr.exe is in use"
-    Call ${UN}PtRefuse
   ${EndIf}
-  Pop $2
-  Pop $1
   Pop $0
 FunctionEnd
 
@@ -518,7 +565,18 @@ Function ${UN}PtHoldLock
       ${If} $0 = 0
         ${ExitFor}
       ${EndIf}
-      Push "programs"
+      ; Held against everyone, the lock belongs to an update or another installer, not to a program.
+      Push ${PT_SHARED}
+      Call ${UN}PtTryLock
+      Pop $0
+      ${If} $0 = 32
+        ${ExitFor}
+      ${EndIf}
+      ${If} $PtMayForce = 1
+        Push "programs"
+      ${Else}
+        Push "window"
+      ${EndIf}
       Call ${UN}PtScan
       Pop $0
       Push "programs ended to free update.lock: $0"
@@ -560,7 +618,7 @@ Function ${UN}PtPrepare
     Push "an update or another installer holds update.lock"
     Call ${UN}PtRefuse
   ${ElseIf} $0 <> 0
-    Push "$(PtSayInUse)"
+    Push "$(PtSayData)"
     Push "update.lock cannot be opened (error $0)"
     Call ${UN}PtRefuse
   ${EndIf}
@@ -575,11 +633,22 @@ Function ${UN}PtPrepare
   Call ${UN}PtStopCore
   Call ${UN}PtWaitForClient
   Call ${UN}PtHoldLock
+  ; A core older than `update.lock`, or another program, may still use this file.
+  Push 20
+  Push "$INSTDIR\powertamer.exe"
+  Call ${UN}PtWaitFile
+  Pop $0
+  ${If} $0 = 0
+    Push "$(PtSayInUse)"
+    Push "powertamer.exe is in use"
+    Call ${UN}PtRefuse
+  ${EndIf}
   Pop $0
 FunctionEnd
 
 !macroend
 
+!define MUI_CUSTOMFUNCTION_GUIINIT PtOnOpen
 !insertmacro PtFunctions ""
 !insertmacro PtFunctions "un."
 
@@ -591,9 +660,35 @@ Function un.onUninstFailed
   Call un.PtRestart
 FunctionEnd
 
+; Only a hook: at this point Tauri has declared what the function needs.
+!macro NSIS_HOOK_PREFINISHPAGE
+  ; Runs when the installer window opens, so not in a silent install.
+  Function PtOnOpen
+    Push $0
+    System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
+    ${If} $0 P<> 0
+      StrCpy $PtCoreAtOpen 1
+    ${EndIf}
+    ; Over another version, Tauri offers to uninstall first, or to replace. Select the second: a stuck
+    ; core can be replaced but not uninstalled, and the next core restores what the last one left. For
+    ; the same version, its second choice is to uninstall only, so leave the first.
+    ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
+    nsis_tauri_utils::SemverCompare "${VERSION}" "$0"
+    Pop $0
+    ${If} $0 <> 0
+      StrCpy $ReinstallPageCheck 2
+    ${EndIf}
+    Pop $0
+  FunctionEnd
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   StrCpy $PtMayForce 1
   Call PtPrepare
+  ${If} $PtCoreAtOpen = 1
+    ; The person chose to uninstall first, and the uninstaller stopped the core.
+    StrCpy $PtCoreStopped 1
+  ${EndIf}
   ; A pwrtmr can still start between this check and the copy. A silent install would then skip its
   ; file and report success; with this option it fails.
   AllowSkipFiles off
@@ -603,11 +698,14 @@ FunctionEnd
   ; NSIS saves the language only when a page closes, and a silent install shows none. The uninstaller
   ; would then ask for a language, or keep the one of an older install.
   WriteRegStr "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE
+  StrCpy $PtStartResult 0
   Call PtRestart
-  ${If} $PtForced = 1
-    Call PtInteractive
-    Pop $0
-    ${If} $0 = 1
+  Call PtInteractive
+  Pop $0
+  ${If} $0 = 1
+    ${If} $PtStartResult <> 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(PtSayNotStarted)"
+    ${ElseIf} $PtForced = 1
       MessageBox MB_OK|MB_ICONINFORMATION "$(PtSayForced)"
     ${EndIf}
   ${EndIf}
@@ -621,4 +719,13 @@ FunctionEnd
 !macro NSIS_HOOK_POSTUNINSTALL
   StrCpy $PtCoreStopped 0
   Call un.PtRestart
+  ; 3 = the core could not check its monitors, 4 = it could not restore them all.
+  ${If} $PtCode == 3
+  ${OrIf} $PtCode == 4
+    Call un.PtInteractive
+    Pop $0
+    ${If} $0 = 1
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(PtSayNotRestored)"
+    ${EndIf}
+  ${EndIf}
 !macroend
