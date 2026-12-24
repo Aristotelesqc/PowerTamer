@@ -21,6 +21,7 @@
       .button { display: block; inline-size: 6rem; border: 1px solid #888; white-space: nowrap; }
       .long-list { block-size: 1.5rem; overflow-y: auto; }
       .last-line { text-align: justify; text-align-last: left; }
+      .tall { block-size: 3rem; margin-block-start: -1.5rem; }
       .left-aligned { text-align: left; }
       .indented { margin-left: 2rem; }
       .turning-shape:dir(rtl) { x: 80px; }
@@ -50,8 +51,11 @@
     <section data-region="hard-coded-name"><button aria-label="Close" data-message="action"></button></section>
     <section data-region="glued"><p data-message="start end"></p></section>
     <section data-region="glued-elements"><p><span data-message="start"></span><span data-message="end"></span></p></section>
+    <section data-region="title-and-message"><p><strong data-message="title"></strong> <span data-message="help"></span></p></section>
     <section data-region="unmirrored"><p class="indented" data-message="title"></p></section>
     <section data-region="left-aligned"><p class="left-aligned" data-message="title"></p></section>
+    <section data-region="left-aligned-inline"><p class="left-aligned"><strong data-message="title"></strong> <span data-message="action"></span></p></section>
+    <section data-region="beside-a-box"><div class="left-aligned"><span data-message="title"></span><div class="tall"></div></div></section>
     <section data-region="last-line"><p class="last-line" data-message="long"></p></section>
     <section data-region="drawing"><div class="drawing" data-physical><i style="left: 1rem"></i></div></section>
     <section data-region="curve"><svg viewBox="0 0 100 20" data-physical><rect x="5" width="10" height="10"></rect></svg></section>

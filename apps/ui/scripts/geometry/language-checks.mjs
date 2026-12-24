@@ -7,7 +7,7 @@
 // *InPage run in the browser.
 
 export function createLanguageChecks(core) {
-  function readTextInPage({ selector }) {
+  function readTextInPage({ selector, separate }) {
     const VISIBLE = { visibilityProperty: true, contentVisibilityAuto: true };
     const NAMES = ['aria-label', 'aria-description', 'aria-valuetext', 'title', 'placeholder', 'alt'];
     const nameOf = (element) => {
@@ -39,7 +39,8 @@ export function createLanguageChecks(core) {
             if (node.nodeType !== Node.ELEMENT_NODE) continue;
             const { display } = getComputedStyle(node);
             if (display === 'none') continue;
-            const inline = ['inline', 'contents'].includes(display) && !node.matches('br, img, svg, input, select, textarea, video, canvas, iframe');
+            const inline = ['inline', 'contents'].includes(display) && !(separate && node.matches(separate))
+              && !node.matches('br, img, svg, input, select, textarea, video, canvas, iframe');
             if (inline) readInline(node);
             else {
               run.text += MARK;
@@ -123,10 +124,11 @@ export function createLanguageChecks(core) {
 
   /**
    * What is wrong with the text of each region, one line per defect. `untranslated` is the
-   * function of the pseudo-language the page shows.
+   * function of the pseudo-language the page shows. `separate` matches the inline elements that
+   * hold a message of their own beside another, as a title before its text.
    */
-  async function textDefects(page, { selector, untranslated, data = [] }) {
-    const regions = await page.evaluate(readTextInPage, { selector });
+  async function textDefects(page, { selector, untranslated, data = [], separate }) {
+    const regions = await page.evaluate(readTextInPage, { selector, separate });
     if (!regions.length) throw new Error(`no region matches ${selector}`);
     if (!regions.some(({ texts }) => texts.length)) throw new Error(`no text and no name in ${selector}`);
     return regions.flatMap(({ texts, cut, crossed }) => [
@@ -138,7 +140,6 @@ export function createLanguageChecks(core) {
   }
 
   async function readLayoutInPage({ selector, physical, direction }) {
-    const before = document.documentElement.getAttribute('dir');
     document.documentElement.dir = direction;
     const frame = () => new Promise((resolve) => { requestAnimationFrame(resolve); });
     await frame();
@@ -149,7 +150,13 @@ export function createLanguageChecks(core) {
       const { x, y, width, height } = element.getBoundingClientRect();
       return { x, y, width, height };
     };
-    const regions = [...document.querySelectorAll(selector)].map((root) => {
+    // The text that a box lays out itself: its own, and what its inline elements hold.
+    const textsOf = (parent) => [...parent.childNodes].flatMap((node) => {
+      if (node.nodeType === Node.TEXT_NODE) return node.data.trim() ? [node] : [];
+      if (node.nodeType !== Node.ELEMENT_NODE || node.localName === 'svg') return [];
+      return ['inline', 'contents'].includes(getComputedStyle(node).display) ? textsOf(node) : [];
+    });
+    return [...document.querySelectorAll(selector)].map((root) => {
       const members = [];
       for (const element of root.querySelectorAll('*')) {
         const { display } = getComputedStyle(element);
@@ -167,12 +174,15 @@ export function createLanguageChecks(core) {
           rect: box, region: region && rectOf(region),
         });
         // Where the text sits in its box: a wide paragraph can turn while its text does not.
-        if (region || ![...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.data.trim())) continue;
+        if (region) continue;
         // Line by line: a full first line would hide a short last one that stays on its side.
         const range = document.createRange();
-        range.selectNodeContents(element);
+        const rects = textsOf(element).flatMap((node) => {
+          range.selectNodeContents(node);
+          return [...range.getClientRects()];
+        });
         const rows = [];
-        for (const { left, right, top, bottom } of [...range.getClientRects()].filter(({ width, height }) => width && height).sort((a, b) => a.top - b.top)) {
+        for (const { left, right, top, bottom } of rects.filter(({ width, height }) => width && height).sort((a, b) => a.top - b.top)) {
           const row = rows.at(-1);
           if (row && top < (row.top + row.bottom) / 2) {
             Object.assign(row, { left: Math.min(row.left, left), right: Math.max(row.right, right), bottom: Math.max(row.bottom, bottom) });
@@ -185,9 +195,6 @@ export function createLanguageChecks(core) {
       }
       return { rect: rectOf(root), members };
     });
-    if (before === null) document.documentElement.removeAttribute('dir');
-    else document.documentElement.dir = before;
-    return regions;
   }
 
   /**
@@ -196,10 +203,18 @@ export function createLanguageChecks(core) {
    * holds keeps its place in it.
    */
   async function mirroringDefects(page, { selector, physical }) {
-    const [ltr, rtl] = [
-      await page.evaluate(readLayoutInPage, { selector, physical, direction: 'ltr' }),
-      await page.evaluate(readLayoutInPage, { selector, physical, direction: 'rtl' }),
-    ];
+    const before = await page.evaluate(() => document.documentElement.getAttribute('dir'));
+    let ltr;
+    let rtl;
+    try {
+      ltr = await page.evaluate(readLayoutInPage, { selector, physical, direction: 'ltr' });
+      rtl = await page.evaluate(readLayoutInPage, { selector, physical, direction: 'rtl' });
+    } finally {
+      await page.evaluate((dir) => {
+        if (dir === null) document.documentElement.removeAttribute('dir');
+        else document.documentElement.setAttribute('dir', dir);
+      }, before);
+    }
     if (!ltr.length) throw new Error(`no region matches ${selector}`);
     const snapshot = (state, container, { name, rect }) => ({ state, subjects: { container: { rect: container }, [name]: { rect } } });
     if (ltr.length !== rtl.length) return [`${ltr.length} regions from left to right, ${rtl.length} from right to left`];
