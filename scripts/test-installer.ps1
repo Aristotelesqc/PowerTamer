@@ -156,6 +156,24 @@ function Stop-Elsewhere($Process) {
     Unregister-ScheduledTask -TaskName $task -Confirm:$false
 }
 
+# The uninstaller continues from a copy, so its first process ends at once.
+function Uninstall {
+    $null = Start-Program (Join-Path $app 'uninstall.exe') @('/S')
+    Wait-Until 'the programs are removed' {
+        -not (Test-Path -LiteralPath (Join-Path $app 'uninstall.exe')) -and
+        -not ($programs.Keys | Where-Object { Test-Path -LiteralPath (Join-Path $app $_) })
+    }
+    # It holds the lock until it is done, and an installer that starts before that refuses.
+    Wait-Until 'the uninstaller is done' {
+        try {
+            [IO.File]::Open((Join-Path $app 'updates\update.lock'), 'Open', 'ReadWrite', 'None').Close()
+            $true
+        } catch [IO.IOException] {
+            $false
+        }
+    }
+}
+
 $standIn = Join-Path $work 'stand-in.exe'
 $compiler = Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $compiler /nologo "/out:$standIn" (Join-Path $PSScriptRoot 'test-installer-stand-in.cs')
@@ -322,9 +340,8 @@ Copy-Item -LiteralPath $standIn -Destination $core -Force
 $stuck = Start-Program $core @('core')
 Start-Sleep -Seconds 2
 Set-Answers '12 status=timeout stage=restoring'
-$uninstaller = Join-Path $app 'uninstall.exe'
-# With this option it runs in place, so its exit code can be read.
-$process = Start-Program $uninstaller @('/S', "_?=$app")
+# With the second option it runs in place, so its exit code can be read.
+$process = Start-Program (Join-Path $app 'uninstall.exe') @('/S', "_?=$app")
 if (-not $process.WaitForExit(120000)) { throw 'The uninstaller did not end.' }
 if ($process.ExitCode -ne 2) { throw "The uninstaller ended with $($process.ExitCode), not 2." }
 $null = Get-Calls
@@ -338,14 +355,7 @@ Write-Host '15. The uninstaller stops the core, ends a long command and removes 
 $first = Start-Core
 Set-Answers 'real'
 $long = Start-Program $client @('600')
-$null = Start-Program $uninstaller @('/S')
-# The uninstaller continues from a copy, so its first process ends at once.
-Wait-Until 'the programs are removed' {
-    -not (Test-Path -LiteralPath $uninstaller) -and
-    -not (Test-Path -LiteralPath $client) -and
-    -not (Test-Path -LiteralPath $core) -and
-    -not (Test-Path -LiteralPath $window)
-}
+Uninstall
 $null = Get-Calls
 if (-not $first.HasExited -or (Get-Core)) { throw 'The uninstaller left a core running.' }
 if (-not $long.HasExited -or $long.ExitCode -ne 1) { throw 'The uninstaller did not end the long command.' }
@@ -354,12 +364,7 @@ $other.Kill()
 
 Write-Host '16. With nothing running, the uninstaller also removes the folder of pwrtmr.'
 Install 0
-$null = Start-Program $uninstaller @('/S')
-Wait-Until 'the programs are removed' {
-    -not (Test-Path -LiteralPath $uninstaller) -and
-    -not (Test-Path -LiteralPath (Split-Path $client)) -and
-    -not (Test-Path -LiteralPath $core) -and
-    -not (Test-Path -LiteralPath $window)
-}
+Uninstall
+if (Test-Path -LiteralPath (Split-Path $client)) { throw 'The uninstaller left the folder of pwrtmr.' }
 Get-Content -LiteralPath (Join-Path $app 'logs\installer.log')
 Write-Host 'The installer passed.'

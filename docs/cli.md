@@ -7,7 +7,7 @@ full path.
 
 ## What the installer does to a running PowerTamer
 
-Before it stops anything, the installer refuses while an update is being installed, or while
+Before it stops anything, the installer refuses while an update or another installer runs, or while
 PowerTamer runs from the same folder in another Windows session. Then it stops the core in this order
 ([ADR 0035](adr/0035-command-line-client.md) §5), and goes on as soon as the core has ended:
 

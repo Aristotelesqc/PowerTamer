@@ -5,8 +5,8 @@
 LangString PtSayForced 1033 "PowerTamer did not close by itself, so the installer had to end it. It is running again."
 LangString PtSayForced 1036 "PowerTamer ne s’est pas fermé de lui-même, donc l’installateur a dû l’arrêter. Il est de nouveau en marche."
 
-LangString PtSayUpdate 1033 "PowerTamer is installing an update. No file was changed. Wait until it is done, then try again."
-LangString PtSayUpdate 1036 "PowerTamer installe une mise à jour. Aucun fichier n’a été modifié. Attendez qu’elle soit terminée, puis réessayez."
+LangString PtSayUpdate 1033 "An update or another installation of PowerTamer is running. No file was changed. Wait until it is done, then try again."
+LangString PtSayUpdate 1036 "Une mise à jour ou une autre installation de PowerTamer est en cours. Aucun fichier n’a été modifié. Attendez qu’elle soit terminée, puis réessayez."
 
 LangString PtSaySession 1033 "PowerTamer is open in another Windows session. No file was changed. Close it there, then try again."
 LangString PtSaySession 1036 "PowerTamer est ouvert dans une autre session Windows. Aucun fichier n’a été modifié. Fermez-le dans cette session, puis réessayez."

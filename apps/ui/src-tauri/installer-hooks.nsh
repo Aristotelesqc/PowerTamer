@@ -1,7 +1,7 @@
 ; Tauri NSIS hooks: stop PowerTamer before its files are replaced or removed (ADR 0035 §§5 and 11).
 ;
-; 1. Before anything is stopped: refuse while an update is being installed, or while PowerTamer runs
-;    from this folder in another Windows session.
+; 1. Before anything is stopped: refuse while an update or another installer runs, or while PowerTamer
+;    runs from this folder in another Windows session.
 ; 2. Stop the core: clean quit, plain quit, `WM_CLOSE`, and last, end the programs of this folder and
 ;    session. The core owns monitor power, so the first three let it turn monitors back on. After a
 ;    forced end, the core that starts next does it from its journal.
@@ -534,7 +534,7 @@ Function ${UN}PtHoldLock
     ${If} $1 = 32
       StrCpy $PtCoreStopped 0
       Push "$(PtSayUpdate)"
-      Push "an update holds update.lock"
+      Push "an update or another installer holds update.lock"
     ${Else}
       Push "$(PtSayInUse)"
       Push "update.lock is not free"
@@ -557,7 +557,7 @@ Function ${UN}PtPrepare
   Pop $0
   ${If} $0 = 32
     Push "$(PtSayUpdate)"
-    Push "an update holds update.lock"
+    Push "an update or another installer holds update.lock"
     Call ${UN}PtRefuse
   ${ElseIf} $0 <> 0
     Push "$(PtSayInUse)"
