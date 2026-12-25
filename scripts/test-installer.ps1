@@ -36,16 +36,23 @@ if (-not $OutsideJob) {
         "set RUNNER_TEMP=$env:RUNNER_TEMP",
         "`"$((Get-Process -Id $PID).Path)`" -NoProfile -File `"$PSCommandPath`" -Installer `"$Installer`" -Built `"$Built`" -OutsideJob > `"$output`" 2>&1",
         ">`"$code`" echo %errorlevel%"
+    Remove-Item -LiteralPath $output, $code -ErrorAction SilentlyContinue
     $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "cmd.exe /d /c `"$script`"" }
     if ($started.ReturnValue -ne 0) { throw "WMI could not start the test: $($started.ReturnValue)" }
     $shown = 0
     do {
         Start-Sleep -Seconds 1
+        $runs = Get-Process -Id $started.ProcessId -ErrorAction SilentlyContinue
         $ended = Get-Content -LiteralPath $code -ErrorAction SilentlyContinue
         $lines = @(Get-Content -LiteralPath $output -ErrorAction SilentlyContinue)
-        $lines | Select-Object -Skip $shown | Out-Host
-        $shown = $lines.Count
-    } until ($ended)
+        # The last line may not be complete yet.
+        $count = if ($runs) { $lines.Count - 1 } else { $lines.Count }
+        if ($count -gt $shown) {
+            $lines[$shown..($count - 1)] | Out-Host
+            $shown = $count
+        }
+    } while ($runs)
+    if (-not $ended) { throw 'The test ended without a result.' }
     exit [int]$ended
 }
 
@@ -512,7 +519,8 @@ $copy = Join-Path $env:LOCALAPPDATA 'Temp\test-installer-setup.exe'
 Copy-Item -LiteralPath $Installer -Destination $copy
 Start-Basic $core '--background'
 Wait-Until 'the core answers' { Test-CoreAnswers }
-# The last answer is the one of an older pwrtmr, which does not know the command.
+# The stand-in gives the two refusals: the first is for a job that a core cannot leave, and the second is
+# the answer of an older pwrtmr, which does not know the command.
 foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway', '2 status=error reason=unknown_arg') {
     $first = Get-Core
     $lines = @(Get-Log).Count
@@ -525,7 +533,7 @@ foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway', '2 statu
         $held.Close()
     }
     $end = @(Get-Log)[-2..-1]
-    if ($end[1] -cnotlike '*core started again (result 0)') { throw "Unexpected end: $($end[1])" }
+    if ($end[1] -cnotlike '*core started again (result 0)') { throw "Unexpected end: $((Get-Log)[-5..-1] -join ' | ')" }
     $expected = if ($answer -ceq 'real') { '*refused: powertamer.exe is in use' } else { "*pwrtmr did not start the core (result $($answer[0]))" }
     if ($end[0] -cnotlike $expected) { throw "Not the expected way to start the core: $($end[0])" }
     Wait-Until 'PowerTamer runs again' { Get-Core }

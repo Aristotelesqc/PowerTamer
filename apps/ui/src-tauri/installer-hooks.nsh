@@ -325,22 +325,26 @@ Function ${UN}PtRestart
       UserInfo::GetAccountType
       Pop $PtStartResult
       ${If} $PtStartResult == "Admin"
-        ; RunAsUser starts a program as the signed-in user, but in a job that does not let a core outlive
-        ; it, so pwrtmr would refuse. It would also show its console, and its answer would be lost.
-        StrCpy $PtStartResult "not asked"
+        ; This starts a program as the signed-in user, but in a job that a core cannot leave, so pwrtmr
+        ; would refuse. The core stays in that job (#557).
+        nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
+        Pop $PtStartResult
       ${Else}
         nsExec::Exec /TIMEOUT=30000 '"${PT_CLIENT}" start --no-wait'
         Pop $PtStartResult
         ${If} $PtStartResult != "0"
-          ; An older one does not know the command, and the job of the installer may not allow it.
+          ; An older one does not know the command, or the program that ran the installer keeps it in such
+          ; a job. Never leave PowerTamer stopped (ADR 0035 section 5), even if this core can end with that
+          ; job (#557). The next one restores the monitors from the journal.
           Push "pwrtmr did not start the core (result $PtStartResult)"
           Call ${UN}PtLog
+          ClearErrors
+          Exec '"$INSTDIR\powertamer.exe" --background'
+          StrCpy $PtStartResult 0
+          ${If} ${Errors}
+            StrCpy $PtStartResult 1
+          ${EndIf}
         ${EndIf}
-      ${EndIf}
-      ${If} $PtStartResult != "0"
-        ; Never leave PowerTamer stopped (ADR 0035 section 5).
-        nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
-        Pop $PtStartResult
       ${EndIf}
     ${Else}
       ; A build without pwrtmr may not know the option.
