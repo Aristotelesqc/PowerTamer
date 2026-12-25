@@ -210,4 +210,24 @@ mod tests {
             "add the NSIS name of the new language to tauri.conf.json"
         );
     }
+
+    /// NSIS shows an empty message when a language misses one, and only warns while it builds.
+    #[test]
+    fn installer_strings_exist_in_every_language() {
+        let mut keys = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for line in include_str!("../installer-strings.nsh").lines() {
+            let Some(line) = line.strip_prefix("LangString ") else {
+                continue;
+            };
+            let mut words = line.splitn(3, ' ');
+            let (key, language) = (words.next().unwrap(), words.next().unwrap());
+            let text = words.next().unwrap();
+            assert!(text.len() > 2 && text.starts_with('"') && text.ends_with('"'));
+            assert!(keys.entry(key).or_default().insert(language), "{line}");
+        }
+        assert!(!keys.is_empty());
+        for (key, languages) in keys {
+            assert_eq!(languages, BTreeSet::from(["1033", "1036"]), "{key}");
+        }
+    }
 }
