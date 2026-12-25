@@ -109,11 +109,8 @@ static class StandIn
         if (lines[0] == "real")
         {
             var real = Process.Start(new ProcessStartInfo(Path.Combine(folder, @"..\pwrtmr.exe"),
-                string.Join(" ", args)) { UseShellExecute = false, RedirectStandardOutput = true });
-            string answer = real.StandardOutput.ReadToEnd();
+                string.Join(" ", args)) { UseShellExecute = false });
             real.WaitForExit();
-            Console.Write(answer);
-            File.AppendAllText(Path.Combine(folder, "stand-in.real"), real.ExitCode + " " + answer);
             return real.ExitCode;
         }
         int space = lines[0].IndexOf(' ');

@@ -162,7 +162,7 @@ function Assert-Log([string]$Expected) {
 }
 
 function Assert-Refused([string]$Reason) {
-    $line = @(Get-Log | Where-Object { $_ -notlike '*core started again*' -and $_ -notlike '*did not start the core*' })[-1]
+    $line = @(Get-Log | Where-Object { $_ -notlike '*core started again*' })[-1]
     if ($line -cnotlike "*Z refused: $Reason") { throw "Not the expected refusal: $line" }
 }
 
@@ -180,7 +180,6 @@ function Set-Answers([string[]]$Answers) {
 function Get-Calls {
     $folder = Split-Path $client
     Get-Content -LiteralPath (Join-Path $folder 'stand-in.log') -ErrorAction SilentlyContinue
-    Get-Content -LiteralPath (Join-Path $folder 'stand-in.real') -ErrorAction SilentlyContinue | Out-Host
     Remove-Item -Path (Join-Path $folder 'stand-in.*'), (Join-Path $app 'pwrtmr.exe')
 }
 
@@ -247,8 +246,8 @@ if ($LASTEXITCODE -ne 0 -or -not $version.StartsWith('pwrtmr ')) { throw "Unexpe
 $answer = (& $client quit | Out-String).TrimEnd()
 if ($LASTEXITCODE -ne 0 -or $answer -cne 'status=not_running') { throw "Unexpected answer to quit: $answer" }
 
-# With no core, pwrtmr reads the saved settings and does not run an action. Then it starts one. The
-# core can raise the revision by itself, so only the answers of the same section say what it is.
+# With no core, pwrtmr reads the saved settings and does not run an action. Then it starts one. A
+# running core can raise the revision by itself, so any number is right.
 $ok = 'status=ok section=general revision='
 $null = Assert-Answer 'get', 'general', 'theme' 0 "${ok}1 source=saved"
 $null = Assert-Answer 'action', 'general.set_theme', 'theme=dark' 10 'status=refused reason=requires_core'
@@ -264,14 +263,6 @@ $null = Assert-Answer 'action', 'general.set_theme', 'theme=system', '--expect-r
 $null = Assert-Answer 'action', 'general.set_theme', 'theme=system' 0 "${ok}*"
 Stop-Core
 
-# DEBUG
-Add-Type -Namespace Dbg -Name Job -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool IsProcessInJob(System.IntPtr p, System.IntPtr j, out bool r);'
-foreach ($p in Get-CimInstance Win32_Process) {
-    $h = try { (Get-Process -Id $p.ProcessId -ErrorAction Stop).Handle } catch { $null }
-    if ($null -eq $h) { continue }
-    $r = $false; $null = [Dbg.Job]::IsProcessInJob($h, [IntPtr]::Zero, [ref]$r)
-    if ($p.SessionId -ne 0) { Write-Host "$($p.Name) $($p.ProcessId) parent $($p.ParentProcessId) job $r" }
-}
 Write-Host '2. An install waits for a short command to end by itself.'
 $running = Start-Core
 Set-Answers 'real'
@@ -331,25 +322,17 @@ if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' 
 Assert-Restarted $first
 $first = Get-Core
 
-Write-Host '6. An install that cannot replace the core changes nothing either, and has pwrtmr start it again.'
-# The second answer is the one of a pwrtmr that does not know the command yet.
-foreach ($answer in 'real', '2 status=error reason=unknown_arg') {
-    Set-Answers 'real', $answer
-    $before = Get-Marks
-    $held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
-    try {
-        Install 2
-    } finally {
-        $held.Close()
-    }
-    Assert-Refused 'powertamer.exe is in use'
-    if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
-    Wait-Until 'the installer starts PowerTamer again' { Get-Core }
-    $calls = @(Restore-Client)
-    if ($calls.Count -ne 2 -or $calls[1] -cne 'start --no-wait') { throw "Unexpected calls: $($calls -join ' | ')" }
-    Assert-Restarted $first
-    $first = Get-Core
+Write-Host '6. An install that cannot replace the core changes nothing either.'
+$held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
+try {
+    Install 2
+} finally {
+    $held.Close()
 }
+Assert-Refused 'powertamer.exe is in use'
+if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
+Assert-Restarted $first
+$first = Get-Core
 
 Write-Host '7. An install that fails during the copy starts PowerTamer again, and the next one repairs it.'
 # The installer does not look at this file before the copy. Only the right to change its content is denied:
@@ -519,14 +502,15 @@ Assert-Installed
 Assert-Restarted $first
 Stop-Core
 
-Write-Host '18. Without administrator rights, the same, and PowerTamer starts again even if pwrtmr refuses to.'
+Write-Host '18. Without administrator rights, pwrtmr starts PowerTamer again. When it cannot, the installer does.'
 function Start-Basic([string]$Path, [string]$Arguments) {
     runas.exe /trustlevel:0x20000 /machine:amd64 "`"$Path`" $Arguments" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Could not start $Path without administrator rights." }
 }
 Start-Basic $core '--background'
 Wait-Until 'the core answers' { Test-CoreAnswers }
-foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway') {
+# The last answer is the one of an older pwrtmr, which does not know the command.
+foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway', '2 status=error reason=unknown_arg') {
     $first = Get-Core
     $lines = @(Get-Log).Count
     Set-Answers 'real', $answer
@@ -539,8 +523,8 @@ foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway') {
     }
     $end = @(Get-Log)[-2..-1]
     if ($end[1] -cnotlike '*core started again (result 0)') { throw "Unexpected end: $($end[1])" }
-    $refused = $end[0] -clike '*pwrtmr did not start the core (result 5)'
-    if ($refused -ne ($answer -cne 'real')) { throw "Not the expected way to start the core: $($end[0])" }
+    $expected = if ($answer -ceq 'real') { '*refused: powertamer.exe is in use' } else { "*pwrtmr did not start the core (result $($answer[0]))" }
+    if ($end[0] -cnotlike $expected) { throw "Not the expected way to start the core: $($end[0])" }
     Wait-Until 'PowerTamer runs again' { Get-Core }
     $calls = @(Restore-Client)
     if ($calls.Count -ne 2 -or $calls[1] -cne 'start --no-wait') { throw "Unexpected calls: $($calls -join ' | ')" }
