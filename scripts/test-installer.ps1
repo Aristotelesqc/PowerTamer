@@ -8,10 +8,13 @@
   The NSIS installer to test.
 .PARAMETER Built
   The folder that holds the programs the installer was made from.
+.PARAMETER OutsideJob
+  Set by the script itself, when it has left the job of the runner.
 #>
 param(
     [Parameter(Mandatory)][string]$Installer,
-    [Parameter(Mandatory)][string]$Built
+    [Parameter(Mandatory)][string]$Built,
+    [switch]$OutsideJob
 )
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:LOCALAPPDATA 'PowerTamer'
@@ -19,6 +22,33 @@ if ($env:GITHUB_ACTIONS -cne 'true') { throw 'This script replaces the installed
 if (Test-Path -LiteralPath $app) { throw "$app already exists." }
 
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
+$Built = (Resolve-Path -LiteralPath $Built).Path
+
+# The runner keeps its programs in a job that does not let a core outlive it, so pwrtmr would rightly
+# refuse to start one, and so would it for a task of Task Scheduler. A program that WMI starts is in no
+# such job, as on a user's PC, but it has neither this output nor these variables.
+if (-not $OutsideJob) {
+    $script = Join-Path $env:RUNNER_TEMP 'test-installer.cmd'
+    $output = Join-Path $env:RUNNER_TEMP 'test-installer.log'
+    $code = Join-Path $env:RUNNER_TEMP 'test-installer.code'
+    Set-Content -LiteralPath $script -Value '@echo off',
+        "set GITHUB_ACTIONS=$env:GITHUB_ACTIONS",
+        "set RUNNER_TEMP=$env:RUNNER_TEMP",
+        "`"$((Get-Process -Id $PID).Path)`" -NoProfile -File `"$PSCommandPath`" -Installer `"$Installer`" -Built `"$Built`" -OutsideJob > `"$output`" 2>&1",
+        ">`"$code`" echo %errorlevel%"
+    $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "cmd.exe /d /c `"$script`"" }
+    if ($started.ReturnValue -ne 0) { throw "WMI could not start the test: $($started.ReturnValue)" }
+    $shown = 0
+    do {
+        Start-Sleep -Seconds 1
+        $ended = (Test-Path -LiteralPath $code) -and (Get-Content -LiteralPath $code)
+        $lines = @(Get-Content -LiteralPath $output -ErrorAction SilentlyContinue)
+        $lines | Select-Object -Skip $shown | Out-Host
+        $shown = $lines.Count
+    } until ($ended)
+    exit [int]$ended
+}
+
 $programs = [ordered]@{
     'powertamer.exe'    = 'powertamer.exe'
     'powertamer-ui.exe' = 'powertamer-ui.exe'
@@ -113,22 +143,6 @@ function Restore-Client {
     }
     Get-Calls
     Copy-Item -LiteralPath (Join-Path $Built 'pwrtmr.exe') -Destination $client -Force
-}
-
-# Runs a command line outside the job of the runner. That job does not let a core outlive it, so pwrtmr
-# rightly refuses to start one there. Gives back the output, then a line with the exit code.
-function Invoke-Outside([string]$Command) {
-    $script = Join-Path $work 'outside.cmd'
-    $output = Join-Path $work 'outside.txt'
-    $code = Join-Path $work 'outside.code'
-    Remove-Item -LiteralPath $code -ErrorAction SilentlyContinue
-    Set-Content -LiteralPath $script -Value '@echo off', "$Command > `"$output`" 2>&1", ">`"$code`" echo %errorlevel%"
-    # WMI starts it, in this session. Task Scheduler has a job of the same kind.
-    $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "cmd.exe /d /c `"$script`"" }
-    if ($started.ReturnValue -ne 0) { throw "WMI could not start this: $Command" }
-    Wait-Until "this ends: $Command" { (Test-Path -LiteralPath $code) -and (Get-Content -LiteralPath $code) }
-    Get-Content -LiteralPath $output
-    "exit $((Get-Content -LiteralPath $code).Trim())"
 }
 
 # Runs one command of the installed pwrtmr, and compares its exit code and its first line.
@@ -237,8 +251,7 @@ if ($LASTEXITCODE -ne 0 -or $answer -cne 'status=not_running') { throw "Unexpect
 $ok = 'status=ok section=general revision='
 $null = Assert-Answer 'get', 'general', 'theme' 0 "${ok}1 source=saved"
 $null = Assert-Answer 'action', 'general.set_theme', 'theme=dark' 10 'status=refused reason=requires_core'
-$answer = @(Invoke-Outside "`"$client`" start") -join ' | '
-if ($answer -cne "status=started core_version=$(($version -split ' ')[1]) | exit 0") { throw "Unexpected answer to start: $answer" }
+$null = Assert-Answer 'start' 0 "status=started core_version=$(($version -split ' ')[1])"
 $null = Assert-Answer 'start' 0 'status=already_running'
 if (@(Get-Core).Count -ne 1) { throw 'Expected exactly one core.' }
 $null = Assert-Answer 'action', 'general.set_theme', 'theme=dark' 0 "${ok}*"
@@ -499,8 +512,8 @@ Stop-Core
 
 Write-Host '18. Without administrator rights, the same, and PowerTamer starts again even if pwrtmr refuses to.'
 function Start-Basic([string]$Path, [string]$Arguments) {
-    $answer = @(Invoke-Outside "runas.exe /trustlevel:0x20000 /machine:amd64 `"\`"$Path\`" $Arguments`"")
-    if ($answer[-1] -cne 'exit 0') { throw "Could not start $Path without administrator rights: $($answer -join ' | ')" }
+    runas.exe /trustlevel:0x20000 /machine:amd64 "`"$Path`" $Arguments" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Could not start $Path without administrator rights." }
 }
 Start-Basic $core '--background'
 Wait-Until 'the core answers' { Test-CoreAnswers }
