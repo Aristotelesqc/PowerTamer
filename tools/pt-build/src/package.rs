@@ -5,14 +5,58 @@ use crate::cache::{Cache, failed, remove_dir};
 use crate::prepare::{Prepared, to_json};
 use crate::recipe::Recipe;
 use crate::sha256;
-use crate::source::new_hasher;
-use serde::Serialize;
+use crate::source::{Listing, new_hasher};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Only files that the installer installs (ADR 0034 §2).
-pub(crate) const FILES: [&str; 2] = ["powertamer.exe", "powertamer-ui.exe"];
+pub(crate) const CORE: &str = "powertamer.exe";
+pub(crate) const CLIENT: &str = "pwrtmr.exe";
+/// Where each program goes in the package, and its name in the build folder. Only files that the
+/// installer installs, at the same place (ADR 0034 §2, ADR 0035 §11).
+pub(crate) const FILES: [(&str, &str); 3] = [
+    (CORE, CORE),
+    ("powertamer-ui.exe", "powertamer-ui.exe"),
+    ("cli/pwrtmr.exe", CLIENT),
+];
 const MANIFEST: &str = "manifest.json";
+const COMPATIBILITY: &str = "crates/powertamer/compatibility.json";
+
+/// What the installed core must know before it accepts a source package (ADR 0044 §1). It comes from
+/// the sealed copy, because this tool may be from another commit.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Compatibility {
+    schema_ceilings: SchemaCeilings,
+    /// The version of the source install that the build supports, or 0.
+    source_install: u32,
+}
+
+/// The highest data versions that the build reads (ADR 0009 §3).
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SchemaCeilings {
+    config: u32,
+    journal: u32,
+}
+
+impl Compatibility {
+    pub(crate) fn read(source: &Path, listing: &Listing) -> Result<Self> {
+        if listing.sha256(COMPATIBILITY).is_err() {
+            return Err(
+                "this commit is too old: it does not say which settings and data it can read"
+                    .into(),
+            );
+        }
+        let path = source.join(COMPATIBILITY);
+        let text = fs::read_to_string(&path).map_err(|error| failed("read", &path, &error))?;
+        serde_json::from_str(&text).map_err(|error| {
+            format!(
+                "{COMPATIBILITY} of this commit is not what this pt-build knows. Build pt-build from a newer commit: {error}"
+            )
+        })
+    }
+}
 
 /// Its hashes prove that the files are intact, not who made them (ADR 0029 §2).
 #[derive(Serialize)]
@@ -25,6 +69,8 @@ struct Manifest<'a> {
     source_digest: String,
     recipe_digest: String,
     recipe: &'a Recipe,
+    #[serde(flatten)]
+    compatibility: &'a Compatibility,
     files: Vec<PackagedFile>,
 }
 
@@ -51,6 +97,7 @@ pub(crate) fn store(
     built: &Path,
     version: &str,
     prepared: &Prepared,
+    compatibility: &Compatibility,
 ) -> Result<String> {
     let packages = cache.packages();
     fs::create_dir_all(&packages).map_err(|error| failed("create", &packages, &error))?;
@@ -58,10 +105,13 @@ pub(crate) fn store(
     remove_dir(&draft)?;
     fs::create_dir(&draft).map_err(|error| failed("create", &draft, &error))?;
     let mut files = Vec::new();
-    for path in FILES {
+    for (path, name) in FILES {
         let copy = draft.join(path);
-        fs::copy(built.join(path), &copy)
-            .map_err(|error| failed("copy", &built.join(path), &error))?;
+        if let Some(folder) = copy.parent() {
+            fs::create_dir_all(folder).map_err(|error| failed("create", folder, &error))?;
+        }
+        let program = built.join(name);
+        fs::copy(&program, &copy).map_err(|error| failed("copy", &program, &error))?;
         let (size_bytes, sha256) =
             sha256::file_size_and_sha256(&copy).map_err(|error| failed("read", &copy, &error))?;
         files.push(PackagedFile {
@@ -80,6 +130,7 @@ pub(crate) fn store(
         source_digest: prepared.source.digest()?,
         recipe_digest: prepared.recipe.digest()?,
         recipe: &prepared.recipe,
+        compatibility,
         files,
     })?;
     let path = draft.join(MANIFEST);

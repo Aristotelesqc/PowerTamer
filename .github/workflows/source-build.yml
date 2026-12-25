@@ -11,8 +11,10 @@ on:
       - .github/workflows/source-build.yml
       - tools/pt-build/**
       - crates/powertamer/build.rs
+      - crates/powertamer/compatibility.json
       - crates/powertamer/src/build_info/**
       - crates/powertamer/src/updater/sha256.rs
+      - crates/pwrtmr/build.rs
       - apps/ui/src-tauri/build.rs
       - apps/ui/package.json
       - rust-toolchain.toml

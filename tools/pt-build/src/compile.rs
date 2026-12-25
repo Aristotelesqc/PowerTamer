@@ -2,7 +2,7 @@
 
 use crate::Result;
 use crate::cache::{Cache, failed};
-use crate::package;
+use crate::package::{self, Compatibility};
 use crate::prepare::{Prepared, own_commit};
 use crate::recipe::Recipe;
 use crate::tools::{self, Tools};
@@ -72,7 +72,15 @@ pub(crate) fn build(
     command(
         "cargo",
         &source,
-        &["build", "--locked", "--release", "-p", "powertamer"],
+        &[
+            "build",
+            "--locked",
+            "--release",
+            "-p",
+            "powertamer",
+            "-p",
+            "pwrtmr",
+        ],
     )?;
     command(
         "pnpm",
@@ -83,7 +91,8 @@ pub(crate) fn build(
     prepared.source.verify_unchanged(&source)?;
 
     let version = require_identity(tools, &release, &recipe.identity.commit)?;
-    let finished = package::store(cache, &release, &version, &prepared)?;
+    let compatibility = Compatibility::read(&source, &prepared.source)?;
+    let finished = package::store(cache, &release, &version, &prepared, &compatibility)?;
     // The package holds all that is needed; the copy and its build files take gigabytes.
     if let Err(reason) = cache.clear_build() {
         eprintln!("pt-build: the build files stay until the next build: {reason}");
@@ -112,27 +121,40 @@ fn approved(cache: &Cache, approval: &Approval) -> Result<Prepared> {
     }
 }
 
-/// Checks that the core carries the approved commit and calls itself a local build, and returns its
-/// version. The window has the same identity inputs, but only shows a short commit.
+/// Checks that the core and `pwrtmr` carry the approved commit and call themselves the same local
+/// build, and returns its version. The window has the same identity inputs, but only shows a short
+/// commit.
 fn require_identity(tools: &Tools, release: &Path, commit: &str) -> Result<String> {
-    let core = release.join(package::FILES[0]);
-    let content = fs::read(&core).map_err(|error| failed("read", &core, &error))?;
-    if !content
-        .windows(commit.len())
-        .any(|part| part == commit.as_bytes())
-    {
-        return Err(format!("the core does not carry commit {commit}"));
+    let identify = |name: &str| {
+        let program = release.join(name);
+        let content = fs::read(&program).map_err(|error| failed("read", &program, &error))?;
+        if !content
+            .windows(commit.len())
+            .any(|part| part == commit.as_bytes())
+        {
+            return Err(format!("{name} does not carry commit {commit}"));
+        }
+        let mut command = tools.command_at(&program, release);
+        command.arg("--version");
+        tools::output(command)
+    };
+    let core = identify(package::CORE)?;
+    let client = identify(package::CLIENT)?;
+    let version = local_version("powertamer", &core)
+        .ok_or_else(|| format!("unexpected build identity: {core}"))?;
+    if local_version("pwrtmr", &client) != Some(version) {
+        return Err(format!(
+            "pwrtmr is not the same build as the core: {client}"
+        ));
     }
-    let mut command = tools.command_at(&core, release);
-    command.arg("--version");
-    let line = tools::output(command)?;
-    local_version(&line)
-        .map(str::to_owned)
-        .ok_or_else(|| format!("unexpected build identity: {line}"))
+    Ok(version.to_owned())
 }
 
-fn local_version(line: &str) -> Option<&str> {
-    let (version, rest) = line.strip_prefix("powertamer ")?.split_once(' ')?;
+fn local_version<'a>(program: &str, line: &'a str) -> Option<&'a str> {
+    let (version, rest) = line
+        .strip_prefix(program)?
+        .strip_prefix(' ')?
+        .split_once(' ')?;
     let base = version.strip_suffix("-local")?;
     (rest == format!("(v{base}-local, local)")).then_some(version)
 }
@@ -150,7 +172,11 @@ mod tests {
     #[test]
     fn only_a_clean_local_build_is_packaged() {
         assert_eq!(
-            local_version("powertamer 0.1.0-local (v0.1.0-local, local)"),
+            local_version("powertamer", "powertamer 0.1.0-local (v0.1.0-local, local)"),
+            Some("0.1.0-local")
+        );
+        assert_eq!(
+            local_version("pwrtmr", "pwrtmr 0.1.0-local (v0.1.0-local, local)"),
             Some("0.1.0-local")
         );
         for line in [
@@ -158,9 +184,10 @@ mod tests {
             "powertamer 0.1.0-dev.42+0123456 (v0.1.0-dev.42, dev)",
             "powertamer 0.1.0-local+dirty (v0.1.0-local, local)",
             "powertamer 0.1.0-local (v0.1.0-local, pr)",
+            "pwrtmr 0.1.0-local (v0.1.0-local, local)",
             "",
         ] {
-            assert_eq!(local_version(line), None, "{line}");
+            assert_eq!(local_version("powertamer", line), None, "{line}");
         }
     }
 
@@ -205,16 +232,21 @@ mod tests {
         let built = dir.0.join("built");
         fs::create_dir(&built).unwrap();
         let repository = Repository::new("package-source");
-        let commit = repository.commit(&[("a", b"1")]);
+        let commit = repository.commit(&[(
+            "crates/powertamer/compatibility.json",
+            br#"{"schema_ceilings":{"config":3,"journal":2},"source_install":1}"#,
+        )]);
         let prepared = Prepared {
             source: Listing::seal(&repository.reader(), &commit, &cache.source()).unwrap(),
             recipe: sample(repository.reader().identity(&commit).unwrap()),
         };
+        let compatibility = Compatibility::read(&cache.source(), &prepared.source).unwrap();
         let store = |content: &str| {
-            for name in package::FILES {
+            for (_, name) in package::FILES {
                 fs::write(built.join(name), content).unwrap();
             }
-            let json = package::store(&cache, &built, "0.1.0-local", &prepared).unwrap();
+            let json =
+                package::store(&cache, &built, "0.1.0-local", &prepared, &compatibility).unwrap();
             serde_json::from_str::<serde_json::Value>(&json).unwrap()
         };
         let first = store("first");
@@ -231,6 +263,43 @@ mod tests {
         assert_eq!(manifest["commit"], commit.as_str());
         assert_eq!(manifest["files"][1]["path"], "powertamer-ui.exe");
         assert_eq!(manifest["files"][1]["size_bytes"], 6);
+        assert_eq!(manifest["files"][2]["path"], "cli/pwrtmr.exe");
+        assert!(folders[0].join("cli/pwrtmr.exe").is_file());
+        assert_eq!(
+            manifest["schema_ceilings"],
+            serde_json::json!({ "config": 3, "journal": 2 })
+        );
+        assert_eq!(manifest["source_install"], 1);
+    }
+
+    #[test]
+    fn a_commit_must_say_what_it_can_read() {
+        let repository = Repository::new("compatibility");
+        let dir = TempDir::new("compatibility-cache");
+        let read = |files: &[(&str, &[u8])]| {
+            let commit = repository.commit(files);
+            let copy = dir.0.join(&commit);
+            let listing = Listing::seal(&repository.reader(), &commit, &copy).unwrap();
+            Compatibility::read(&copy, &listing)
+        };
+        let path = "crates/powertamer/compatibility.json";
+        assert!(read(&[("a", b"1")]).unwrap_err().contains("too old"));
+        let unreadable: [&[u8]; 4] = [
+            b"",
+            br#"{"schema_ceilings":{"config":1},"source_install":0}"#,
+            br#"{"schema_ceilings":{"config":1,"journal":1},"source_install":-1}"#,
+            br#"{"schema_ceilings":{"config":1,"journal":1},"source_install":0,"later":1}"#,
+        ];
+        for text in unreadable {
+            assert!(read(&[(path, text)]).is_err());
+        }
+        assert!(
+            read(&[(
+                path,
+                br#"{"schema_ceilings":{"config":1,"journal":1},"source_install":0}"#
+            )])
+            .is_ok()
+        );
     }
 
     /// The whole path on the checked-out commit, apart from the check that it is merged. Slow, and
@@ -267,8 +336,8 @@ mod tests {
         let folder = Path::new(finished["folder"].as_str().unwrap());
         let manifest = fs::read_to_string(folder.join("manifest.json")).unwrap();
         eprintln!("{manifest}");
-        for name in package::FILES {
-            assert!(folder.join(name).is_file());
+        for (path, _) in package::FILES {
+            assert!(folder.join(path).is_file());
         }
         assert!(!cache.source().exists() && !cache.prepared().exists());
         // One approval builds once.

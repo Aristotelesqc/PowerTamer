@@ -10,6 +10,7 @@ use serde::Deserialize;
 use super::manifest::UpdateError;
 
 /// The highest config schema version this build reads: the `schema_ceilings.config` of its manifest.
+/// `compatibility.json` repeats it for the tools that write a manifest without running the build.
 ///
 /// One number covers every file of `config\`, and one every file of `journal\`. So the files of a
 /// folder share one sequence: a file whose format changes takes a number above all the others, and
@@ -182,6 +183,20 @@ mod tests {
         ];
         assert_eq!(config.iter().max(), Some(&u64::from(CONFIG)));
         assert_eq!(journal.iter().max(), Some(&u64::from(JOURNAL)));
+    }
+
+    /// `pt-build` copies this file into the manifest of a source package (ADR 0044 §1). Its
+    /// `source_install` is the version of the source install that a build supports. It stays 0 until
+    /// the whole path is there (#300).
+    #[test]
+    fn the_compatibility_file_says_what_the_build_does() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../compatibility.json")).unwrap();
+        let expected = serde_json::json!({
+            "schema_ceilings": { "config": CONFIG, "journal": JOURNAL },
+            "source_install": 0,
+        });
+        assert_eq!(file, expected);
     }
 
     /// Fails on purpose when a schema is raised. Before the change is merged, the update must back
