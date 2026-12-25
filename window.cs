@@ -43,9 +43,9 @@ public static class Con
         {
             EnumWindows(delegate(IntPtr h, IntPtr l)
             {
-                var name = new StringBuilder(100);
-                GetClassNameW(h, name, 100);
-                if (name.ToString() == "CASCADIA_HOSTING_WINDOW_CLASS") Console.WriteLine(h);
+                var kind = new StringBuilder(100);
+                GetClassNameW(h, kind, 100);
+                if (kind.ToString() == "CASCADIA_HOSTING_WINDOW_CLASS") Console.WriteLine(h);
                 return true;
             }, IntPtr.Zero);
             return 0;
