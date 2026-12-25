@@ -117,7 +117,7 @@
   block-size: var(--control-min-block-size);
   margin-inline-start: auto;
 
-  & > .pt-icon {
+  & > :is(.pt-symbol, .pt-icon) {
     inline-size: var(--space-3);
     block-size: var(--space-3);
   }

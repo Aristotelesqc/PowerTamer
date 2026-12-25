@@ -76,9 +76,9 @@ test('rejects an icon drawn outside the shared list and allows a chart', () => {
   assert.deepEqual(checkFile('src/components/curve-preview/v1.svelte', icon + icon), rule);
   assert.deepEqual(checkFile('src/views/GeneralPage.svelte', '<img src="help.svg" alt="" />'), rule);
   const image = '.pt-button { mask: url("../icons/help.svg") }';
-  assert.deepEqual(checkFile('src/styles/components/button.css', image), ['images belong in the icon lists of src/styles']);
-  assert.deepEqual(checkFile('src/styles/icons.css', ':root { --icon-help: url("../icons/help.svg") }'), []);
+  assert.deepEqual(checkFile('src/styles/components/button.css', image), ['images belong in the icon list of src/styles']);
+  assert.deepEqual(checkFile('src/styles/exploratory-icons.css', ':root { --icon-help: url("../icons/help.svg") }'), []);
   for (const own of ['style="--icon: url(/help.svg)"', 'style:--icon="url(/help.svg)"', 'style:--icon={`url(${file})`}']) {
-    assert.deepEqual(checkFile('src/views/GeneralPage.svelte', `<span ${own}></span>`), ['images belong in the icon lists of src/styles'], own);
+    assert.deepEqual(checkFile('src/views/GeneralPage.svelte', `<span ${own}></span>`), ['images belong in the icon list of src/styles'], own);
   }
 });

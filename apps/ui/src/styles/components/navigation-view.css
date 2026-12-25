@@ -76,12 +76,6 @@
   block-size: var(--space-4);
 }
 
-.pt-nav-glyph {
-  font-family: var(--font-symbol);
-  font-size: var(--space-4);
-  font-weight: var(--weight-regular);
-}
-
 :is(.pt-nav-item, .pt-hamburger):disabled {
   color: var(--text-disabled);
 }

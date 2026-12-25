@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { IconName } from '../icons';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
 
@@ -16,15 +17,14 @@
     variant?: 'standard' | 'accent' | 'subtle';
     compact?: boolean;
     iconOnly?: boolean;
-    leadingGlyph?: string;
-    iconGlyph?: string;
+    leadingIcon?: IconName;
     disabled?: boolean;
     onRequestAction: (id: string) => void;
   }
 
   let {
     label, items, variant = 'standard', compact = false, iconOnly = false,
-    leadingGlyph, iconGlyph = '\uE712', disabled = false, onRequestAction,
+    leadingIcon, disabled = false, onRequestAction,
   }: Props = $props();
   const id = $props.id();
   const triggerId = `${id}-trigger`;
@@ -98,7 +98,7 @@
         const collator = new Intl.Collator(locale, { usage: 'search', sensitivity: 'base' });
         const following = [...buttons.slice(current + 1), ...buttons.slice(0, current + 1)];
         next = following.find((button) =>
-          collator.compare(Array.from(button.textContent.trim())[0] ?? '', event.key) === 0,
+          collator.compare(Array.from(button.querySelector('.pt-menu-label')?.textContent.trim() ?? '')[0] ?? '', event.key) === 0,
         );
       }
     }
@@ -126,10 +126,10 @@
     onkeydown={onTriggerKey}
   >
     {#if iconOnly}
-      <span class="pt-menu-glyph" aria-hidden="true">{iconGlyph}</span>
+      <span class="pt-menu-icon"><Icon name="more" /></span>
     {:else}
       <span class="pt-menu-trigger-content">
-        {#if leadingGlyph}<span class="pt-menu-glyph" aria-hidden="true">{leadingGlyph}</span>{/if}
+        {#if leadingIcon}<span class="pt-menu-icon"><Icon name={leadingIcon} /></span>{/if}
         <span class="pt-menu-label">{label}</span>
         <span class="pt-menu-chevron"><Icon name="chevron-down" /></span>
       </span>

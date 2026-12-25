@@ -42,9 +42,9 @@
   const tones = ['info', 'success', 'caution', 'critical'] as const;
   const dialogExamples = ['standard', 'wide', 'review'] as const;
   const navItems = $derived([
-    { id: 'first', label: text('preview-nav-first'), icon: monitor },
+    { id: 'first', label: text('preview-nav-first'), icon: 'monitor' as const },
     { id: 'disabled', label: text('preview-nav-disabled'), disabled: true },
-    { id: 'second', label: text('preview-nav-second'), icon: monitor },
+    { id: 'second', label: text('preview-nav-second'), icon: 'monitor' as const },
     { id: 'third', label: text('preview-nav-third') },
   ]);
   const switches = [

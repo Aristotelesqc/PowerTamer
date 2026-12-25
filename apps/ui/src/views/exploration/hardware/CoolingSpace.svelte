@@ -499,7 +499,7 @@
       />
       <PopupMenu
         label={t('cooling-add-button')}
-        leadingGlyph="&#xE710;"
+        leadingIcon="plus"
         items={addMenuItems}
         disabled={!canWrite}
         onRequestAction={handleAddObject}
@@ -518,7 +518,7 @@
 
     <details class="simulation-drawer">
       <summary class="simulation-summary">
-        <span class="summary-chevron" aria-hidden="true">&#xE70D;</span>
+        <span class="summary-chevron"><Icon name="chevron-down" /></span>
         <span class="summary-title">{t('cooling-simulation-summary')}</span>
         <span class="summary-meta">{t('exploration-scenario-' + currentScenarioId)}</span>
       </summary>
@@ -1058,10 +1058,9 @@
   }
 
   .summary-chevron {
-    display: inline-grid;
-    place-items: center;
-    font-family: var(--font-symbol);
-    font-size: var(--text-size-caption);
+    flex: none;
+    inline-size: var(--space-3);
+    block-size: var(--space-3);
     color: var(--text-secondary);
     rotate: -90deg;
   }
