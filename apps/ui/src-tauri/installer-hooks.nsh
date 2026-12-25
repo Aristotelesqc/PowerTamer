@@ -342,7 +342,9 @@ Function ${UN}PtRestart
           Exec '"$INSTDIR\powertamer.exe" --background'
           StrCpy $PtStartResult 0
           ${If} ${Errors}
-            StrCpy $PtStartResult 1
+            ; Windows may have to ask the person first, which only this one can do.
+            nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
+            Pop $PtStartResult
           ${EndIf}
         ${EndIf}
       ${EndIf}
@@ -730,6 +732,11 @@ FunctionEnd
 
 ; NSIS calls these when the install stops after the hooks, for example during the copy.
 Function .onInstFailed
+  ${If} $PtLock P<> 0
+    ; The checks passed, so a file could not be replaced or its program could not be closed.
+    Push "failed during the copy"
+    Call PtLog
+  ${EndIf}
   Call PtRestart
 FunctionEnd
 Function un.onUninstFailed

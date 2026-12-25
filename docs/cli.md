@@ -20,8 +20,9 @@ PowerTamer runs from the same folder in another Windows session. Then it stops t
 It then waits up to 5 seconds for the installed `pwrtmr` to finish and ends the commands that still run
 in this session, and it keeps `update.lock` until the files are in place. If it stopped a core, it
 starts PowerTamer again with `pwrtmr start --no-wait`, after a success and after a refusal. When that
-fails, or when the installer runs as administrator, it starts `powertamer.exe --background`
-itself, always as the signed-in user. That core can end with the program that ran the installer (#557).
+fails, or when the installer runs as administrator, it starts `powertamer.exe --background` itself,
+always as the signed-in user. That core can stay in a job of Windows or of the program that ran the
+installer, and end with it (#557).
 
 A refusal ends with code 2 and changes no file. If a program starts again during the copy, the
 installer also ends with code 2, but some files may already be replaced: run it again. After such a

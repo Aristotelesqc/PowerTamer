@@ -90,9 +90,14 @@ function Wait-Until([string]$What, [scriptblock]$Condition, [int]$Seconds = 60) 
 }
 
 function Install([int]$Expected, [string]$Mode = '/S') {
+    $log = Join-Path $app 'logs\installer.log'
+    $old = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue).Count
     $process = Start-Program $Installer @($Mode)
     if (-not $process.WaitForExit(180000)) { throw 'The installer did not end.' }
-    if ($process.ExitCode -ne $Expected) { throw "The installer ended with $($process.ExitCode), not $Expected`: $((Get-Log)[-5..-1] -join ' | ')" }
+    if ($process.ExitCode -ne $Expected) {
+        $new = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Select-Object -Skip $old)
+        throw "The installer ended with $($process.ExitCode), not $Expected, and logged: $($new -join ' | ')"
+    }
 }
 
 function Assert-Installed {
@@ -349,8 +354,9 @@ icacls $window /deny '*S-1-1-0:(WD)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not protect the window program.' }
 Install 2
 icacls $window /remove:d '*S-1-1-0' | Out-Null
-$last = (Get-Log)[-2..-1]
-if ($last[0] -cnotlike '*core stopped by: clean quit (*' -or $last[1] -cnotlike '*core started again (result 0)') {
+$last = (Get-Log)[-3..-1]
+if ($last[0] -cnotlike '*core stopped by: clean quit (*' -or $last[1] -cnotlike '*failed during the copy' -or
+    $last[2] -cnotlike '*core started again (result 0)') {
     throw "The install did not fail during the copy: $($last -join ' | ')"
 }
 Assert-Restarted $first
