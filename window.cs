@@ -29,6 +29,9 @@ public static class Con
     [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder b, int n);
+    [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int p);
+
     static IntPtr Open(string name) { return CreateFileW(name, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); }
 
     public static int Main(string[] a)
@@ -64,7 +67,17 @@ public static class Con
             }
             return 0;
         }
-        // The X of the window sends WM_CLOSE.
-        return PostMessageW(GetConsoleWindow(), 0x10, IntPtr.Zero, IntPtr.Zero) ? 0 : 4;
+        IntPtr window = GetConsoleWindow();
+        var name = new StringBuilder(100);
+        GetClassNameW(window, name, 100);
+        int owner;
+        GetWindowThreadProcessId(window, out owner);
+        string process = "?";
+        try { process = System.Diagnostics.Process.GetProcessById(owner).ProcessName; } catch { }
+        Console.WriteLine("close: window " + window + " class " + name + " process " + process);
+        FreeConsole(); // Before the close, or this helper is ended too.
+        // The X of the window sends WM_SYSCOMMAND with SC_CLOSE, which becomes WM_CLOSE.
+        bool sent = a[0] == "x" ? PostMessageW(window, 0x112, (IntPtr)0xF060, IntPtr.Zero) : PostMessageW(window, 0x10, IntPtr.Zero, IntPtr.Zero);
+        return sent ? 0 : 200 + Marshal.GetLastWin32Error();
     }
 }

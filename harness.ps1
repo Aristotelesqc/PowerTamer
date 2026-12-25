@@ -48,10 +48,13 @@ function Wait-Main {
     throw 'essai.ps1 did not start'
 }
 function Close-Window($main) {
-    & $con close $main.ParentProcessId | Out-Null
-    for ($i = 0; $i -lt 40; $i++) {
-        if (-not (Get-Process -Id $main.ParentProcessId -ErrorAction SilentlyContinue)) { return $true }
-        Start-Sleep -Milliseconds 500
+    foreach ($way in 'x', 'close') {
+        $said = & $con $way $main.ParentProcessId
+        Write-Host "  [$way] $said, answer $LASTEXITCODE"
+        for ($i = 0; $i -lt 16; $i++) {
+            if (-not (Get-Process -Id $main.ParentProcessId -ErrorAction SilentlyContinue)) { return $true }
+            Start-Sleep -Milliseconds 500
+        }
     }
     return $false
 }
@@ -118,8 +121,8 @@ Check '3. OUI, after the window closed' (Get-Text resultat-fenetre.txt).Contains
 Check 'witness ended by itself' (@(Get-Runs).Count -eq 0)
 
 '=== E. Inside a job that forbids it (the runner''s own job), and tools of the repository present'
-rustup toolchain install 1.100.0 --profile minimal --no-self-update 2>&1 | Select-Object -Last 2 | Out-String
-npm install -g pnpm@10.28.0 2>&1 | Out-String
+cmd /c "rustup toolchain install 1.100.0 --profile minimal --no-self-update 2>&1" | Select-Object -Last 2
+cmd /c "npm install -g pnpm@10.28.0 2>&1"
 runas.exe /trustlevel:0x20000 /machine:amd64 "cmd.exe /c $cmdFile" | Out-Null
 $main = Wait-Main
 $null = Wait-Text $main.ProcessId 'pour commencer' 30
