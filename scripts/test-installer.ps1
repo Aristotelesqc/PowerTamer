@@ -25,8 +25,8 @@ $Installer = (Resolve-Path -LiteralPath $Installer).Path
 $Built = (Resolve-Path -LiteralPath $Built).Path
 
 # The runner keeps its programs in a job that does not let a core outlive it, so pwrtmr would rightly
-# refuse to start one, and so would it for a task of Task Scheduler. A program that WMI starts is in no
-# such job, as on a user's PC, but it has neither this output nor these variables.
+# refuse to start one there. Task Scheduler does the same. A program that WMI starts is in no such job, as
+# on a user's PC, but it has neither this output nor these variables.
 if (-not $OutsideJob) {
     $script = Join-Path $env:RUNNER_TEMP 'test-installer.cmd'
     $output = Join-Path $env:RUNNER_TEMP 'test-installer.log'
@@ -41,7 +41,7 @@ if (-not $OutsideJob) {
     $shown = 0
     do {
         Start-Sleep -Seconds 1
-        $ended = (Test-Path -LiteralPath $code) -and (Get-Content -LiteralPath $code)
+        $ended = Get-Content -LiteralPath $code -ErrorAction SilentlyContinue
         $lines = @(Get-Content -LiteralPath $output -ErrorAction SilentlyContinue)
         $lines | Select-Object -Skip $shown | Out-Host
         $shown = $lines.Count
