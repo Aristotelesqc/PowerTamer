@@ -115,6 +115,25 @@ function Restore-Client {
     Copy-Item -LiteralPath (Join-Path $Built 'pwrtmr.exe') -Destination $client -Force
 }
 
+# Runs a command line outside the job of the runner. That job does not let a core outlive it, so pwrtmr
+# rightly refuses to start one there. Gives back the output, then a line with the exit code.
+function Invoke-Outside([string]$Command) {
+    $name = 'PowerTamer installer test command'
+    $script = Join-Path $work 'outside.cmd'
+    $output = Join-Path $work 'outside.txt'
+    $code = Join-Path $work 'outside.code'
+    Remove-Item -LiteralPath $code -ErrorAction SilentlyContinue
+    Set-Content -LiteralPath $script -Value '@echo off', "$Command > `"$output`" 2>&1", ">`"$code`" echo %errorlevel%"
+    $null = Register-ScheduledTask -TaskName $name -Force `
+        -Action (New-ScheduledTaskAction -Execute $script) `
+        -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest)
+    Start-ScheduledTask -TaskName $name
+    Wait-Until "this ends: $Command" { (Test-Path -LiteralPath $code) -and (Get-Content -LiteralPath $code) }
+    Unregister-ScheduledTask -TaskName $name -Confirm:$false
+    Get-Content -LiteralPath $output
+    "exit $((Get-Content -LiteralPath $code).Trim())"
+}
+
 # Runs one command of the installed pwrtmr, and compares its exit code and its first line.
 function Assert-Answer([string[]]$Arguments, [int]$Code, [string]$Line) {
     $answer = @(& $client @Arguments)
@@ -132,7 +151,7 @@ function Assert-Log([string]$Expected) {
 }
 
 function Assert-Refused([string]$Reason) {
-    $line = @(Get-Log | Where-Object { $_ -notlike '*core started again*' })[-1]
+    $line = @(Get-Log | Where-Object { $_ -notlike '*core started again*' -and $_ -notlike '*did not start the core*' })[-1]
     if ($line -cnotlike "*Z refused: $Reason") { throw "Not the expected refusal: $line" }
 }
 
@@ -221,7 +240,8 @@ if ($LASTEXITCODE -ne 0 -or $answer -cne 'status=not_running') { throw "Unexpect
 $ok = 'status=ok section=general revision='
 $null = Assert-Answer 'get', 'general', 'theme' 0 "${ok}1 source=saved"
 $null = Assert-Answer 'action', 'general.set_theme', 'theme=dark' 10 'status=refused reason=requires_core'
-$null = Assert-Answer 'start' 0 "status=started core_version=$(($version -split ' ')[1])"
+$answer = @(Invoke-Outside "`"$client`" start") -join ' | '
+if ($answer -cne "status=started core_version=$(($version -split ' ')[1]) | exit 0") { throw "Unexpected answer to start: $answer" }
 $null = Assert-Answer 'start' 0 'status=already_running'
 if (@(Get-Core).Count -ne 1) { throw 'Expected exactly one core.' }
 $null = Assert-Answer 'action', 'general.set_theme', 'theme=dark' 0 "${ok}*"
@@ -293,21 +313,24 @@ Assert-Restarted $first
 $first = Get-Core
 
 Write-Host '6. An install that cannot replace the core changes nothing either, and has pwrtmr start it again.'
-Set-Answers 'real', 'real'
-$before = Get-Marks
-$held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
-try {
-    Install 2
-} finally {
-    $held.Close()
+# The second answer is the one of a pwrtmr that does not know the command yet.
+foreach ($answer in 'real', '2 status=error reason=unknown_arg') {
+    Set-Answers 'real', $answer
+    $before = Get-Marks
+    $held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
+    try {
+        Install 2
+    } finally {
+        $held.Close()
+    }
+    Assert-Refused 'powertamer.exe is in use'
+    if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
+    Wait-Until 'the installer starts PowerTamer again' { Get-Core }
+    $calls = @(Restore-Client)
+    if ($calls.Count -ne 2 -or $calls[1] -cne 'start --no-wait') { throw "Unexpected calls: $($calls -join ' | ')" }
+    Assert-Restarted $first
+    $first = Get-Core
 }
-Assert-Refused 'powertamer.exe is in use'
-if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
-Wait-Until 'the installer starts PowerTamer again' { Get-Core }
-$calls = @(Restore-Client)
-if ($calls.Count -ne 2 -or $calls[1] -cne 'start --no-wait') { throw "Unexpected calls: $($calls -join ' | ')" }
-Assert-Restarted $first
-$first = Get-Core
 
 Write-Host '7. An install that fails during the copy starts PowerTamer again, and the next one repairs it.'
 # The installer does not look at this file before the copy. Only the right to change its content is denied:
@@ -479,8 +502,8 @@ Stop-Core
 
 Write-Host '18. Without administrator rights, the same, and PowerTamer starts again even if pwrtmr refuses to.'
 function Start-Basic([string]$Path, [string]$Arguments) {
-    runas.exe /trustlevel:0x20000 /machine:amd64 "`"$Path`" $Arguments" | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "Could not start $Path without administrator rights." }
+    $answer = @(Invoke-Outside "runas.exe /trustlevel:0x20000 /machine:amd64 `"\`"$Path\`" $Arguments`"")
+    if ($answer[-1] -cne 'exit 0') { throw "Could not start $Path without administrator rights: $($answer -join ' | ')" }
 }
 Start-Basic $core '--background'
 Wait-Until 'the core answers' { Test-CoreAnswers }
@@ -497,9 +520,8 @@ foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway') {
     }
     $end = @(Get-Log)[-2..-1]
     if ($end[1] -cnotlike '*core started again (result 0)') { throw "Unexpected end: $($end[1])" }
-    if ($answer -cne 'real' -and $end[0] -cnotlike '*pwrtmr did not start the core (result 5)') {
-        throw "The installer did not see the refusal: $($end[0])"
-    }
+    $refused = $end[0] -clike '*pwrtmr did not start the core (result 5)'
+    if ($refused -ne ($answer -cne 'real')) { throw "Not the expected way to start the core: $($end[0])" }
     Wait-Until 'PowerTamer runs again' { Get-Core }
     $calls = @(Restore-Client)
     if ($calls.Count -ne 2 -or $calls[1] -cne 'start --no-wait') { throw "Unexpected calls: $($calls -join ' | ')" }

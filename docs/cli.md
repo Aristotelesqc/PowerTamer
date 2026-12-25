@@ -19,7 +19,8 @@ PowerTamer runs from the same folder in another Windows session. Then it stops t
 
 It then waits up to 5 seconds for the installed `pwrtmr` to finish and ends the commands that still run
 in this session, and it keeps `update.lock` until the files are in place. If it stopped a core, it
-starts PowerTamer again with `pwrtmr start --no-wait`, after a success and after a refusal.
+starts PowerTamer again with `pwrtmr start --no-wait`, after a success and after a refusal. When no
+core runs 10 seconds later, it starts `powertamer.exe --background` itself.
 
 A refusal ends with code 2 and changes no file. If a program starts again during the copy, the
 installer also ends with code 2, but some files may already be replaced: run it again. After such a
@@ -43,7 +44,9 @@ removal. When the core could not confirm that its monitors are on again, a messa
 - `pwrtmr start [--no-wait]` starts the core in the background, without opening a window, and waits
   until it answers. It prints `status=started core_version=<version>`, or `status=already_running`
   when a core already answers. The started core stays when the console, the caller or its job ends.
-  When the job does not allow that, nothing starts: `status=refused reason=job_no_breakaway`. With
+  When that job does not allow it, nothing starts: `status=refused reason=job_no_breakaway`. `pwrtmr`
+  cannot see a second job around the first one, which could still end the core. Wait for `quit` to
+  finish before `start`, because a core that is stopping still counts as running. With
   `--no-wait`, `status=started` only says that the program was launched. A core that never answers
   gives `status=timeout stage=starting`.
 - `pwrtmr get <section> [<setting>...]` prints `status=ok section=<section> revision=<number>`, then
@@ -58,7 +61,8 @@ removal. When the core could not confirm that its monitors are on again, a messa
   value: a number, `true`, `false`, `null`, an array, an object or a quoted string.
   `--expect-revision <number>` refuses the action when the section has changed since that revision.
   The answer comes when the core accepts the action, which can go on after it. Without a core, the
-  result is `status=refused reason=requires_core`. `action core.quit` is the same as `quit`.
+  result is `status=refused reason=requires_core`. `action core.quit` sends the
+  same request as `quit`, with its options as parameters, for example `require_clean:=true`.
 - `pwrtmr quit [--require-clean] [--no-wait]` requests the same user stop as Quit in the tray.
   The core attempts restoration. By default the client waits for the process to exit.
   With `--no-wait` it returns after the reply, so a successful result does not prove process exit.

@@ -12,7 +12,7 @@ pwrtmr-help =
         Affiche les réglages d’une section, par exemple general ou keepAwake.
         --json affiche aussi ce que PowerTamer observe et les actions de la section.
     pwrtmr action <action> [<nom>=<texte>...] [<nom>:=<json>...]
-        Exécute une action, par exemple : pwrtmr action general.set_theme theme=dark
+        Exécute une action, par exemple : pwrtmr action general.set_theme theme=dark
         --expect-revision <nombre> refuse si la section a changé depuis cette révision.
     --timeout <secondes>  Délai par défaut de 30 secondes pour quit et de 15 pour les autres.
     --kv                  Affiche des paires clé=valeur (par défaut).

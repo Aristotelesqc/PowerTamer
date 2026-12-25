@@ -331,14 +331,30 @@ Function ${UN}PtRestart
         nsExec::Exec /TIMEOUT=30000 '"${PT_CLIENT}" start --no-wait'
       ${EndIf}
       Pop $PtStartResult
-      ${If} $PtStartResult != "0"
-        ; For example, the job of the installer does not let a core outlive it. This one starts the core
-        ; from the Windows shell, so PowerTamer never stays stopped (ADR 0025 section 4).
+      Push $0
+      Push $1
+      StrCpy $1 0
+      ${If} $PtStartResult == "0"
+        ; RunAsUser only says that pwrtmr was launched, so look for the core itself.
+        ${For} $0 1 20
+          Call ${UN}PtCoreRuns
+          Pop $1
+          ${If} $1 = 1
+            ${ExitFor}
+          ${EndIf}
+          Sleep 500
+        ${Next}
+      ${EndIf}
+      ${If} $1 = 0
+        ; An older pwrtmr does not know the command, and a job may not let a core outlive it. This one
+        ; starts the core from the Windows shell, so PowerTamer never stays stopped (ADR 0035 section 5).
         Push "pwrtmr did not start the core (result $PtStartResult)"
         Call ${UN}PtLog
         nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
         Pop $PtStartResult
       ${EndIf}
+      Pop $1
+      Pop $0
     ${Else}
       ; A build without pwrtmr may not know the option.
       nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" ""

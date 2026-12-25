@@ -8,7 +8,7 @@ use powertamer_contracts::{
     FrameError, Hello, HelloType, MAX_FRAME_BYTES, Request, RequestType, VERSION, Welcome,
     welcome_profile_matches,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::runtime::Builder;
 use tokio::time::{Instant, timeout_at};
 use windows_sys::Win32::Foundation::{
@@ -215,6 +215,7 @@ pub fn run(
 mod tests {
     use super::*;
     use powertamer_contracts::{MockPipeTag, MockProfile, WelcomeCapabilities, WelcomeType};
+    use serde_json::json;
 
     fn target(tag: &str) -> PipeTarget {
         PipeTarget::Mock(MockPipeTag::parse(tag).unwrap(), MockProfile::Exploratory)
