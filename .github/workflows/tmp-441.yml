@@ -5,13 +5,14 @@ on:
 permissions:
   contents: read
 jobs:
-  proof:
+  silent:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
+        config: [a, b]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -25,22 +26,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - name: TypeScript 6 (dev)
-        run: bash proof/run.sh a
-      - name: TypeScript 7 (candidate)
-        run: bash proof/run.sh b
-      - name: TypeScript 6 again (is the build reproducible?)
-        run: bash proof/run.sh a build-only
-      - name: Compare
-        if: ${{ !cancelled() }}
-        run: |
-          for k in stable local renderrail; do
-            cmp proof-out/bundle-$k-a.txt proof-out/bundle-$k-a-build-only.txt && echo "$k: TS6 build reproducible"
-            cmp proof-out/bundle-$k-a.txt proof-out/bundle-$k-b.txt && echo "$k: TS6 and TS7 builds identical" || diff proof-out/bundle-$k-a.txt proof-out/bundle-$k-b.txt || true
-          done
-          node proof/compare.mjs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: proof-${{ matrix.os }}
-          path: proof-out/
+      - run: |
+          cp proof/${{ matrix.config }}/* apps/ui/
+          pnpm --dir apps/ui install --frozen-lockfile
+          node proof/silent.mjs ${{ matrix.config }}
+          echo FILES; cat proof-out/files-${{ matrix.config }}.txt
