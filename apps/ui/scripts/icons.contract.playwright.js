@@ -2,19 +2,35 @@ async (page) => {
   await page.evaluate((d) => window.postMessage(d, location.origin), { type: 'pt-lab', component: 'PopupMenu', props: { variant: 'standard', disabled: false }, view: 'interactive' });
   const t = page.locator('.pt-menu-anchor button').first();
   await t.waitFor();
-  const at = () => page.evaluate(() => `${document.activeElement?.className} / ${document.activeElement?.querySelector?.('.pt-menu-label')?.textContent.slice(0, 30)} open=${!!document.querySelector(':popover-open')}`);
-  const log = async (w) => console.log('AT', w, await at());
-  await page.evaluate(() => document.addEventListener('keydown', (e) => console.log('KEY', e.key, e.defaultPrevented, e.shiftKey)));
-  page.on('console', (m) => { if (m.text().startsWith('KEY')) console.log('AT', m.text()); });
-  await t.click(); await log('click'); await page.waitForTimeout(300); await log('click+300');
-  await page.keyboard.press('Home'); await log('Home');
-  await page.keyboard.press('I'); await log('I');
-  await page.keyboard.press('i'); await log('i');
-  await page.keyboard.press('ArrowDown'); await log('down');
-  await page.keyboard.press('Escape'); await log('esc');
-  await page.keyboard.press('Enter'); await log('enter');
-  await page.keyboard.press('i'); await log('i');
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('ArrowDown'); await log('arrow open'); await page.keyboard.press('i'); await log('i');
-  return { status: 'pass', failures: [], reports: [], summary: ['PASS probe'] };
+  await page.evaluate(() => {
+    window.trace = [];
+    const menu = document.querySelector('.pt-menu');
+    const open = () => menu.matches(':popover-open');
+    menu.addEventListener('beforetoggle', (e) => {
+      if (e.newState !== 'open') return;
+      window.trace.push(`beforetoggle open=${open()}`);
+      queueMicrotask(() => window.trace.push(`microtask open=${open()}`));
+    });
+    menu.addEventListener('toggle', (e) => { if (e.newState === 'open') window.trace.push(`toggle open=${open()}`); });
+  });
+  const summary = [];
+  const run = async (name, open) => {
+    await page.evaluate(() => { window.trace.length = 0; });
+    await open();
+    await page.waitForTimeout(300);
+    summary.push(`PASS PROBE ${name}: ${await page.evaluate(() => `${window.trace.join(', ')} | focus on ${document.activeElement?.getAttribute('role') ?? document.activeElement?.tagName} "${document.activeElement?.textContent.trim().slice(0, 24)}" | menu open=${!!document.querySelector('.pt-menu:popover-open')}`)}`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    if (await page.evaluate(() => !!document.querySelector('.pt-menu:popover-open'))) summary.push(`PASS PROBE ${name}: Escape left the menu open`);
+    await page.evaluate(() => document.querySelector('.pt-menu').hidePopover());
+    await t.focus();
+  };
+  await t.focus();
+  await run('click', () => t.click());
+  await run('Enter', () => page.keyboard.press('Enter'));
+  await run('Space', () => page.keyboard.press(' '));
+  await run('ArrowDown', () => page.keyboard.press('ArrowDown'));
+  await run('ArrowUp', () => page.keyboard.press('ArrowUp'));
+  await run('click then letter i', async () => { await t.click(); await page.waitForTimeout(100); await page.keyboard.press('i'); });
+  return { status: 'pass', failures: [], reports: [], summary };
 }
