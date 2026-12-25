@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, rmSync, mkdirSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 const name = process.argv[2];
+const [shard, shards] = (process.argv[3] ?? '0/1').split('/').map(Number);
 const ui = join(process.cwd(), 'apps/ui');
 const out = join(process.cwd(), 'proof-out');
 mkdirSync(out, { recursive: true });
@@ -62,7 +63,7 @@ console.log(name, 'coverage', JSON.stringify(result.coverage));
 const S = (script, markup = '', style = '') => `<script lang="ts">\n${script}\n</script>\n${markup}\n${style ? `<style>\n${style}\n</style>\n` : ''}`;
 const cases = JSON.parse(readFileSync(new URL('./cases.json', import.meta.url), 'utf8'));
 result.cases = {};
-for (const c of cases) {
+for (const c of cases.filter((_, i) => i % shards === shard)) {
   const file = join(ui, c.file ?? 'src/views/PtProbe.svelte');
   const before = existsSync(file) ? readFileSync(file, 'utf8') : null;
   let text;
@@ -81,4 +82,4 @@ writeFileSync(w, '<img src="a.png">\n');
 result.failOnWarnings = { with: check().exit, without: check([]).exit };
 rmSync(w);
 console.log(name, 'failOnWarnings', JSON.stringify(result.failOnWarnings));
-writeFileSync(join(out, `${name}.json`), JSON.stringify(result, null, 1));
+writeFileSync(join(out, `${name}-${shard}.json`), JSON.stringify(result, null, 1));

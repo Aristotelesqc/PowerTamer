@@ -82,5 +82,18 @@ const cases = [
   { id: 'css-unknown-property', raw: '<p class="a">x</p>\n<style>\n  .a { colr: red; }\n</style>\n' },
   { id: 'css-empty-rule', raw: '<p class="a">x</p>\n<style>\n  .a { }\n</style>\n' },
   { id: 'css-style-outside-views', file: 'src/components/PtProbe.svelte', raw: '<p class="a">x</p>\n<style>\n  .a { margin: 0; }\n</style>\n' },
+  // Added after the review: imports typed by Vite and by the JSON file, build constants, generics, module exports.
+  { id: 'ts-glob-type', file: T, raw: "const f = import.meta.glob<string>('./*.css', { eager: true });\nexport const a: number = f['x'] ?? 1;\n" },
+  { id: 'ts-glob-lazy-type', file: T, raw: "const f = import.meta.glob<string>('./*.css');\nexport const a: Record<string, string> = f;\n" },
+  { id: 'ts-json-type', file: T, raw: "import { version } from '../package.json';\nexport const a: number = version;\n" },
+  { id: 'ts-json-missing-key', file: T, raw: "import { nope } from '../package.json';\nexport const a = nope;\n" },
+  { id: 'ts-asset-type', file: T, raw: "import icon from './x.svg';\nexport const a: number = icon;\n" },
+  { id: 'ts-define-type', file: T, raw: "export const a: string = __PT_EXPLORATION__;\n" },
+  { id: 'ts-svelte-default-type', file: T, raw: "import V1 from './components/metric-bar/v1.svelte';\nexport const a: number = V1;\n" },
+  { id: 'ts-svelte-props-type', file: T, raw: "import type { ComponentProps } from 'svelte';\nimport V1 from './components/metric-bar/v1.svelte';\nexport const a: ComponentProps<typeof V1> = { label: 'a', value: 'b', valueText: 'c' };\n" },
+  { id: 'ts-alias-type', file: T, raw: "import Card from 'pt-selected-metric-bar';\nexport const a: number = Card;\n" },
+  { id: 'sv-generic-component', raw: "<script lang=\"ts\" generics=\"T extends { id: string }\">\n  let { items, pick }: { items: T[]; pick: (item: T) => void } = $props();\n</script>\n{#each items as item}<button type=\"button\" onclick={() => pick(item.id)}>{item.nope}</button>{/each}\n" },
+  { id: 'sv-snippet-local-param', script: '', markup: "{#snippet row(n: number)}<p>{n}</p>{/snippet}\n{@render row('x')}" },
+  { id: 'sv-each-index', script: one('const l = [1];'), markup: '{#each l as i, n}<p>{n.nope}{i}</p>{/each}' },
 ];
 writeFileSync(new URL('./cases.json', import.meta.url), JSON.stringify(cases, null, 1));

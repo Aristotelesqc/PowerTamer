@@ -4,13 +4,15 @@ on:
     branches: [tmp/441-ts7-proof]
 permissions:
   contents: read
+  actions: read
 jobs:
-  silent:
+  probe:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
         config: [a, b]
+        shard: [0, 1, 2]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -26,8 +28,39 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - run: |
+      - name: Install
+        run: |
           cp proof/${{ matrix.config }}/* apps/ui/
           pnpm --dir apps/ui install --frozen-lockfile
+      - name: Probe
+        run: node proof/probe.mjs ${{ matrix.config }} ${{ matrix.shard }}/3
+      - name: Files, silent passes and builds
+        if: ${{ matrix.shard == 0 }}
+        run: |
           node proof/silent.mjs ${{ matrix.config }}
-          echo FILES; cat proof-out/files-${{ matrix.config }}.txt
+          bash proof/build.sh ${{ matrix.config }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-${{ matrix.os }}-${{ matrix.config }}-${{ matrix.shard }}
+          path: proof-out/
+  compare:
+    needs: probe
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} --pattern 'part-${{ matrix.os }}-*' --dir parts && mkdir -p proof-out && cp parts/*/* proof-out/
+      - name: Compare ${{ matrix.os }}
+        run: |
+          for k in stable local renderrail; do cmp proof-out/bundle-$k-a.txt proof-out/bundle-$k-b.txt && echo "$k: TS6 and TS7 builds identical ($(wc -l < proof-out/bundle-$k-a.txt) files)" || diff proof-out/bundle-$k-a.txt proof-out/bundle-$k-b.txt || true; done
+          echo "project files listed differently:"; diff <(grep -v node_modules proof-out/files-a.txt) <(grep -v node_modules proof-out/files-b.txt) && echo none
+          node proof/compare.mjs
