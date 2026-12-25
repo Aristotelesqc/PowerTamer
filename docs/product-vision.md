@@ -169,6 +169,7 @@ flowchart TB
 ```
 
 </details>
+
 <!-- mermaid-render:end -->
 
 **Anchors:** [`spec.md`](spec.md) (Principles 1–9) · [`adr/DECISIONS.md`](adr/DECISIONS.md) · [ADR 0014](adr/0014-profiles.md) · Epic [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59)
@@ -241,6 +242,7 @@ flowchart TB
 ```
 
 </details>
+
 <!-- mermaid-render:end -->
 
 **Anchors:** [`adr/DECISIONS.md`](adr/DECISIONS.md) (ADR 0005, 0012, 0016, 0019, 0030, 0031, 0032) · [`adr/0008-process-rules.md`](adr/0008-process-rules.md) · Issues [#135](https://github.com/Aristotelesqc/PowerTamer/issues/135), [#136](https://github.com/Aristotelesqc/PowerTamer/issues/136), [#418](https://github.com/Aristotelesqc/PowerTamer/issues/418), [#419](https://github.com/Aristotelesqc/PowerTamer/issues/419), [#420](https://github.com/Aristotelesqc/PowerTamer/issues/420), [#421](https://github.com/Aristotelesqc/PowerTamer/issues/421)
@@ -474,6 +476,7 @@ flowchart TB
 ```
 
 </details>
+
 <!-- mermaid-render:end -->
 
 **Anchors:** Issues [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43), [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37), [#41](https://github.com/Aristotelesqc/PowerTamer/issues/41), [#42](https://github.com/Aristotelesqc/PowerTamer/issues/42), [#152](https://github.com/Aristotelesqc/PowerTamer/issues/152), [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408), [#422](https://github.com/Aristotelesqc/PowerTamer/issues/422) · Origin: [PR #390](https://github.com/Aristotelesqc/PowerTamer/pull/390)

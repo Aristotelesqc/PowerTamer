@@ -35,8 +35,9 @@ export const RENDER_KEY = 'mermaid-13-default-dark-v1';
 const IGNORED_PREFIXES = ['docs/references/', 'docs/research/'];
 
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\n]*)$/;
-// A mermaid fence that is indented, quoted or in a list item. Wrapped, it would leave its list.
-const NESTED_MERMAID_RE = /^(?=[ \t>*+\-\d])[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?:`{3,}|~{3,})[ \t]*mermaid\b/i;
+// A fence that is indented, quoted or in a list item. Wrapped, a diagram there would leave its list.
+const NESTED_FENCE_RE =
+  /^(?=[ \t>*+\-\d])[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}(?!.*`)|~{3,})[ \t]*([^ \t]*)/;
 
 export function normalizeLineEndings(text) {
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -151,6 +152,7 @@ function buildManagedBlock(source, lightRelPosix, darkRelPosix) {
     fence,
     '',
     '</details>',
+    '', // Without it, a line of text right after the block would not be read as Markdown.
     END_MARKER,
   ];
 }
@@ -206,6 +208,7 @@ export function transformMarkdown(
     if (trimmed === START_MARKER) {
       let endIdx = -1;
       for (let j = i + 1; j < lines.length; j += 1) {
+        if (lines[j].trim() === START_MARKER) break; // The end marker was lost: never eat the text between.
         if (lines[j].trim() === END_MARKER) {
           endIdx = j;
           break;
@@ -239,11 +242,26 @@ export function transformMarkdown(
       continue;
     }
 
-    if (NESTED_MERMAID_RE.test(line) && !ignoreNext) {
-      throw new Error(
-        `${filePosixPath}:${i + 1}: a mermaid fence must be at the start of a line, outside lists and ` +
-          `quotes. Move it, or put ${IGNORE_NEXT_MARKER} before it.`,
+    const nested = NESTED_FENCE_RE.exec(line);
+    if (nested) {
+      if (nested[2].toLowerCase() === 'mermaid' && !ignoreNext) {
+        throw new Error(
+          `${filePosixPath}:${i + 1}: a mermaid fence must be at the start of a line, outside lists and ` +
+            `quotes. Move it, or put ${IGNORE_NEXT_MARKER} before it.`,
+        );
+      }
+      const closeIdx = lines.findIndex(
+        (candidate, j) =>
+          j > i &&
+          /^[ \t>]/.test(candidate) &&
+          isClosingFence(candidate.replace(/^[ \t>]+/, ''), nested[1][0], nested[1].length),
       );
+      if (closeIdx !== -1) {
+        out.push(...lines.slice(i, closeIdx + 1));
+        ignoreNext = false;
+        i = closeIdx + 1;
+        continue;
+      }
     }
 
     const fenceOpen = parseFenceOpen(line);
@@ -277,6 +295,8 @@ export function transformMarkdown(
     }
     i += 1;
   }
+
+  if (diagrams.length === 0) return { content: markdown, diagrams };
 
   let result = out.join('\n');
   if (usesCrlf) {

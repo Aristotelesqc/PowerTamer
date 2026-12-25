@@ -175,6 +175,37 @@ describe('transformMarkdown', () => {
     assert.equal(transformMarkdown(inline, { filePosixPath: 'docs/a.md' }).content, inline);
   });
 
+  it('reads fences in lists and quotes, so that they hide no diagram and their examples are left alone', () => {
+    const diagram = ['```mermaid', SAMPLE_FLOW, '```', ''].join('\n');
+    const count = (text) => transformMarkdown(text, { filePosixPath: 'docs/a.md' }).diagrams.length;
+    assert.equal(count(`- \`\`\`sh\n  echo hi\n  \`\`\`\n\n${diagram}`), 1);
+    assert.equal(count(`> ~~~\n> text\n> ~~~\n\n${diagram}`), 1);
+    assert.equal(count('- ````markdown\n  ```mermaid\n  flowchart LR\n  ```\n  ````\n'), 0);
+  });
+
+  it('never eats the text after a block whose end marker was lost', () => {
+    const block = ['```mermaid', SAMPLE_FLOW, '```'].join('\n');
+    const { content } = transformMarkdown(`${block}\n\nKeep me.\n\n${block}\n`, {
+      filePosixPath: 'docs/a.md',
+    });
+    assert.throws(
+      () => transformMarkdown(content.replace(END_MARKER, ''), { filePosixPath: 'docs/a.md' }),
+      /Unclosed .* at docs\/a\.md:1/,
+    );
+  });
+
+  it('ends the block with a blank line, so that text right after it is still Markdown', () => {
+    const { content } = transformMarkdown(`\`\`\`mermaid\n${SAMPLE_FLOW}\n\`\`\`\n## Next\n`, {
+      filePosixPath: 'docs/a.md',
+    });
+    assert.ok(content.endsWith(`</details>\n\n${END_MARKER}\n## Next\n`), content);
+  });
+
+  it('leaves a file without a diagram as it is, mixed line endings included', () => {
+    const input = 'one\r\ntwo\n';
+    assert.equal(transformMarkdown(input, { filePosixPath: 'docs/a.md' }).content, input);
+  });
+
   it('throws on an unclosed managed block marker', () => {
     assert.throws(
       () =>

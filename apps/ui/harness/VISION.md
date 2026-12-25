@@ -106,6 +106,7 @@ flowchart TD
 ```
 
 </details>
+
 <!-- mermaid-render:end -->
 
 The design layer is analogous to test infrastructure in the sense that it belongs to the project, executes against its implementation, and grows with it. It does not replace design judgment with assertions, and a sandbox render does not become production code or acceptance evidence by itself.
@@ -188,6 +189,7 @@ flowchart TD
 ```
 
 </details>
+
 <!-- mermaid-render:end -->
 
 #### Technical reuse and visual isolation
@@ -325,6 +327,7 @@ flowchart TD
 ```
 
 </details>
+
 <!-- mermaid-render:end -->
 
 Widgets are a useful dogfooding case: separate graphical primitives and versioned widget implementations, the semantic widget catalogue (identity, required data, availability and supported sizes), and the user's dashboard layout (instances, visibility, order and size). A new visual implementation must not erase the user's layout or change the authority or acquisition of its observations. The bento grid and responsive container behavior are PowerTamer host concerns; generic instrumentation can inspect the cells, spans, constraints, overflow and order. Do not make the dashboard depend on a completed workbench.
@@ -420,6 +423,7 @@ flowchart TB
 ```
 
 </details>
+
 <!-- mermaid-render:end -->
 
 The final implementation may differ mechanically from the sandbox operation while preserving its visual intent. A displacement override is not a mandate to introduce absolute positioning into production. The implementing agent must respect the shared components, tokens, responsive and accessibility constraints, and explain meaningful deviations. A successful experiment is evidence about an idea, not evidence that the clean implementation works; rebuild and verify the actual implementation with the sandbox disabled.
@@ -460,6 +464,7 @@ flowchart TD
 ```
 
 </details>
+
 <!-- mermaid-render:end -->
 
 The visual history should display thumbnails and names, not just opaque IDs. Restore or branch a saved exploration without overwriting the original or requiring a commit. Support comparing several alternatives and handing them off together. Comments and overlay tags attach to stable semantic identity plus instance/route context, not only coordinates or fragile generated selectors; coordinates and a screenshot are useful fallback evidence. Repeated component instances must be disambiguated. When a later revision makes a target missing or ambiguous, mark the override/annotation unresolved, preserve the original artifact and never silently retarget to the wrong element.
@@ -530,6 +535,7 @@ flowchart TD
 ```
 
 </details>
+
 <!-- mermaid-render:end -->
 
 Use the existing inspection and automation paths first. Keep the operation model independent of GUI widgets and vendor-specific agent APIs. A thin MCP transport is worth considering only after demonstrating the same commands via a local structured interface. Expose discovery, capabilities, errors and results explicitly. An agent should be able to query the state, execute a scoped batch, inspect the result and reproduce it without guessing UI details. Concurrent human/agent edits should not silently overwrite each other: start with separate sessions or explicit snapshots and add coordination only when needed. Keep local tools restricted to the admitted isolated target and avoid expanding privileges to satisfy automation convenience.
