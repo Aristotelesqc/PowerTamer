@@ -532,7 +532,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#511](https://github.com/Aristotelesqc/PowerTamer/issues/511) Navigation leaves too little room for the page with large text | in-progress | — | — | — | bug |
-| [#552](https://github.com/Aristotelesqc/PowerTamer/issues/552) Type-check the settings window with TypeScript 7 | in-progress | — | — | — | — |
+| [#552](https://github.com/Aristotelesqc/PowerTamer/issues/552) Type-check the settings window with TypeScript 7 | in-progress | — | — | [#441](https://github.com/Aristotelesqc/PowerTamer/pull/441) | — |
 | [#483](https://github.com/Aristotelesqc/PowerTamer/issues/483) RenderRail: test any interface in pseudo-languages, right-to-left and CJK text | verified | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#32](https://github.com/Aristotelesqc/PowerTamer/issues/32) Accessible telemetry chart | backlog | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#53](https://github.com/Aristotelesqc/PowerTamer/issues/53) Pages, wave 3: CPU and Process Lasso | backlog | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -632,7 +632,7 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353) Updater: install, swap and rollback | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
-| [#552](https://github.com/Aristotelesqc/PowerTamer/issues/552) Type-check the settings window with TypeScript 7 | in-progress | — | — | — | — |
+| [#552](https://github.com/Aristotelesqc/PowerTamer/issues/552) Type-check the settings window with TypeScript 7 | in-progress | — | — | [#441](https://github.com/Aristotelesqc/PowerTamer/pull/441) | — |
 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol | backlog | p0 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#24](https://github.com/Aristotelesqc/PowerTamer/issues/24) Elevated helper through a scheduled task | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
@@ -721,7 +721,7 @@ None.
 
 Open pull requests that name no issue (`Closes #N`, `Refs #N`) and give no `No issue:` reason:
 
-- [#441](https://github.com/Aristotelesqc/PowerTamer/pull/441) build(deps-dev): bump typescript from 6.0.3 to 7.1.2 in /apps/ui in the npm-ui-major group across 1 directory
+None.
 
 Open pull requests that say `No issue:`:
 
