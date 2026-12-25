@@ -1,4 +1,5 @@
-//! The finished package: the executables beside each other, and a manifest that names them.
+//! The finished package: the executables, laid out as the installer does, and a manifest that names
+//! them.
 
 use crate::Result;
 use crate::cache::{Cache, failed, remove_dir};
@@ -24,7 +25,7 @@ const COMPATIBILITY: &str = "crates/powertamer/compatibility.json";
 
 /// What the installed core must know before it accepts a source package (ADR 0044 §1). It comes from
 /// the sealed copy, because this tool may be from another commit.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Compatibility {
     schema_ceilings: SchemaCeilings,
@@ -33,7 +34,7 @@ pub(crate) struct Compatibility {
 }
 
 /// The highest data versions that the build reads (ADR 0009 §3).
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SchemaCeilings {
     config: u32,
@@ -52,7 +53,7 @@ impl Compatibility {
         let text = fs::read_to_string(&path).map_err(|error| failed("read", &path, &error))?;
         serde_json::from_str(&text).map_err(|error| {
             format!(
-                "{COMPATIBILITY} of this commit is not what this pt-build knows. Build pt-build from a newer commit: {error}"
+                "{COMPATIBILITY} of this commit is unreadable, or newer than this pt-build: {error}"
             )
         })
     }

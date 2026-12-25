@@ -55,6 +55,9 @@ pub(crate) fn build(
         )
     })?;
 
+    // Before any code of the commit runs, so what goes in the manifest is what was approved.
+    let compatibility = Compatibility::read(&source, &prepared.source)?;
+
     let target = cache.target();
     let release = target.join("release");
     let interface = source.join("apps").join("ui");
@@ -91,7 +94,6 @@ pub(crate) fn build(
     prepared.source.verify_unchanged(&source)?;
 
     let version = require_identity(tools, &release, &recipe.identity.commit)?;
-    let compatibility = Compatibility::read(&source, &prepared.source)?;
     let finished = package::store(cache, &release, &version, &prepared, &compatibility)?;
     // The package holds all that is needed; the copy and its build files take gigabytes.
     if let Err(reason) = cache.clear_build() {
@@ -121,11 +123,11 @@ fn approved(cache: &Cache, approval: &Approval) -> Result<Prepared> {
     }
 }
 
-/// Checks that the core and `pwrtmr` carry the approved commit and call themselves the same local
-/// build, and returns its version. The window has the same identity inputs, but only shows a short
-/// commit.
+/// Checks that the core and `pwrtmr` carry the approved commit and that the core calls itself a local
+/// build, and returns its version. `pwrtmr` is not run: its `--version` also asks the core that runs
+/// in this session, which is the installed one. The window only shows a short commit.
 fn require_identity(tools: &Tools, release: &Path, commit: &str) -> Result<String> {
-    let identify = |name: &str| {
+    for name in [package::CORE, package::CLIENT] {
         let program = release.join(name);
         let content = fs::read(&program).map_err(|error| failed("read", &program, &error))?;
         if !content
@@ -134,27 +136,17 @@ fn require_identity(tools: &Tools, release: &Path, commit: &str) -> Result<Strin
         {
             return Err(format!("{name} does not carry commit {commit}"));
         }
-        let mut command = tools.command_at(&program, release);
-        command.arg("--version");
-        tools::output(command)
-    };
-    let core = identify(package::CORE)?;
-    let client = identify(package::CLIENT)?;
-    let version = local_version("powertamer", &core)
-        .ok_or_else(|| format!("unexpected build identity: {core}"))?;
-    if local_version("pwrtmr", &client) != Some(version) {
-        return Err(format!(
-            "pwrtmr is not the same build as the core: {client}"
-        ));
     }
-    Ok(version.to_owned())
+    let mut command = tools.command_at(&release.join(package::CORE), release);
+    command.arg("--version");
+    let line = tools::output(command)?;
+    local_version(&line)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("unexpected build identity: {line}"))
 }
 
-fn local_version<'a>(program: &str, line: &'a str) -> Option<&'a str> {
-    let (version, rest) = line
-        .strip_prefix(program)?
-        .strip_prefix(' ')?
-        .split_once(' ')?;
+fn local_version(line: &str) -> Option<&str> {
+    let (version, rest) = line.strip_prefix("powertamer ")?.split_once(' ')?;
     let base = version.strip_suffix("-local")?;
     (rest == format!("(v{base}-local, local)")).then_some(version)
 }
@@ -172,11 +164,7 @@ mod tests {
     #[test]
     fn only_a_clean_local_build_is_packaged() {
         assert_eq!(
-            local_version("powertamer", "powertamer 0.1.0-local (v0.1.0-local, local)"),
-            Some("0.1.0-local")
-        );
-        assert_eq!(
-            local_version("pwrtmr", "pwrtmr 0.1.0-local (v0.1.0-local, local)"),
+            local_version("powertamer 0.1.0-local (v0.1.0-local, local)"),
             Some("0.1.0-local")
         );
         for line in [
@@ -187,7 +175,7 @@ mod tests {
             "pwrtmr 0.1.0-local (v0.1.0-local, local)",
             "",
         ] {
-            assert_eq!(local_version("powertamer", line), None, "{line}");
+            assert_eq!(local_version(line), None, "{line}");
         }
     }
 
