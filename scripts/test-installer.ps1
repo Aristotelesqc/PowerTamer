@@ -180,6 +180,7 @@ function Set-Answers([string[]]$Answers) {
 function Get-Calls {
     $folder = Split-Path $client
     Get-Content -LiteralPath (Join-Path $folder 'stand-in.log') -ErrorAction SilentlyContinue
+    Get-Content -LiteralPath (Join-Path $folder 'stand-in.real') -ErrorAction SilentlyContinue | Out-Host
     Remove-Item -Path (Join-Path $folder 'stand-in.*'), (Join-Path $app 'pwrtmr.exe')
 }
 
@@ -263,6 +264,13 @@ $null = Assert-Answer 'action', 'general.set_theme', 'theme=system', '--expect-r
 $null = Assert-Answer 'action', 'general.set_theme', 'theme=system' 0 "${ok}*"
 Stop-Core
 
+# DEBUG
+Add-Type -Namespace Dbg -Name Job -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool IsProcessInJob(System.IntPtr p, System.IntPtr j, out bool r);'
+foreach ($p in Get-CimInstance Win32_Process) {
+    try { $h = (Get-Process -Id $p.ProcessId -ErrorAction Stop).Handle } catch { continue }
+    $r = $false; $null = [Dbg.Job]::IsProcessInJob($h, [IntPtr]::Zero, [ref]$r)
+    if ($p.SessionId -ne 0) { Write-Host "$($p.Name) $($p.ProcessId) parent $($p.ParentProcessId) job $r" }
+}
 Write-Host '2. An install waits for a short command to end by itself.'
 $running = Start-Core
 Set-Answers 'real'
