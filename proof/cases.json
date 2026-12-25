@@ -1,0 +1,345 @@
+[
+ {
+  "id": "ts-wrong-type",
+  "file": "src/PtProbe.ts",
+  "raw": "export const a: number = 'x';\n"
+ },
+ {
+  "id": "ts-missing-module",
+  "file": "src/PtProbe.ts",
+  "raw": "import { x } from './does-not-exist';\nexport const a = x;\n"
+ },
+ {
+  "id": "ts-missing-export",
+  "file": "src/PtProbe.ts",
+  "raw": "import { ptNope } from './theme';\nexport const a = ptNope;\n"
+ },
+ {
+  "id": "ts-missing-svelte-file",
+  "file": "src/PtProbe.ts",
+  "raw": "import X from './views/DoesNotExist.svelte';\nexport const a = X;\n"
+ },
+ {
+  "id": "ts-unchecked-index",
+  "file": "src/PtProbe.ts",
+  "raw": "const l: string[] = [];\nexport const a: string = l[0];\n"
+ },
+ {
+  "id": "ts-implicit-any",
+  "file": "src/PtProbe.ts",
+  "raw": "export function f(a) { return a; }\n"
+ },
+ {
+  "id": "ts-null",
+  "file": "src/PtProbe.ts",
+  "raw": "export const a: HTMLElement = document.getElementById('x');\n"
+ },
+ {
+  "id": "ts-type-import",
+  "file": "src/PtProbe.ts",
+  "raw": "import { Component } from 'svelte';\nexport type A = Component;\n"
+ },
+ {
+  "id": "ts-unused-expect-error",
+  "file": "src/PtProbe.ts",
+  "raw": "// @ts-expect-error\nexport const a: number = 1;\n"
+ },
+ {
+  "id": "ts-syntax",
+  "file": "src/PtProbe.ts",
+  "raw": "export const a = ;\n"
+ },
+ {
+  "id": "ts-mount-missing-prop",
+  "file": "src/identify.ts",
+  "replace": [
+   "props: { label: typeof label === 'string' ? label : '' }",
+   "props: {}"
+  ]
+ },
+ {
+  "id": "ts-mount-wrong-prop",
+  "file": "src/identify.ts",
+  "replace": [
+   "props: { label: typeof label === 'string' ? label : '' }",
+   "props: { label: 3 }"
+  ]
+ },
+ {
+  "id": "svelte-ts-module-wrong-type",
+  "file": "src/i18n.svelte.ts",
+  "append": "\nconst ptState: number = $state('x');\nexport const ptUse = () => ptState;\n"
+ },
+ {
+  "id": "svelte-ts-module-bad-rune",
+  "file": "src/i18n.svelte.ts",
+  "append": "\nexport function ptBad() { return $state(1); }\n"
+ },
+ {
+  "id": "svelte-ts-module-unknown-rune",
+  "file": "src/i18n.svelte.ts",
+  "append": "\nexport const ptBad = $nope(1);\n"
+ },
+ {
+  "id": "sv-script-wrong-type",
+  "script": "  const a: number = 'x';",
+  "markup": "<p>{a}</p>"
+ },
+ {
+  "id": "sv-script-missing-module",
+  "script": "  import { x } from './does-not-exist';",
+  "markup": "<p>{x}</p>"
+ },
+ {
+  "id": "sv-script-missing-svelte",
+  "script": "  import X from './DoesNotExist.svelte';",
+  "markup": "<X />"
+ },
+ {
+  "id": "sv-script-unchecked-index",
+  "script": "  const l: string[] = []; const a: string = l[0];",
+  "markup": "<p>{a}</p>"
+ },
+ {
+  "id": "sv-script-type-import",
+  "script": "  import { SettingsCardProps } from '../components/settings-card/contract'; const a: SettingsCardProps | null = null;",
+  "markup": "<p>{a}</p>"
+ },
+ {
+  "id": "sv-script-syntax",
+  "script": "  const a = ;",
+  "markup": "<p>x</p>"
+ },
+ {
+  "id": "sv-script-state-type",
+  "script": "  let a: number = $state('x');",
+  "markup": "<p>{a}</p>"
+ },
+ {
+  "id": "sv-script-props-default",
+  "script": "  let { a = 'x' }: { a?: number } = $props();",
+  "markup": "<p>{a}</p>"
+ },
+ {
+  "id": "sv-script-unknown-rune",
+  "script": "  const a = $nope(1);",
+  "markup": "<p>{a}</p>"
+ },
+ {
+  "id": "sv-module-script",
+  "raw": "<script module lang=\"ts\">\n  export const a: number = 'x';\n</script>\n<p>{a}</p>\n"
+ },
+ {
+  "id": "sv-prop-missing",
+  "script": "  import V1 from '../components/metric-bar/v1.svelte';",
+  "markup": "<V1 label=\"a\" value={1} />"
+ },
+ {
+  "id": "sv-prop-wrong-type",
+  "script": "  import V1 from '../components/metric-bar/v1.svelte';",
+  "markup": "<V1 label=\"a\" value=\"1\" valueText=\"b\" />"
+ },
+ {
+  "id": "sv-prop-unknown",
+  "script": "  import V1 from '../components/metric-bar/v1.svelte';",
+  "markup": "<V1 label=\"a\" value={1} valueText=\"b\" nope={1} />"
+ },
+ {
+  "id": "sv-prop-missing-alias",
+  "script": "  import MetricBar from '../components/MetricBar.svelte';",
+  "markup": "<MetricBar label=\"a\" value={1} />"
+ },
+ {
+  "id": "sv-prop-wrong-alias-impl",
+  "file": "src/components/MetricBar.svelte",
+  "raw": "<script lang=\"ts\">\n  import Selected from 'pt-selected-metric-bar';\n</script>\n\n<Selected label=\"a\" value=\"1\" valueText=\"b\" />\n"
+ },
+ {
+  "id": "sv-prop-callback",
+  "script": "  import Select from '../components/Select.svelte';",
+  "markup": "<Select label=\"a\" value=\"a\" options={[]} onRequestChange={(v: number) => { void v; }} />"
+ },
+ {
+  "id": "sv-prop-array-item",
+  "script": "  import Select from '../components/Select.svelte';",
+  "markup": "<Select label=\"a\" value=\"a\" options={[{ value: \"a\" }]} onRequestChange={() => {}} />"
+ },
+ {
+  "id": "sv-prop-spread",
+  "script": "  import V1 from '../components/metric-bar/v1.svelte';\n  const p = { label: 'a', value: 'b' };",
+  "markup": "<V1 {...p} />"
+ },
+ {
+  "id": "sv-prop-renamed-in-child",
+  "file": "src/components/metric-bar/contract.ts",
+  "replace": [
+   "valueText: string",
+   "valueTextRenamed: string"
+  ]
+ },
+ {
+  "id": "sv-snippet-missing-children",
+  "script": "  import Button from '../components/Button.svelte';",
+  "markup": "<Button nopeProp={1}>x</Button>"
+ },
+ {
+  "id": "sv-snippet-param",
+  "script": "  import type { Snippet } from 'svelte';\n  let { row }: { row: Snippet<[number]> } = $props();",
+  "markup": "{@render row('x')}"
+ },
+ {
+  "id": "sv-component-unknown",
+  "script": "  let a = 1;",
+  "markup": "<Nope {a} />"
+ },
+ {
+  "id": "sv-tpl-member",
+  "script": "  const o = { a: 1 };",
+  "markup": "<p>{o.b}</p>"
+ },
+ {
+  "id": "sv-tpl-unknown-name",
+  "script": "  const o = 1;",
+  "markup": "<p>{o}{nope}</p>"
+ },
+ {
+  "id": "sv-tpl-each-item",
+  "script": "  const l = [{ a: 1 }];",
+  "markup": "{#each l as item}<p>{item.b}</p>{/each}"
+ },
+ {
+  "id": "sv-tpl-if-narrow",
+  "script": "  const o: { a: string } | null = Math.random() > 1 ? { a: \"x\" } : null;",
+  "markup": "<p>{o.a}</p>"
+ },
+ {
+  "id": "sv-tpl-await",
+  "script": "  const p = Promise.resolve(1);",
+  "markup": "{#await p then v}<p>{v.nope}</p>{/await}"
+ },
+ {
+  "id": "sv-tpl-const",
+  "script": "  const l = [1];",
+  "markup": "{#each l as i}{@const s: string = i}<p>{s}</p>{/each}"
+ },
+ {
+  "id": "sv-tpl-handler",
+  "script": "  function f(e: KeyboardEvent) { void e; }",
+  "markup": "<button type=\"button\" onclick={f}>x</button>"
+ },
+ {
+  "id": "sv-tpl-attribute-value",
+  "script": "  const a = 1;",
+  "markup": "<button type=\"nope\">{a}</button>"
+ },
+ {
+  "id": "sv-tpl-attribute-unknown",
+  "script": "  const a = 1;",
+  "markup": "<div nopeattr={a}></div>"
+ },
+ {
+  "id": "sv-tpl-bind-type",
+  "script": "  let v: Date = $state(new Date());",
+  "markup": "<select bind:value={v}></select><input aria-label=\"a\" type=\"checkbox\" bind:checked={v}>"
+ },
+ {
+  "id": "sv-tpl-bind-this",
+  "script": "  let el: HTMLInputElement | undefined = $state();",
+  "markup": "<p bind:this={el}>x</p>"
+ },
+ {
+  "id": "sv-tpl-bind-nonbindable",
+  "script": "  import Select from '../components/Select.svelte';\n  let v = $state('a');",
+  "markup": "<Select label=\"a\" bind:value={v} options={[]} onRequestChange={() => {}} />"
+ },
+ {
+  "id": "sv-tpl-attach",
+  "script": "  const at = (n: HTMLInputElement) => { n.select(); };",
+  "markup": "<p {@attach at}>x</p>"
+ },
+ {
+  "id": "sv-tpl-action",
+  "script": "  const act = (n: HTMLElement, p: number) => { void n; void p; };",
+  "markup": "<p use:act={'x'}>x</p>"
+ },
+ {
+  "id": "sv-warn-a11y-img",
+  "raw": "<img src=\"a.png\">\n"
+ },
+ {
+  "id": "sv-warn-a11y-click",
+  "script": "  const f = () => {};",
+  "markup": "<div onclick={f}>x</div>"
+ },
+ {
+  "id": "sv-warn-a11y-label",
+  "raw": "<button type=\"button\"></button>\n"
+ },
+ {
+  "id": "sv-warn-state-local",
+  "script": "  let a = $state(1);\n  const b = a;",
+  "markup": "<button type=\"button\" onclick={() => a++}>{b}</button>"
+ },
+ {
+  "id": "sv-warn-non-reactive",
+  "script": "  let a = 1;",
+  "markup": "<button type=\"button\" onclick={() => { a += 1; }}>{a}</button>"
+ },
+ {
+  "id": "sv-err-export-let",
+  "script": "  export let a: number;",
+  "markup": "<p>{a}</p>"
+ },
+ {
+  "id": "sv-err-reactive-label",
+  "script": "  let a = 1;\n  let b = 0;\n  $: b = a;",
+  "markup": "<p>{b}</p>"
+ },
+ {
+  "id": "sv-err-on-directive",
+  "script": "  const f = () => {};",
+  "markup": "<button type=\"button\" on:click={f}>x</button>"
+ },
+ {
+  "id": "sv-err-unclosed",
+  "raw": "<div><p>x</div>\n<span>\n"
+ },
+ {
+  "id": "sv-err-block",
+  "raw": "{#if true}<p>x</p>\n"
+ },
+ {
+  "id": "sv-err-rune-place",
+  "script": "  function f() { let { a } = $props(); return a; }",
+  "markup": "<p>{f()}</p>"
+ },
+ {
+  "id": "css-unused-selector",
+  "raw": "<p class=\"a\">x</p>\n<style>\n  .nope { margin: 0; }\n</style>\n"
+ },
+ {
+  "id": "css-unused-nested",
+  "raw": "<p class=\"a\">x</p>\n<style>\n  .a { margin: 0; .nope & { margin: 0; } }\n</style>\n"
+ },
+ {
+  "id": "css-syntax",
+  "raw": "<p class=\"a\">x</p>\n<style>\n  .a { margin 0; }\n</style>\n"
+ },
+ {
+  "id": "css-unclosed",
+  "raw": "<p class=\"a\">x</p>\n<style>\n  .a { margin: 0;\n</style>\n"
+ },
+ {
+  "id": "css-unknown-property",
+  "raw": "<p class=\"a\">x</p>\n<style>\n  .a { colr: red; }\n</style>\n"
+ },
+ {
+  "id": "css-empty-rule",
+  "raw": "<p class=\"a\">x</p>\n<style>\n  .a { }\n</style>\n"
+ },
+ {
+  "id": "css-style-outside-views",
+  "file": "src/components/PtProbe.svelte",
+  "raw": "<p class=\"a\">x</p>\n<style>\n  .a { margin: 0; }\n</style>\n"
+ }
+]
