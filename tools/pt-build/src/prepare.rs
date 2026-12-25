@@ -3,6 +3,7 @@
 use crate::Result;
 use crate::cache::{Cache, failed};
 use crate::git::Git;
+use crate::package::Compatibility;
 use crate::recipe::Recipe;
 use crate::source::Listing;
 use crate::tools::Tools;
@@ -63,6 +64,8 @@ pub(crate) fn seal(
     cache.clear_build()?;
     eprintln!("pt-build: copying {commit}");
     let source = Listing::seal(git, commit, &cache.source())?;
+    // Read again for the package. Here, a commit without it is refused before anyone approves it.
+    Compatibility::read(&cache.source(), &source)?;
     let recipe = Recipe::resolve(
         tools,
         &cache.source(),

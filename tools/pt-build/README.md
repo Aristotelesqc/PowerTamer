@@ -30,9 +30,14 @@ cargo run --locked --release -p pt-build -- compile --commit <full SHA> `
 ```
 
 `compile` takes the approved values back. It refuses if the copy, a tool, a setting or `pt-build`
-itself changed since. Then it builds, checks that the core carries the approved commit, and prints the
-folder of the package: `powertamer.exe`, `powertamer-ui.exe` and `manifest.json` with the size and
-SHA-256 of each file. The hashes prove that the files are intact, not who made them.
+itself changed since. Then it builds, checks that the core and `pwrtmr` carry the approved commit, and
+prints the folder of the package: `powertamer.exe`, `powertamer-ui.exe`, `cli\pwrtmr.exe` and
+`manifest.json` with the size and SHA-256 of each file. The hashes prove that the files are intact, not who made them.
+
+The manifest also repeats `crates/powertamer/compatibility.json` of the commit. `schema_ceilings` gives
+the highest versions of the files in `config\` and `journal\` that the build reads. `source_install`
+says which version of the install through the running core (ADR 0044) the build supports, or 0 for none
+yet (#300). `prepare` refuses a commit without this file.
 
 It needs Git, Rust (through rustup), Node.js, pnpm, the Visual Studio C++ tools and the Windows SDK. It
 says which one is missing and installs none of them. A tool runs with a short list of inherited

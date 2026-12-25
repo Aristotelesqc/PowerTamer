@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Raise it whenever `compile` builds differently.
-const RECIPE_VERSION: u32 = 1;
+const RECIPE_VERSION: u32 = 2;
 const TARGET: &str = "x86_64-pc-windows-msvc";
 const LOCKFILES: [&str; 3] = [
     "Cargo.lock",
