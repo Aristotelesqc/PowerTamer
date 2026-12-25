@@ -14,10 +14,10 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
 | [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 3 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 46 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 47 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 2 |
-| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 188 |
+| [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 187 |
 | unclassified | 0 |
 
 ## Priority
@@ -635,6 +635,7 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353) Updater: install, swap and rollback | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
+| [#553](https://github.com/Aristotelesqc/PowerTamer/issues/553) Show the vision diagrams in the GitHub app on a phone (finish \#429) | in-progress | — | — | — | enhancement |
 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol | backlog | p0 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#24](https://github.com/Aristotelesqc/PowerTamer/issues/24) Elevated helper through a scheduled task | backlog | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
@@ -666,7 +667,6 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#487](https://github.com/Aristotelesqc/PowerTamer/issues/487) Installer in English and French | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#493](https://github.com/Aristotelesqc/PowerTamer/issues/493) Report translation coverage and document how to add a language | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
 | [#507](https://github.com/Aristotelesqc/PowerTamer/issues/507) Small follow-ups from the reviews of the language foundations (\#494 to \#497) | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
-| [#553](https://github.com/Aristotelesqc/PowerTamer/issues/553) Show the vision diagrams in the GitHub app on a phone (finish \#429) | backlog | — | — | — | enhancement |
 
 ## Area: docs
 
@@ -682,6 +682,7 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#471](https://github.com/Aristotelesqc/PowerTamer/issues/471) ADR 0040: telemetry subscriptions next to a connection's other topics (extends ADR 0006 and ADR 0037) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#472](https://github.com/Aristotelesqc/PowerTamer/issues/472) ADR 0041: GPU temperature on hybrid laptops (amends ADR 0037) | in-progress | — | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) | — | — |
 | [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
+| [#553](https://github.com/Aristotelesqc/PowerTamer/issues/553) Show the vision diagrams in the GitHub app on a phone (finish \#429) | in-progress | — | — | — | enhancement |
 | [#341](https://github.com/Aristotelesqc/PowerTamer/issues/341) ADR: command-line client of the running core (extends ADR 0006) | verified | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | — |
 | [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37) Reference-PC energy and responsiveness validation protocol | backlog | p0 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#149](https://github.com/Aristotelesqc/PowerTamer/issues/149) SECURITY.md and derived cross-ADR threat-model guide | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
@@ -700,7 +701,6 @@ Label [area:docs](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#485](https://github.com/Aristotelesqc/PowerTamer/issues/485) ADR 0043: any script and direction, and translations that may lag behind English | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | documentation |
 | [#493](https://github.com/Aristotelesqc/PowerTamer/issues/493) Report translation coverage and document how to add a language | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
 | [#507](https://github.com/Aristotelesqc/PowerTamer/issues/507) Small follow-ups from the reviews of the language foundations (\#494 to \#497) | backlog | — | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) | — | enhancement |
-| [#553](https://github.com/Aristotelesqc/PowerTamer/issues/553) Show the vision diagrams in the GitHub app on a phone (finish \#429) | backlog | — | — | — | enhancement |
 
 ## Area: governance
 
