@@ -52,7 +52,10 @@ keep-awake and Start with Windows are off by default. Enable Start with Windows 
 and verify launch at logon, restart after a failure and single-instance behaviour. Move the files
 after quitting and check that running `--autostart on` from the new location repairs the task path.
 Check that uninstall refuses while the core is running. After quitting, verify that uninstall
-restores owned state, removes the task and prints the remaining paths.
+restores owned state, removes the task and prints the remaining paths. With a
+`session-unknown.json` that is not valid JSON in a separate folder passed as `--journal-dir`, check
+that uninstall prints `journal_set_aside count=1` and exits with `4`, and that `--forget all` with the
+same folder clears it.
 
 For upgrades, verify the new ZIP, choose Quit from the tray, replace the three files listed above,
 and start PowerTamer again.
@@ -94,3 +97,8 @@ Git metadata. The build script stops watching a missing tracked file after it de
 If that file is restored without a Git index update, the dirty marker can stay stale until the next
 build-script rerun. Run `cargo clean -p powertamer` before rebuilding to refresh the marker
 immediately.
+
+A sealed copy made by [`tools/pt-build`](../tools/pt-build/README.md) has no `.git`. It passes the commit,
+its date and its first-parent count in `POWERTAMER_SOURCE_COMMIT`, `POWERTAMER_SOURCE_EPOCH` and
+`POWERTAMER_SOURCE_MERGES`. A partial identity, a checkout that has `.git`, or a channel other than
+`local` fails the build.

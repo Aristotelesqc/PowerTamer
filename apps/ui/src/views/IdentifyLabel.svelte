@@ -2,7 +2,7 @@
   let { label }: { label: string } = $props();
 </script>
 
-<p class="label">{label}</p>
+<p class="label"><bdi>{label}</bdi></p>
 
 <style>
   .label {

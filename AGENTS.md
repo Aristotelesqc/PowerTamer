@@ -11,6 +11,15 @@
 3. `DESIGN.md`: visual language and tokens of the main application window. For RenderRail's own development-tooling interface, see [its scoped design direction](apps/ui/harness/DESIGN.md) and [vision](apps/ui/harness/VISION.md). Host components rendered or inspected by the harness remain governed by the root `DESIGN.md`; accepted ADRs and shared engineering/security rules govern both. The vision is not an ADR or a new implementation mandate.
 4. GitHub issues: needs and backlog. Issues describe needs, not decisions.
 
+**Product vision and direction:** [docs/product-vision.md](docs/product-vision.md) describes
+PowerTamer's intended audience, purpose, guiding philosophy, broad architectural direction and
+long-term ambitions. Consult it when evaluating ideas, making product decisions or designing
+capabilities across modules; use [docs/roadmap.md](docs/roadmap.md) for the provisional delivery
+direction. Exercise judgment in light of the vision without treating exploratory ideas as
+accepted decisions, superseding ADRs or independently authorizing implementation. Preserve the
+vision's editorial purpose and ensure proposed capabilities and research directions are represented
+in the backlog without assigning priorities or release commitments without the owner's direction.
+
 **Documentation alignment rule:** On accepting an ADR, the same pull request — or an explicitly
 scheduled bounded documentation follow-up before dependent code lands — must: (a) update directly
 contradicted normative text (such as `docs/spec.md` or `AGENTS.md`); (b) add dated, scoped
@@ -144,24 +153,32 @@ local correctness, green checks and cross-model agreement do not establish produ
 - No user-facing text in code ([ADR 0003](docs/adr/0003-interface-language.md)), including
   accessibility attributes, window titles, the tray menu, notifications and the keep-awake reason:
   message keys namespaced by section, plurals inside one key, an English source catalog and a
-  French catalog with the same keys and placeholders, both changed in the same pull request. The
-  core sends codes and data to the window, never sentences.
+  French catalog with the same keys and placeholders, both changed in the same pull request. Any
+  other catalog may lack messages: when an English message is removed, or its arguments or meaning
+  change, delete it there instead of waiting for a translation. No code, layout or check
+  assumes left to right, the Latin alphabet, spaces between words or two plural forms
+  ([ADR 0043](docs/adr/0043-any-script-and-lagging-translations.md)).
+  The core sends codes and data to the window, never sentences.
 - No new dependency without a demonstrated need, named in the pull request.
 - Event-driven by default; bounded adaptive sampling only where Windows emits no notification ([ADR 0004](docs/adr/0004-tier-state-machine.md), spec principle 6).
 - Read settings from Windows at the moment they matter; never hardcode a timeout or a device.
 - The core runs without admin rights. Anything that needs elevation lives in the optional
   elevated helper.
 - Keep machine-specific data out of the repository: no user names, local paths, serial numbers,
-  monitor instance IDs or raw machine logs. Model hardware IDs are fine in the v0.1 quirks table
-  and for discovery and redacted evidence. Diagnostic exports for a public issue follow the
+  monitor instance IDs or raw machine logs. Model hardware IDs are fine for discovery and redacted
+  evidence, and in the v0.1 quirks table until #464 removes it
+  ([ADR 0039](docs/adr/0039-per-instance-monitor-management.md)); no setting, default or setup
+  step may target a particular machine or monitor. Diagnostic exports for a public issue follow the
   redaction in [ADR 0011](docs/adr/0011-monitor-capabilities.md#storage-and-privacy).
   `scripts/check-machine-data.py` checks this in CI and in the `.githooks/pre-push` hook (setup in
   its header); a deliberate match carries `machine-data: allow` and a reason.
 - The owner's reference PC (its CPU, GPU, monitors and tools such as Process Lasso or Afterburner)
   appears only as an example or as measured evidence, labelled as such. It is never a default, a
   constant or an assumption in code, mockups or acceptance criteria: detect topology, devices,
-  vendors and capabilities at runtime. In v0.1, model quirks help determine eligibility for
-  protective Off on opted-in instances. When the exact instance is missing, owned recovery follows
+  vendors and capabilities at runtime. Until #464 ships, model quirks help determine eligibility
+  for protective Off on opted-in instances; after it, no model list does
+  ([ADR 0039](docs/adr/0039-per-instance-monitor-management.md)), and the owner's own protection
+  lives only in local settings, never in the repository or a build. When the exact instance is missing, owned recovery follows
   [ADR 0012](docs/adr/0012-connector-scoped-monitor-recovery.md) (restore only, scoped to the
   original connector). Once the replacement of [ADR 0011](docs/adr/0011-monitor-capabilities.md)
   ships, its instance-scoped rules apply to new management writes and a model ID alone cannot
@@ -267,6 +284,9 @@ The whole open backlog is on one generated page, described in
   Antigravity (Antigravity IDE or `agy` CLI, including orchestrator models) use Antigravity's
   native subagent capabilities instead of invoking `agy` recursively, unless the owner
   explicitly asks for the CLI harness.
+- External hosts (Codex, Antigravity, etc.) delegating to Claude through the Claude Code CLI
+  follow [the claude-cli-worker skill](.agents/skills/claude-cli-worker/SKILL.md). Sessions already
+  running inside Claude Code use its native subagents, with the same exception.
 
 ## Build and test
 

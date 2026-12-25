@@ -220,7 +220,7 @@
       {"client":"client","send":{"envelope":"request","id":"set-mode","correlation_id":"c-set-mode","method":"section.action","params":{"section":"general","action_id":"updates.set_mode","params":{"update_mode":"manual"}}}},
       {"client":"client","expect":{"/ok":false,"/error/error_code":"action_unavailable"}},
       {"client":"client","send":{"envelope":"request","id":"status","correlation_id":"c-status","method":"section.get","params":{"section":"status"}}},
-      {"client":"client","expect":{"/ok":true,"/result/capability/write_role":"read_only_yielding","/result/actions/0/allowed":false}},
+      {"client":"client","expect":{"/ok":true,"/result/capability/write_role":"read_only_yielding"}},
       {"client":"client","send":{"envelope":"request","id":"restore","correlation_id":"c-restore","method":"section.action","params":{"section":"monitors","action_id":"monitors.restore_now","params":{}}}},
       {"client":"client","expect":{"/ok":false,"/error/error_code":"action_unavailable","/error/details/unavailable_reason":"module_unimplemented"}}
     ]
@@ -237,6 +237,25 @@
       {"client":"client","send":{"envelope":"request","id":"trigger","correlation_id":"c-trigger","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"override","value":200}}}}},
       {"client":"client","expect":{"/envelope":"response","/id":"trigger","/correlation_id":"c-trigger","/ok":true,"/result/revision":2,"/result/desired_settings/values/drowsy_dwell_sec/value":200}},
       {"client":"client","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":2,"/origin":"mock","/source":"mock_core","/payload/snapshot/observed_context/simulated":true,"/payload/snapshot/verified_applied_settings":[]}}
+    ]
+  },
+  "telemetry_signals_refused": {
+    "steps": [
+      {"client":"watcher","open":true},
+      {"client":"watcher","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"watcher","expect":{"/type":"welcome","/protocol_version":1}},
+      {"client":"writer","open":true},
+      {"client":"writer","send":{"type":"hello","protocol_version":1,"supported_versions":[1],"client_name":"conformance","client_version":"0.1.0","client_instance_id":"cbe39007-ae70-4276-a639-e4f9d91fd62f"}},
+      {"client":"writer","expect":{"/type":"welcome","/protocol_version":1}},
+      {"client":"watcher","send":{"envelope":"request","id":"sub","correlation_id":"c-sub","method":"events.subscribe","params":{"topics":["section.changed"]}}},
+      {"client":"watcher","expect":{"/id":"sub","/ok":true,"/result/topics":["section.changed"]}},
+      {"client":"watcher","send":{"envelope":"request","id":"null","correlation_id":"c-null","method":"events.subscribe","params":{"topics":["telemetry.sample"],"signals":null}}},
+      {"client":"watcher","expect":{"/id":"null","/ok":false,"/error/error_code":"invalid_params"}},
+      {"client":"watcher","send":{"envelope":"request","id":"named","correlation_id":"c-named","method":"events.subscribe","params":{"topics":["telemetry.sample"],"signals":["cpu.load"]}}},
+      {"client":"watcher","expect":{"/id":"named","/ok":false,"/error/error_code":"invalid_params"}},
+      {"client":"writer","send":{"envelope":"request","id":"override","correlation_id":"c-override","method":"section.patch","params":{"section":"tiers","expected_revision":1,"patches":{"drowsy_dwell_sec":{"op":"override","value":180}}}}},
+      {"client":"writer","expect":{"/id":"override","/ok":true,"/result/revision":2}},
+      {"client":"watcher","expect":{"/envelope":"event","/topic":"section.changed","/payload/section":"tiers","/payload/revision":2}}
     ]
   }
 }

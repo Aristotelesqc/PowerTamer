@@ -1,6 +1,6 @@
 ui-window-title = PowerTamer
 ui-webview-unsupported = Pour ouvrir PowerTamer, installez ou mettez à jour le runtime Microsoft Edge WebView2 vers la version { $minimum } ou une version ultérieure.
-ui-startup-failed = Impossible d’ouvrir la fenêtre des paramètres de PowerTamer. Réessayez de l’ouvrir. Code d’erreur : { $code }.
+ui-startup-failed = Impossible d’ouvrir la fenêtre des paramètres de PowerTamer. Réessayez de l’ouvrir. Code d’erreur : { $code }.
 ui-navigation = Navigation
 ui-nav-home = Accueil
 ui-nav-group-automation = Automatisation
@@ -62,7 +62,7 @@ ui-section-reset-none = Tous les paramètres de cette page utilisent déjà leur
 ui-section-reset-action = Rétablir
 ui-section-reset-cancel = Annuler
 ui-section-reset-confirm-title = Rétablir les valeurs par défaut de cette page ?
-ui-section-reset-confirm = Ces paramètres reprennent leur valeur par défaut :
+ui-section-reset-confirm = Ces paramètres reprennent leur valeur par défaut :
 ui-section-reset-tiers-enabled = actuellement désactivés, ils peuvent être réactivés
 ui-on = Activé
 ui-off = Désactivé

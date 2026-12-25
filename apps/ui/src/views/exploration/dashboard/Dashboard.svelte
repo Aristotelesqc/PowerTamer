@@ -4,6 +4,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import Button from '../../../components/Button.svelte';
   import Dialog from '../../../components/Dialog.svelte';
+  import Icon from '../../../components/Icon.svelte';
   import InfoBar from '../../../components/InfoBar.svelte';
   import Select from '../../../components/Select.svelte';
   import { admitted, explorationSession } from '../../../exploration/admission';
@@ -277,7 +278,7 @@
               <h3>{name(item.id)}</h3>
               {#if !draft && destination}
                 <Button variant="subtle" aria-label={t('dashboard-open-widget', { widget: name(item.id) })}
-                  onclick={() => navigate(destination)}><span class="open-icon" aria-hidden="true">&#xE76C;</span></Button>
+                  onclick={() => navigate(destination)}><span class="open-icon"><Icon name="chevron-right" /></span></Button>
               {/if}
             </div>
             <WidgetContent id={item.id} size={item.size} {scenario} {preferences} keepAwake={keepAwakeText} />
@@ -291,7 +292,7 @@
                     <Button variant="subtle" aria-label={t('dashboard-drag-widget', { widget: name(item.id) })}
                       onpointerdown={(event) => grab(event, item.id)} onpointermove={moveDrag} onpointerup={drop}
                       onpointercancel={cancelPointer} onlostpointercapture={cancelPointer} tabindex={-1}>
-                      <span class="grip-icon" aria-hidden="true">&#xE784;</span>
+                      <span class="grip-icon"><Icon name="gripper" /></span>
                     </Button>
                   </span>
                   <Button variant="subtle" aria-label={t('dashboard-earlier-widget', { widget: name(item.id) })}
@@ -441,7 +442,8 @@
 
   .open-icon,
   .grip-icon {
-    font-family: var(--font-symbol);
+    inline-size: var(--text-size-body);
+    block-size: var(--text-size-body);
   }
 
   .grip-icon {

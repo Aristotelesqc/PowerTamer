@@ -1,5 +1,7 @@
 <script lang="ts">
+  import type { IconName } from '../icons';
   import Button from './Button.svelte';
+  import Icon from './Icon.svelte';
 
   type Item = { id: string } & (
     | { kind: 'separator' }
@@ -15,15 +17,14 @@
     variant?: 'standard' | 'accent' | 'subtle';
     compact?: boolean;
     iconOnly?: boolean;
-    leadingGlyph?: string;
-    iconGlyph?: string;
+    leadingIcon?: IconName;
     disabled?: boolean;
     onRequestAction: (id: string) => void;
   }
 
   let {
     label, items, variant = 'standard', compact = false, iconOnly = false,
-    leadingGlyph, iconGlyph = '\uE712', disabled = false, onRequestAction,
+    leadingIcon, disabled = false, onRequestAction,
   }: Props = $props();
   const id = $props.id();
   const triggerId = `${id}-trigger`;
@@ -97,7 +98,7 @@
         const collator = new Intl.Collator(locale, { usage: 'search', sensitivity: 'base' });
         const following = [...buttons.slice(current + 1), ...buttons.slice(0, current + 1)];
         next = following.find((button) =>
-          collator.compare(Array.from(button.textContent.trim())[0] ?? '', event.key) === 0,
+          collator.compare(Array.from(button.querySelector('.pt-menu-label')?.textContent.trim() ?? '')[0] ?? '', event.key) === 0,
         );
       }
     }
@@ -125,14 +126,12 @@
     onkeydown={onTriggerKey}
   >
     {#if iconOnly}
-      <span class="pt-menu-glyph" aria-hidden="true">{iconGlyph}</span>
+      <span class="pt-menu-icon"><Icon name="more" /></span>
     {:else}
       <span class="pt-menu-trigger-content">
-        {#if leadingGlyph}<span class="pt-menu-glyph" aria-hidden="true">{leadingGlyph}</span>{/if}
+        {#if leadingIcon}<span class="pt-menu-icon"><Icon name={leadingIcon} /></span>{/if}
         <span class="pt-menu-label">{label}</span>
-        <svg class="pt-menu-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-          <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />
-        </svg>
+        <span class="pt-menu-chevron"><Icon name="chevron-down" /></span>
       </span>
     {/if}
   </Button>
@@ -166,13 +165,7 @@
           }}
         >
           {#if hasMarks}
-            <span class="pt-menu-mark" aria-hidden="true">
-              {#if item.checked}
-                <svg viewBox="0 0 12 12" focusable="false">
-                  <path d="M10.35 3.15a.5.5 0 0 1 0 .7l-5 5a.5.5 0 0 1-.7 0l-3-3a.5.5 0 1 1 .7-.7L5 7.79l4.65-4.64a.5.5 0 0 1 .7 0Z" />
-                </svg>
-              {/if}
-            </span>
+            <span class="pt-menu-mark">{#if item.checked}<Icon name="checkmark" />{/if}</span>
           {/if}
           <span class="pt-menu-label">{item.label}</span>
         </button>

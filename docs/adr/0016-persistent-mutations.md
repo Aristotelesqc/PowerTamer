@@ -41,6 +41,14 @@ stop other than a user quit or disable release nothing and hand the debt to the 
 (§4); the console-only rule of ADR 0032 §6 replaces the machine-wide exclusion, durable claim
 and cross-account gate of §4 for this resource. All other rules stand.*
 
+*Partially superseded by [ADR 0044](0044-source-install-through-core.md#4-when-the-clean-stop-fails-the-steps-of-decision-5c)
+(2026-12-24), §4 "Update", only for a source install whose clean stop has failed: a failed monitor
+restoration, or a monitor command still in flight in the core that was stopped, no longer holds back
+the swap, through the drain or through the deferral. The recovery records are kept, and the core
+that starts next restores what is owed. Nothing else in §4 is waived: the drain of privileged work
+and the deferral on unverified manual fan handback still hold, and a signed update keeps every
+rule.*
+
 ## Decision
 
 ### 1. Resource kinds and restore targets

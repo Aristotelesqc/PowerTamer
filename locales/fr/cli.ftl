@@ -1,5 +1,5 @@
 cli-help =
-    Utilisation : powertamer [action] [options]
+    Utilisation : powertamer [action] [options]
 
     PowerTamer démarre si aucune action n’est indiquée.
 

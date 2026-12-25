@@ -1,7 +1,6 @@
 import { registerCatalogs } from '../i18n.svelte';
 import type { ExplorationModule, TreeEntry } from '../routes';
-import enExploration from '../../../../locales/en/exploration.ftl?raw';
-import frExploration from '../../../../locales/fr/exploration.ftl?raw';
+import { catalogSources } from '../languages';
 import { admitted } from './admission';
 import ExplorationScope from './ExplorationScope.svelte';
 import SettingsNavigation from '../views/exploration/SettingsNavigation.svelte';
@@ -17,22 +16,24 @@ const automation = 'ui-nav-group-automation';
 const hardware = 'ui-nav-group-hardware';
 const insight = 'exploration-group-insight';
 
-registerCatalogs({ en: enExploration, fr: frExploration });
+registerCatalogs(catalogSources(import.meta.glob<string>('../../../../locales/*/exploration.ftl', {
+  eager: true, query: '?raw', import: 'default',
+})));
 
 const tree = [
   { kind: 'integrated', id: 'status' },
   { kind: 'integrated', id: 'tiers', group: automation },
-  { kind: 'exploratory', id: 'profiles', title: 'exploration-nav-profiles', icon: '', group: automation },
+  { kind: 'exploratory', id: 'profiles', title: 'exploration-nav-profiles', icon: 'bulleted-list', group: automation },
   { kind: 'integrated', id: 'keepAwake', group: automation },
-  { kind: 'exploratory', id: 'processes', title: 'exploration-nav-processes', icon: '', group: automation },
+  { kind: 'exploratory', id: 'processes', title: 'exploration-nav-processes', icon: 'diagnostic', group: automation },
   { kind: 'integrated', id: 'monitors' },
-  { kind: 'exploratory', id: 'processor', title: 'exploration-nav-processor', icon: '', group: hardware },
-  { kind: 'exploratory', id: 'graphics', title: 'exploration-nav-graphics', icon: '', group: hardware },
-  { kind: 'exploratory', id: 'cooling', title: 'exploration-nav-cooling', icon: '', group: hardware },
-  { kind: 'exploratory', id: 'lighting', title: 'exploration-nav-lighting', icon: '', group: hardware },
-  { kind: 'exploratory', id: 'activity', title: 'exploration-nav-activity', icon: '', group: insight },
-  { kind: 'exploratory', id: 'control', title: 'exploration-nav-control', icon: '', group: insight },
-  { kind: 'exploratory', id: 'alerts', title: 'exploration-nav-alerts', icon: '', group: insight },
+  { kind: 'exploratory', id: 'processor', title: 'exploration-nav-processor', icon: 'processor-chip', group: hardware },
+  { kind: 'exploratory', id: 'graphics', title: 'exploration-nav-graphics', icon: 'palette', group: hardware },
+  { kind: 'exploratory', id: 'cooling', title: 'exploration-nav-cooling', icon: 'thermometer', group: hardware },
+  { kind: 'exploratory', id: 'lighting', title: 'exploration-nav-lighting', icon: 'sun', group: hardware },
+  { kind: 'exploratory', id: 'activity', title: 'exploration-nav-activity', icon: 'area-chart', group: insight },
+  { kind: 'exploratory', id: 'control', title: 'exploration-nav-control', icon: 'permissions-key', group: insight },
+  { kind: 'exploratory', id: 'alerts', title: 'exploration-nav-alerts', icon: 'warning-triangle', group: insight },
   { kind: 'integrated', id: 'general' },
   ...settingsPages,
 ] as const satisfies readonly TreeEntry[];

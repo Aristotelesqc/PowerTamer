@@ -3,6 +3,7 @@
   import Dialog from '../components/Dialog.svelte';
   import DisclosureButton from '../components/DisclosureButton.svelte';
   import DisclosurePanel from '../components/DisclosurePanel.svelte';
+  import Icon from '../components/Icon.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import MonitorLayout from '../components/MonitorLayout.svelte';
   import NavigationView from '../components/NavigationView.svelte';
@@ -15,15 +16,21 @@
   import Slider from '../components/Slider.svelte';
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
   import { createBundle, resolve } from '../i18n.svelte';
-  import enSource from '../../../../locales/en/ui-preview.ftl?raw';
-  import frSource from '../../../../locales/fr/ui-preview.ftl?raw';
+  import { catalogSources, matchLanguage } from '../languages';
 
-  let { locale }: { locale: 'en' | 'fr' } = $props();
-  const english = createBundle('en', enSource);
-  const french = createBundle('fr', frSource);
+  // `lang` differs from the catalog's language for a pseudo-language of the harness (#483).
+  let { locale, lang = locale }: { locale: string; lang?: string } = $props();
+  const sources = catalogSources(import.meta.glob<string>('../../../../locales/*/ui-preview.ftl', {
+    eager: true, query: '?raw', import: 'default',
+  }));
+  const english = createBundle('en', sources.en ?? '');
+  const chosen = $derived.by(() => {
+    const code = matchLanguage(locale, Object.keys(sources)) ?? 'en';
+    return code === 'en' ? english : createBundle(code, sources[code] ?? '');
+  });
 
   function text(key: `preview-${string}`): string {
-    return (locale === 'fr' ? resolve(french, key) : undefined) ?? resolve(english, key) ?? key;
+    return resolve(chosen, key) ?? resolve(english, key) ?? key;
   }
 
   let current = $state('first');
@@ -35,9 +42,9 @@
   const tones = ['info', 'success', 'caution', 'critical'] as const;
   const dialogExamples = ['standard', 'wide', 'review'] as const;
   const navItems = $derived([
-    { id: 'first', label: text('preview-nav-first'), icon: monitor },
+    { id: 'first', label: text('preview-nav-first'), icon: 'monitor' as const },
     { id: 'disabled', label: text('preview-nav-disabled'), disabled: true },
-    { id: 'second', label: text('preview-nav-second'), icon: monitor },
+    { id: 'second', label: text('preview-nav-second'), icon: 'monitor' as const },
     { id: 'third', label: text('preview-nav-third') },
   ]);
   const switches = [
@@ -103,13 +110,9 @@
   }
 </script>
 
-{#snippet monitor()}
-  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-    <path d="M3.5 2A2.5 2.5 0 0 0 1 4.5v5A2.5 2.5 0 0 0 3.5 12h4v1.5h-2a.5.5 0 0 0 0 1h5a.5.5 0 0 0 0-1h-2V12h4A2.5 2.5 0 0 0 15 9.5v-5A2.5 2.5 0 0 0 12.5 2h-9ZM2 4.5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 9.5v-5Z" />
-  </svg>
-{/snippet}
+{#snippet monitor()}<Icon name="monitor" />{/snippet}
 
-<main lang={locale}>
+<main {lang}>
   <h1>{text('preview-title')}</h1>
 
   <section>

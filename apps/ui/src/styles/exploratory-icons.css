@@ -1,0 +1,9 @@
+/* Drawings that only exploratory pages and the development harness use. Left out of stable builds
+   by the pt-exploratory-icons-style alias (ADR 0022 §3, ADR 0026 §3). */
+:root {
+  --icon-fan: url("../icons/fan.svg");
+  --icon-curve-graph: url("../icons/curve-graph.svg");
+  --icon-curve-mix: url("../icons/curve-mix.svg");
+  --icon-sensor-mix: url("../icons/sensor-mix.svg");
+  --icon-sensor-average: url("../icons/sensor-average.svg");
+}

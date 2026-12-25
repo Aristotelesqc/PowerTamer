@@ -6,9 +6,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import vm from 'node:vm';
+import { languages } from '../catalogs.mjs';
 import { createPlaywrightAdapter } from './adapter.mjs';
 import { composeRunCode } from './compose.mjs';
 import { createGeometryCore } from './core.mjs';
+import { createLanguages } from './languages.mjs';
 import { createOverlayController } from './overlay.mjs';
 
 const core = createGeometryCore();
@@ -28,8 +30,8 @@ function report(invariants, snapshots, environment = {}) {
   });
 }
 
-test('the core, adapter and overlay import nothing', () => {
-  for (const name of ['core.mjs', 'adapter.mjs', 'overlay.mjs']) {
+test('the factories that run in the browser import nothing', () => {
+  for (const name of ['core.mjs', 'adapter.mjs', 'overlay.mjs', 'languages.mjs', 'language-checks.mjs']) {
     const code = source(name).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.doesNotMatch(code, /^\s*import\b/m, `${name} has a static import`);
     assert.doesNotMatch(code, /\bimport\s*\(/, `${name} has a dynamic import`);
@@ -84,7 +86,7 @@ test('a production build contains no harness, gallery or overlay code', () => {
     assert.ok(emitted.length > 0);
     for (const entry of emitted) {
       const code = readFileSync(join(entry.parentPath, entry.name), 'utf8');
-      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|harness\/Gallery|rr-workbench|--rr-|data-rr-|__renderrail|renderrail\.inspection-context/,
+      assert.doesNotMatch(code, /__ptGeometryOverlay|data-pt-geometry-overlay|ui-geometry-report|preview-harness-|preview-catalogue-|preview-lab-|data-lab-matrix|lab-cell|harness\/Gallery|rr-workbench|--rr-|data-rr-|__renderrail|renderrail\.inspection-context|en-XA|ar-XB|ja-XC/,
         `${entry.name} contains harness code`);
     }
     assert.ok(!emitted.some((entry) => /^harness/.test(entry.name)), 'no harness page is emitted');
@@ -93,14 +95,59 @@ test('a production build contains no harness, gallery or overlay code', () => {
   }
 });
 
-test('every workbench message exists in both preview catalogs', () => {
+test('the RenderRail browser preview builds the development pages under the Pages base (#455)', () => {
+  const out = mkdtempSync(join(tmpdir(), 'pt-site-'));
+  try {
+    execFileSync('pnpm', ['exec', 'vite', 'build', '--mode', 'renderrail', '--outDir', out, '--emptyOutDir'], {
+      cwd: fileURLToPath(new URL('../../', import.meta.url)), stdio: 'pipe', shell: process.platform === 'win32',
+      env: { ...process.env, PT_RENDERRAIL_BASE: '/PowerTamer/', GITHUB_SHA: '0123456789abcdef0123456789abcdef01234567' },
+    });
+    for (const page of ['harness/index.html', 'harness/lab.html', 'harness/primitives.html', 'scripts/fixtures/settings-pages.html']) {
+      const html = readFileSync(join(out, page), 'utf8');
+      assert.match(html, /src="\/PowerTamer\/assets\//, `${page} loads its script under the Pages base`);
+      assert.doesNotMatch(html, /(src|href)="https?:/, `${page} loads nothing from another origin`);
+    }
+    assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /url=harness\//, 'the site root sends visitors to the workbench');
+    assert.ok(readdirSync(out).includes('.nojekyll'), 'GitHub Pages serves the files as built');
+    const scripts = readdirSync(join(out, 'assets')).filter((name) => name.endsWith('.js'))
+      .map((name) => readFileSync(join(out, 'assets', name), 'utf8')).join('\n');
+    assert.match(scripts, /0123456789abcdef0123456789abcdef01234567/, 'the copied context names the commit the site was built from');
+    assert.doesNotMatch(scripts, /__renderrail\/revision/, 'the static site does not ask a dev server for its revision');
+    assert.ok(!readdirSync(out, { recursive: true }).some((name) => String(name).endsWith('.map')), 'no source maps');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the workbench Components page renders like the application page', () => {
+  // The workbench frames harness/primitives.html on every host (#455): it needs the
+  // application page's solid window surface and its text-scale opt-in.
+  const app = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../../harness/primitives.html', import.meta.url), 'utf8');
+  for (const marker of ['data-backdrop="solid"', '<meta name="text-scale" content="scale" />']) {
+    assert.ok(app.includes(marker), `index.html still has ${marker}`);
+    assert.ok(page.includes(marker), `harness/primitives.html has ${marker}`);
+  }
+});
+
+test('the browser preview base must be an absolute folder path', async () => {
+  const { siteBase } = await import('../../harness/site.ts');
+  assert.equal(siteBase({}), '/PowerTamer/');
+  assert.equal(siteBase({ PT_RENDERRAIL_BASE: '/' }), '/');
+  for (const bad of ['PowerTamer/', '/PowerTamer', 'https://example.com/', '/a b/', '//evil/']) {
+    assert.throws(() => siteBase({ PT_RENDERRAIL_BASE: bad }), /PT_RENDERRAIL_BASE/, bad);
+  }
+});
+
+test('every workbench message exists in every preview catalog', () => {
   // The workbench falls back to the key itself when a message is missing, which a
   // reviewer would only notice on screen; check the literal keys it uses instead.
   const gallery = source('../../harness/Gallery.svelte');
   const used = new Set(gallery.match(/preview-harness-[a-z-]*[a-z]/g));
   for (const theme of ['system', 'light', 'dark']) used.add(`preview-harness-theme-${theme}`);
+  for (const { tag } of createLanguages().PSEUDO_LANGUAGES) used.add(`preview-harness-pseudo-${tag.toLowerCase()}`);
   assert.ok(used.size > 20);
-  for (const locale of ['en', 'fr']) {
+  for (const locale of languages) {
     const catalog = readFileSync(new URL(`../../../../locales/${locale}/ui-preview.ftl`, import.meta.url), 'utf8');
     const defined = new Set([...catalog.matchAll(/^(preview-harness-[a-z-]+) = \S/gm)].map(([, key]) => key));
     for (const key of used) assert.ok(defined.has(key), `${locale}: ${key}`);
@@ -229,6 +276,17 @@ test('the report carries the environment, policy and reproduce command', () => {
   assert.doesNotThrow(() => JSON.parse(JSON.stringify(result)));
 });
 
+test('the report names the operating system it was measured on, when known (#457)', () => {
+  const specs = [{ id: 'stable', kind: 'stable-bounds', subject: 's' }];
+  const states = [snap('a', { s: box(0, 0, 1, 1) }), snap('b', { s: box(0, 0, 1, 1) })];
+  const linux = report(specs, states, { runtime: 'browser', platform: 'linux' });
+  assert.equal(linux.environment.platform, 'linux');
+  assert.match(linux.summary[0], /, browser on linux\)$/);
+  const older = report(specs, states, { runtime: 'browser' });
+  assert.equal(older.environment.platform, 'unavailable');
+  assert.match(older.summary[0], /, browser\)$/);
+});
+
 test('malformed measurements and specs are rejected', () => {
   assert.throws(() => core.rect({ x: 0, y: 0, width: Number.NaN, height: 1 }), /finite number/);
   assert.throws(() => core.rect({ x: 0, y: 0, width: -1, height: 1 }), /negative size/);
@@ -318,7 +376,7 @@ test('min-size flags a collapsed control and a too-small hit target', () => {
 
 test('the catalogue lists every kind and specs with unknown parameters are rejected', () => {
   assert.deepEqual(core.CATALOG.map(({ kind }) => kind),
-    ['stable-bounds', 'stable-inset', 'no-overflow', 'contained', 'aligned', 'no-overlap', 'on-grid', 'min-size', 'focus-order']);
+    ['stable-bounds', 'stable-inset', 'no-overflow', 'contained', 'mirrored', 'aligned', 'no-overlap', 'on-grid', 'min-size', 'focus-order']);
   for (const entry of core.CATALOG) assert.ok(entry.description.length > 20, entry.kind);
   const two = [snap('a', { s: box(0, 0, 1, 1) }), snap('b', { s: box(0, 0, 1, 1) })];
   assert.throws(() => core.evaluate({ id: 't', kind: 'stable-bounds', subject: 's', tolerence: 2 }, two),

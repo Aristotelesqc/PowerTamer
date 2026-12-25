@@ -42,13 +42,6 @@
 
   /* SettingsCard.xaml: SettingsCardHeaderIconMargin 2,0,20,0, on top of the header's 16 px gap */
   margin-inline: var(--settings-card-icon-margin-inline-start) calc(var(--space-5) - var(--space-4));
-
-  & > svg {
-    display: block;
-    inline-size: 100%;
-    block-size: 100%;
-    fill: var(--icon-fill);
-  }
 }
 
 .pt-card-v2-copy {

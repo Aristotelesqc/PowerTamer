@@ -2,8 +2,8 @@
   import Button from '../../../components/Button.svelte';
   import NumberInput from '../../../components/NumberInput.svelte';
   import Select from '../../../components/Select.svelte';
-  import { formatNumber, t } from '../../../i18n.svelte';
-  import CoolingIcons from './CoolingIcons.svelte';
+  import { formatList, formatNumber, t } from '../../../i18n.svelte';
+  import Icon from '../../../components/Icon.svelte';
   import {
     buildCurveSvgPath,
     clamp,
@@ -214,11 +214,11 @@
 <div class="editor">
   <header class="editor-head">
     <div class="editor-title-group">
-      <span class="editor-icon" aria-hidden="true"><CoolingIcons name="curve-graph" /></span>
+      <span class="editor-icon" aria-hidden="true"><Icon name="curve-graph" /></span>
       <h2 class="editor-title" id={headingId} tabindex="-1">{t('cooling-editor-title')}</h2>
     </div>
     <Button variant="subtle" aria-label={t('cooling-editor-close')} onclick={onClose}>
-      <span class="close-icon" aria-hidden="true"><CoolingIcons name="close" /></span>
+      <span class="close-icon" aria-hidden="true"><Icon name="dismiss" /></span>
     </Button>
   </header>
 
@@ -260,7 +260,7 @@
 
     <p class="bound-note">
       {#if boundControlNames.length > 0}
-        {t('cooling-editor-bound', { controls: boundControlNames.join(', ') })}
+        {t('cooling-editor-bound', { controls: formatList(boundControlNames) })}
       {:else}
         {t('cooling-editor-unbound')}
       {/if}
@@ -494,6 +494,9 @@
 
   .plot-svg {
     display: block;
+
+    /* Its text is placed for a plot that starts on the left, whatever the language. */
+    direction: ltr;
     inline-size: 100%;
     max-block-size: var(--cooling-plot-max-block-size);
     touch-action: none;

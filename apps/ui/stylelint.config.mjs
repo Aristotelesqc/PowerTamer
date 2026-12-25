@@ -37,7 +37,7 @@ const oklchMix = '/color-mix\\(\\s*in\\s+oklch/i';
 export default {
   extends: ['stylelint-config-standard', 'stylelint-config-html/svelte'],
   plugins: ['stylelint-declaration-strict-value'],
-  referenceFiles: ['src/styles/tokens.css', 'src/styles/properties.css'],
+  referenceFiles: ['src/styles/tokens.css', 'src/styles/properties.css', 'src/styles/exploratory-icons.css'],
   rules: {
     'no-unknown-custom-properties': true,
 

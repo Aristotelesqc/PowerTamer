@@ -215,7 +215,7 @@ async (page, {
           const glyphHost = role === 'region'
             ? item.and(main.locator('[data-ui-component="settings-card"]')).locator(':scope > [data-ui-slot="heading"]')
             : item;
-          const glyph = glyphHost.locator('[aria-hidden="true"] > .pt-card-glyph');
+          const glyph = glyphHost.locator('[aria-hidden="true"] > .pt-symbol');
           await visible(glyph);
           equal((await glyph.textContent(options)).codePointAt(0), codepoint);
           equal(await glyph.evaluate((node) => getComputedStyle(node).fontFamily.includes('Segoe Fluent Icons')), true);

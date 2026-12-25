@@ -1,7 +1,8 @@
 # ADR 0024: Tray menu rendered with Windows.UI.Composition
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-11
+- Accepted: 2026-12-17
 - Builds on: [ADR 0003](0003-interface-language.md), [ADR 0006](0006-contracts-protocol-mock.md)
   §3 (tray status and menu data) as partially superseded by
   [ADR 0019](0019-monitor-loss-at-return.md) (tray menu items),

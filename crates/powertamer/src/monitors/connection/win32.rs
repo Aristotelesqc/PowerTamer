@@ -1,19 +1,21 @@
 //! Event-scoped CCD discovery and optional EDID serial corroboration.
 
 use super::{ConnectionQuery, DisplayTarget, EdidSerial};
-use crate::monitors::identity::PhysicalSize;
+use crate::monitors::facts::ColorReading;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     DICS_FLAG_GLOBAL, DIREG_DEV, HDEVINFO, SP_DEVICE_INTERFACE_DATA, SP_DEVINFO_DATA,
     SPINT_REMOVED, SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList,
-    SetupDiGetDeviceInterfaceDetailW, SetupDiOpenDevRegKey, SetupDiOpenDeviceInterfaceW,
+    SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceInterfaceDetailW, SetupDiOpenDevRegKey,
+    SetupDiOpenDeviceInterfaceW,
 };
 use windows_sys::Win32::Devices::Display::{
     DISPLAYCONFIG_ADAPTER_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME,
-    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
-    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo,
     GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
@@ -177,7 +179,7 @@ fn display_target(
                 && !resource_id.is_empty()
                 && query.matches(&resource_id, &adapter_path, target.id)
         })
-        .and_then(|model| read_edid_serial(&target_name.monitorDevicePath, model))
+        .and_then(|model| cached_edid_serial(&target_name.monitorDevicePath, model))
         .unwrap_or_default();
     Ok(DisplayTarget {
         resource_id,
@@ -194,6 +196,82 @@ fn display_target(
         edid_model,
         serial,
     })
+}
+
+/// `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2` (Windows 11 24H2), which `windows-sys` does not have.
+#[repr(C)]
+#[derive(Default)]
+struct AdvancedColorInfo2 {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    flags: u32,
+    color_encoding: i32,
+    bits_per_color_channel: u32,
+    active_color_mode: i32,
+}
+
+const DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2: i32 = 15;
+
+/// Advanced colour state of the active target behind each monitor interface. Same threading rule
+/// as [`query_display_targets`].
+pub fn query_color_states() -> Vec<(String, ColorReading)> {
+    let paths = query_active_paths(
+        active_display_buffer_sizes,
+        read_active_display_paths,
+        || std::thread::sleep(Duration::from_millis(50)),
+    );
+    paths
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|path| Some((monitor_path(path)?, color_state(path)?)))
+        .collect()
+}
+
+fn target_header<T>(path: &DISPLAYCONFIG_PATH_INFO, kind: i32) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
+    DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        r#type: kind,
+        size: size_of::<T>() as u32,
+        adapterId: path.targetInfo.adapterId,
+        id: path.targetInfo.id,
+    }
+}
+
+fn monitor_path(path: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
+    let mut name = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: target_header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(
+            path,
+            DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+        ),
+        ..Default::default()
+    };
+    // SAFETY: The header is the first field of a live packet, with its type and size set.
+    let status = unsafe { DisplayConfigGetDeviceInfo(&raw mut name.header) } as u32;
+    (status == ERROR_SUCCESS)
+        .then(|| wide_string(&name.monitorDevicePath).ok())
+        .flatten()
+        .filter(|path| !path.is_empty())
+}
+
+fn color_state(path: &DISPLAYCONFIG_PATH_INFO) -> Option<ColorReading> {
+    let mut info = AdvancedColorInfo2 {
+        header: target_header::<AdvancedColorInfo2>(path, DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2),
+        ..Default::default()
+    };
+    // SAFETY: As above. An older Windows refuses the type and leaves the packet alone.
+    let status = unsafe { DisplayConfigGetDeviceInfo(&raw mut info.header) } as u32;
+    if status == ERROR_SUCCESS {
+        return ColorReading::from_info_2(info.flags, info.active_color_mode);
+    }
+    let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
+        header: target_header::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(
+            path,
+            DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+        ),
+        ..Default::default()
+    };
+    // SAFETY: As above.
+    let status = unsafe { DisplayConfigGetDeviceInfo(&raw mut info.header) } as u32;
+    // SAFETY: The union's integer view is valid for every bit pattern.
+    (status == ERROR_SUCCESS).then(|| ColorReading::from_info(unsafe { info.Anonymous.value }))
 }
 
 fn wide_string(buffer: &[u16]) -> Result<String, u32> {
@@ -222,45 +300,35 @@ impl Drop for DeviceKey {
     }
 }
 
-fn read_edid_serial(path: &[u16], model: u32) -> Option<EdidSerial> {
-    serial_from_edid(&read_edid(path)?, model)
+/// Cached EDID only corroborates the current CCD identity, so its model must match.
+fn cached_edid_serial(path: &[u16], model: u32) -> Option<EdidSerial> {
+    EdidSerial::from_cached(read_edid(path)?, model)
 }
 
-/// Visible image size of the monitor behind a CCD monitor device path, from its cached EDID.
-pub fn physical_size_mm(resource_id: &str) -> Option<PhysicalSize> {
+/// The EDID Windows cached for the monitor behind a CCD monitor device path, unvalidated.
+pub fn cached_edid(resource_id: &str) -> Option<Vec<u8>> {
     let path: Vec<u16> = resource_id.encode_utf16().chain(Some(0)).collect();
-    size_from_edid(&read_edid(&path)?)
+    read_edid(&path)
 }
 
-/// Prefers the first detailed timing descriptor (millimetres) when it agrees with the basic
-/// block's centimetres; EDIDs sometimes put an aspect ratio or zero in either place.
-fn size_from_edid(edid: &[u8]) -> Option<PhysicalSize> {
-    let block = edid.get(..EDID_BLOCK_SIZE)?;
-    if block[..8] != [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]
-        || block.iter().copied().fold(0u8, u8::wrapping_add) != 0
-    {
-        return None;
-    }
-    let basic = (block[21] != 0 && block[22] != 0).then(|| PhysicalSize {
-        width: u32::from(block[21]) * 10,
-        height: u32::from(block[22]) * 10,
-    });
-    let timing = &block[54..72];
-    let detailed = (timing[0] != 0 || timing[1] != 0)
-        .then(|| PhysicalSize {
-            width: u32::from(timing[12]) | (u32::from(timing[14] & 0xf0) << 4),
-            height: u32::from(timing[13]) | (u32::from(timing[14] & 0x0f) << 8),
-        })
-        .filter(|size| size.width >= 50 && size.height >= 50);
-    let near = |mm: u32, cm10: u32| mm.abs_diff(cm10) * 100 <= cm10 * 15;
-    match (detailed, basic) {
-        (Some(mm), Some(cm)) if near(mm.width, cm.width) && near(mm.height, cm.height) => Some(mm),
-        (_, Some(cm)) => Some(cm),
-        (mm, None) => mm,
-    }
+/// The device instance ID of a monitor interface, as PnP and WMI name the device.
+pub fn device_instance_id(resource_id: &str) -> Option<String> {
+    let path: Vec<u16> = resource_id.encode_utf16().chain(Some(0)).collect();
+    let (set, device) = open_monitor_device(&path)?;
+    // MAX_DEVICE_ID_LEN, with its terminator.
+    let mut id = [0u16; 200];
+    // SAFETY: The device belongs to the live set, and the length is the buffer's.
+    let read = unsafe {
+        SetupDiGetDeviceInstanceIdW(set.0, &device, id.as_mut_ptr(), id.len() as u32, null_mut())
+    };
+    (read != 0)
+        .then(|| wide_string(&id).ok())
+        .flatten()
+        .filter(|id| !id.is_empty())
 }
 
-fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
+/// Opens the present device behind a nul-terminated monitor interface path.
+fn open_monitor_device(path: &[u16]) -> Option<(DeviceInfoSet, SP_DEVINFO_DATA)> {
     // SAFETY: A null class GUID and parent are permitted for a set used to open a known interface.
     let set = unsafe { SetupDiCreateDeviceInfoList(null(), null_mut()) };
     if set == INVALID_HANDLE_VALUE as HDEVINFO {
@@ -271,8 +339,7 @@ fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
         cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
         ..Default::default()
     };
-    // SAFETY: The path came from CCD and wide_string verified its terminator. The set and output
-    // structure are valid.
+    // SAFETY: The caller's path is nul-terminated. The set and output structure are valid.
     let opened = unsafe { SetupDiOpenDeviceInterfaceW(set.0, path.as_ptr(), 0, &mut interface) };
     if opened == 0 || interface.Flags & SPINT_REMOVED != 0 {
         return None;
@@ -297,6 +364,11 @@ fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
     if detail == 0 && unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER {
         return None;
     }
+    Some((set, device))
+}
+
+fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
+    let (set, device) = open_monitor_device(path)?;
     // SAFETY: device describes the monitor associated with the interface in this set.
     let key = unsafe {
         SetupDiOpenDevRegKey(
@@ -332,86 +404,6 @@ fn read_edid(path: &[u16]) -> Option<Vec<u8>> {
     }
     edid.truncate(size as usize);
     Some(edid)
-}
-
-fn serial_from_edid(edid: &[u8], model: u32) -> Option<EdidSerial> {
-    let block = edid.get(..EDID_BLOCK_SIZE)?;
-    if block[..8] != [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]
-        || block.iter().copied().fold(0u8, u8::wrapping_add) != 0
-    {
-        return None;
-    }
-    // Cached EDID only corroborates the current CCD identity. Match its manufacturer bytes
-    // (packed on-wire or driver-exposed byte order) and little-endian product identifier.
-    let manufacturer = (model >> 16) as u16;
-    if ![manufacturer.to_be_bytes(), manufacturer.to_le_bytes()]
-        .iter()
-        .any(|bytes| *bytes == block[8..10])
-        || (model as u16).to_le_bytes() != block[10..12]
-    {
-        return None;
-    }
-    let numeric = u32::from_le_bytes(block[12..16].try_into().ok()?);
-    let text = block[54..126]
-        .as_chunks::<18>()
-        .0
-        .iter()
-        .find(|descriptor| descriptor[..5] == [0, 0, 0, 0xff, 0])
-        .and_then(|descriptor| {
-            let end = descriptor[5..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .unwrap_or(13);
-            let text = descriptor.get(5..5 + end)?;
-            text.iter()
-                .all(|b| b.is_ascii_graphic() || *b == b' ')
-                .then(|| {
-                    // Every byte is ASCII.
-                    String::from_utf8_lossy(text).trim().to_string()
-                })
-        })
-        .filter(|text| !text.is_empty());
-    Some(EdidSerial {
-        numeric: super::serial_number(Some(numeric)),
-        text: super::serial_text(text.as_deref()).map(str::to_string),
-    })
-}
-
-#[test]
-fn physical_size_prefers_detailed_timing_millimetres_that_match_the_basic_block() {
-    let edid = |cm: (u8, u8), mm: (u32, u32), clock: u8| {
-        let mut block = [0u8; EDID_BLOCK_SIZE];
-        block[..8].copy_from_slice(&[0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]);
-        (block[21], block[22]) = cm;
-        block[54] = clock;
-        block[66] = mm.0 as u8;
-        block[67] = mm.1 as u8;
-        block[68] = (((mm.0 >> 8) as u8) << 4) | ((mm.1 >> 8) as u8 & 0x0f);
-        let sum = block[..127].iter().copied().fold(0u8, u8::wrapping_add);
-        block[127] = 0u8.wrapping_sub(sum);
-        block
-    };
-    let size = |width, height| Some(PhysicalSize { width, height });
-    // A 27-inch panel: 60 x 34 cm in the basic block, 597 x 336 mm in the timing.
-    assert_eq!(
-        size_from_edid(&edid((60, 34), (597, 336), 1)),
-        size(597, 336)
-    );
-    // An aspect ratio (16 x 9) in the timing falls back to centimetres.
-    assert_eq!(size_from_edid(&edid((60, 34), (16, 9), 1)), size(600, 340));
-    // A timing that disagrees with the basic block falls back to centimetres.
-    assert_eq!(
-        size_from_edid(&edid((60, 34), (1600, 900), 1)),
-        size(600, 340)
-    );
-    // No basic size (projectors): the timing alone.
-    assert_eq!(size_from_edid(&edid((0, 0), (597, 336), 1)), size(597, 336));
-    // No size anywhere, or no timing descriptor.
-    assert_eq!(size_from_edid(&edid((0, 0), (597, 336), 0)), None);
-    // A bad checksum is rejected.
-    let mut broken = edid((60, 34), (597, 336), 1);
-    broken[127] ^= 1;
-    assert_eq!(size_from_edid(&broken), None);
 }
 
 #[test]
@@ -508,27 +500,4 @@ fn active_path_query_accepts_an_empty_topology_after_resizing() {
 
     assert!(paths.is_empty());
     assert_eq!(queries, 1);
-}
-
-#[test]
-fn edid_serial_corroboration_requires_a_matching_valid_base_block() {
-    let mut block = [0; EDID_BLOCK_SIZE];
-    block[..8].copy_from_slice(&[0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]);
-    block[8..12].copy_from_slice(&[0x12, 0x34, 0x78, 0x56]);
-    block[12..16].copy_from_slice(&0x2345_6789u32.to_le_bytes());
-    block[54..59].copy_from_slice(&[0, 0, 0, 0xff, 0]);
-    block[59..72].copy_from_slice(b"serial-test \n");
-    block[127] = 0u8.wrapping_sub(block[..127].iter().copied().fold(0u8, u8::wrapping_add));
-
-    assert_eq!(
-        serial_from_edid(&block, 0x1234_5678),
-        Some(EdidSerial {
-            numeric: Some(0x2345_6789),
-            text: Some("serial-test".to_string()),
-        }),
-    );
-    assert_eq!(serial_from_edid(&block, 0x1234_5679), None);
-    assert_eq!(serial_from_edid(&block[..127], 0x1234_5678), None);
-    block[127] ^= 1;
-    assert_eq!(serial_from_edid(&block, 0x1234_5678), None);
 }

@@ -40,7 +40,7 @@ fn shutdown_never_writes_while_display_yielded() {
     assert_eq!(h.journal.entries().len(), 1);
 }
 
-struct BlockingJournalFs {
+pub(super) struct BlockingJournalFs {
     inner: FakeJournalFs,
     stall_writes: std::sync::atomic::AtomicBool,
     entered: Mutex<bool>,
@@ -49,7 +49,7 @@ struct BlockingJournalFs {
 }
 
 impl BlockingJournalFs {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             inner: FakeJournalFs::new(),
             stall_writes: std::sync::atomic::AtomicBool::new(false),
@@ -59,18 +59,18 @@ impl BlockingJournalFs {
         }
     }
 
-    fn arm_stall(&self) {
+    pub(super) fn arm_stall(&self) {
         self.stall_writes.store(true, Ordering::SeqCst);
     }
 
-    fn wait_entered(&self) {
+    pub(super) fn wait_entered(&self) {
         let mut g = self.entered.lock().unwrap_or_else(|p| p.into_inner());
         while !*g {
             g = self.cv.wait(g).unwrap_or_else(|p| p.into_inner());
         }
     }
 
-    fn release_all(&self) {
+    pub(super) fn release_all(&self) {
         self.released.store(true, Ordering::SeqCst);
         self.stall_writes.store(false, Ordering::SeqCst);
         self.cv.notify_all();
@@ -91,6 +91,13 @@ impl crate::journal::store::JournalFs for BlockingJournalFs {
         dir: &std::path::Path,
     ) -> std::io::Result<Vec<crate::journal::store::SessionFileEntry>> {
         self.inner.list_session_files(dir)
+    }
+
+    fn list_set_aside_files(
+        &self,
+        dir: &std::path::Path,
+    ) -> std::io::Result<Vec<crate::journal::store::SetAsideFile>> {
+        self.inner.list_set_aside_files(dir)
     }
 
     fn write_atomic_replace(
@@ -611,7 +618,9 @@ fn pr92_quit_restore_with_budget_when_io_lock_stalled_returns_promptly_and_prese
     fs.wait_entered();
 
     let t0 = Instant::now();
-    pool.quit_restore_with_budget(100);
+    let outcome = pool.quit_restore_with_budget(100);
+    assert_eq!(outcome.restoration, crate::quit::Restoration::Incomplete);
+    assert!(outcome.workers_in_flight > 0);
     let elapsed = t0.elapsed();
     assert!(elapsed < Duration::from_millis(500), "elapsed: {elapsed:?}");
 
@@ -688,4 +697,99 @@ fn pr92_wait_all_workers_until_ignores_held_state_and_shutdown_does_zero_blockin
         assert!(t0.elapsed() < Duration::from_millis(100));
     }
     assert_eq!(h2.logger.dropped_lines(), 0);
+}
+
+#[test]
+fn explicit_quit_reports_owned_restore_and_respects_unverified_evidence() {
+    use crate::quit::{Requirement, Restoration};
+    for unverified in [false, true] {
+        let h = make_harness(
+            if unverified {
+                "quit_unverified"
+            } else {
+                "quit_verified"
+            },
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+        );
+        opt_in(&h.pool, MON_A);
+        h.pool.request_off_managed(OffTrigger::DisplayOff);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.journal.entries().len(), 1);
+        if unverified {
+            h.ddc.set_monitor(
+                MON_A,
+                FakeMonitorBehavior {
+                    post_write_readback_override: Some(Err(DdcError::ApiError {
+                        op: "GetVCPFeatureAndVCPFeatureReply",
+                        code: 31,
+                    })),
+                    ..FakeMonitorBehavior::default()
+                },
+            );
+        }
+        let outcome = h.pool.quit_restore().with_ui(true);
+        assert_eq!(outcome.workers_in_flight, 0);
+        assert_eq!(outcome.permits(Requirement::Clean), !unverified);
+        assert_eq!(outcome.unresolved_records, usize::from(unverified));
+        assert_eq!(
+            outcome.restoration,
+            if unverified {
+                Restoration::RestoredUnverified
+            } else {
+                Restoration::Complete
+            }
+        );
+    }
+}
+
+#[test]
+fn explicit_quit_never_reports_an_unreadable_journal_as_empty() {
+    use crate::quit::Restoration;
+    let h = make_harness("quit_empty", &[], QUIRKS_TABLE);
+    assert_eq!(h.pool.quit_restore().restoration, Restoration::NoneOwned);
+    h.journal.mark_degraded();
+    assert_eq!(h.pool.quit_restore().restoration, Restoration::Incomplete);
+}
+
+#[test]
+fn quit_restore_fences_off_writes_keeps_journal_until_commit_and_resumes_on_refusal() {
+    let h = make_harness("quit_fence", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+    opt_in(&h.pool, MON_A);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert!(
+        h.fs.read_raw(&PathBuf::from("journal").join("session-1.json"))
+            .is_some()
+    );
+
+    // Queue a pending Off directly and verify quit_restore_with_budget cancels it and sets quitting.
+    h.pool.quit_restore_with_budget(2_000);
+    assert!(h.journal.entries().is_empty());
+    // Journal file must still exist until commit_quit_cleanup() is called after decide().
+    assert!(
+        h.fs.read_raw(&PathBuf::from("journal").join("session-1.json"))
+            .is_some(),
+        "journal must not be deleted before quit decision commits"
+    );
+
+    // While quitting, new Off requests are fenced out and perform no DDC writes.
+    let writes_before = h.ddc.write_count();
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.write_count(), writes_before);
+
+    // Refusal re-enables Off writes and followups.
+    h.pool.resume_after_quit_refusal();
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert!(h.ddc.write_count() > writes_before);
+
+    // After a committed quit with quiesced workers, commit_quit_cleanup removes the clean file.
+    h.pool.quit_restore_with_budget(2_000);
+    h.pool.commit_quit_cleanup();
+    assert!(
+        h.fs.read_raw(&PathBuf::from("journal").join("session-1.json"))
+            .is_none()
+    );
 }

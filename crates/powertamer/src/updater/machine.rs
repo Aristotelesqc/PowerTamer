@@ -7,6 +7,7 @@
 use serde_json::{Value, json};
 
 use super::manifest::{UpdateError, UpdateMode};
+use super::semver::SemVer;
 
 /// The ADR 0009 §3 update states, as `observed_context.updates.phase` reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,10 +39,7 @@ impl Phase {
 
     /// A step that must finish (or fail) before another check or download may start.
     fn is_busy(self) -> bool {
-        matches!(
-            self,
-            Self::Checking | Self::Downloading | Self::Verifying | Self::Staged
-        )
+        matches!(self, Self::Checking | Self::Downloading | Self::Verifying)
     }
 }
 
@@ -181,7 +179,7 @@ pub(crate) enum CheckOutcome {
 /// Why a check or a download could not start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StartRefused {
-    /// A check, download or verification runs, or a build waits staged: `update_in_progress`.
+    /// A check, download or verification runs: `update_in_progress`.
     InProgress,
     /// Nothing to start from this phase: a service bug, never shown to the user.
     Invalid(InvalidTransition),
@@ -210,6 +208,8 @@ pub(crate) struct InvalidTransition {
 pub(crate) struct UpdaterState {
     phase: Phase,
     target: Option<BuildRef>,
+    // Hidden while checking or replacing it. Only Phase::Staged permits installation.
+    retained: Option<BuildRef>,
     progress: Option<Progress>,
     error: Option<UpdateError>,
     last_checked_at_utc: Option<String>,
@@ -224,6 +224,16 @@ impl UpdaterState {
         }
     }
 
+    /// Restores a re-verified staged build waiting on disk across restart (ADR 0009 §3, ADR 0036 §1).
+    pub(crate) fn restored_staged(target: BuildRef, last_checked_at_utc: Option<String>) -> Self {
+        Self {
+            phase: Phase::Staged,
+            target: Some(target),
+            last_checked_at_utc,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn phase(&self) -> Phase {
         self.phase
     }
@@ -232,15 +242,29 @@ impl UpdaterState {
         self.target.as_ref()
     }
 
+    pub(crate) fn has_retained(&self) -> bool {
+        self.retained.is_some()
+    }
+
+    pub(super) fn pending_channel(&self) -> Option<&str> {
+        self.target
+            .as_ref()
+            .or(self.retained.as_ref())
+            .map(|build| build.channel.as_str())
+    }
+
     pub(crate) fn last_checked_at_utc(&self) -> Option<&str> {
         self.last_checked_at_utc.as_deref()
     }
 
     /// A check, from the user or the background timer. Refused with `update_in_progress` while a
-    /// check, download or verification runs, or while a build waits staged.
+    /// check, download or verification runs. The service must exclude installation under update.lock.
     pub(crate) fn begin_check(&mut self) -> Result<(), StartRefused> {
         if self.phase.is_busy() {
             return Err(StartRefused::InProgress);
+        }
+        if self.phase == Phase::Staged {
+            self.retained = self.target.take();
         }
         self.enter(Phase::Checking);
         Ok(())
@@ -254,7 +278,15 @@ impl UpdaterState {
     ) -> Result<(), InvalidTransition> {
         self.expect(Phase::Checking, "finish_check")?;
         match outcome {
-            CheckOutcome::UpToDate => self.enter(Phase::UpToDate),
+            CheckOutcome::UpToDate => self.restore_or(Phase::UpToDate),
+            CheckOutcome::Available(ref build)
+                if self.retained.as_ref().is_some_and(|old| {
+                    old.channel == build.channel
+                        && SemVer::parse(&build.version) <= SemVer::parse(&old.version)
+                }) =>
+            {
+                self.restore_or(Phase::Staged)
+            }
             CheckOutcome::Available(build) => {
                 self.enter(Phase::Available);
                 self.target = Some(build);
@@ -314,13 +346,15 @@ impl UpdaterState {
     /// The archive's hashes and files[] passed; the build waits staged.
     pub(crate) fn finish_verification(&mut self) -> Result<(), InvalidTransition> {
         self.expect(Phase::Verifying, "finish_verification")?;
+        self.retained = None;
         self.phase = Phase::Staged;
         self.progress = None;
         Ok(())
     }
 
     /// A check, download or verification failed with `error`. Installed binaries and
-    /// `last_checked_at_utc` stay as they were.
+    /// `last_checked_at_utc` stay as they were. A failed check while a build is staged changes
+    /// nothing (ADR 0036 §1).
     pub(crate) fn fail(&mut self, error: UpdateError) -> Result<(), InvalidTransition> {
         if !matches!(
             self.phase,
@@ -328,11 +362,38 @@ impl UpdaterState {
         ) {
             return Err(self.invalid("fail"));
         }
-        self.enter_error(error);
+        if self.phase == Phase::Checking && self.retained.is_some() {
+            self.restore_or(Phase::Staged);
+        } else {
+            self.enter_error(error);
+        }
         Ok(())
     }
 
-    /// Dismisses a result (an error, up to date, or an offered build) and returns to `idle`.
+    /// Records an error that prevented a check or download from entering a busy phase (such as
+    /// concurrent `state.json` drift or transport setup failure). A staged build is never replaced
+    /// by an error; any retained build stays available to `clear()` or the next check.
+    pub(crate) fn record_error(&mut self, error: UpdateError) {
+        if self.phase == Phase::Staged {
+            return;
+        }
+        if self.phase == Phase::Checking && self.retained.is_some() {
+            self.restore_or(Phase::Staged);
+        } else {
+            self.enter_error(error);
+        }
+    }
+
+    fn restore_or(&mut self, otherwise: Phase) {
+        if let Some(staged) = self.retained.take() {
+            self.enter(Phase::Staged);
+            self.target = Some(staged);
+        } else {
+            self.enter(otherwise);
+        }
+    }
+
+    /// Dismisses a result and returns to the previous staged build, or idle (ADR 0036 §1).
     pub(crate) fn clear(&mut self) -> Result<(), InvalidTransition> {
         if !matches!(
             self.phase,
@@ -340,7 +401,7 @@ impl UpdaterState {
         ) {
             return Err(self.invalid("clear"));
         }
-        self.enter(Phase::Idle);
+        self.restore_or(Phase::Idle);
         Ok(())
     }
 
@@ -351,9 +412,11 @@ impl UpdaterState {
         if !matches!(
             self.phase,
             Phase::Available | Phase::Downloading | Phase::Verifying | Phase::Staged
-        ) {
+        ) && !(self.phase == Phase::Error && self.retained.is_some())
+        {
             return Err(self.invalid("discard"));
         }
+        self.retained = None;
         self.enter(Phase::Idle);
         Ok(())
     }
@@ -367,7 +430,8 @@ impl UpdaterState {
     }
 
     /// `observed_context.updates` for this state (`docs/core-pipe-mock.md`). `can_leave_dev` and
-    /// `leave_dev_reason` stay `null` until the ADR 0027 slice.
+    /// `leave_dev_reason` stay `null` until the ADR 0027 slice, and the service sets
+    /// `refusal_code`.
     pub(crate) fn context(
         &self,
         unavailable_reason: Option<&str>,
@@ -386,6 +450,7 @@ impl UpdaterState {
                 "total_bytes": progress.total_bytes,
             })),
             "error_code": self.error.map(UpdateError::code),
+            "refusal_code": null,
             "last_checked_at_utc": self.last_checked_at_utc,
             "blocked_by": blocked_by.iter().map(|gate| gate.as_str()).collect::<Vec<_>>(),
             "can_leave_dev": null,
@@ -399,6 +464,11 @@ impl UpdaterState {
         self.target = None;
         self.progress = None;
         self.error = None;
+    }
+
+    /// Once the replacement marks have been saved, the previous build is no longer eligible.
+    pub(super) fn forget_retained(&mut self) {
+        self.retained = None;
     }
 
     fn enter_error(&mut self, error: UpdateError) {
@@ -550,9 +620,48 @@ mod tests {
         assert_eq!(state.begin_check(), Err(StartRefused::InProgress));
         assert_eq!(state.begin_download(10), Err(StartRefused::InProgress));
 
-        let mut staged = staged();
-        assert_eq!(staged.begin_check(), Err(StartRefused::InProgress));
-        assert_eq!(staged.phase(), Phase::Staged);
+        state.record_progress(10).unwrap();
+        state.finish_download().unwrap();
+        assert_eq!(state.begin_check(), Err(StartRefused::InProgress));
+    }
+
+    #[test]
+    fn rechecking_keeps_the_verified_build_until_replacement_succeeds() {
+        let mut state = staged();
+        let old = state.target().unwrap().clone();
+        for result in [CheckOutcome::UpToDate, CheckOutcome::Available(old.clone())] {
+            state.begin_check().unwrap();
+            state.finish_check(result, NOW.into()).unwrap();
+            assert_eq!(state.phase(), Phase::Staged);
+            assert_eq!(state.target(), Some(&old));
+        }
+        state.begin_check().unwrap();
+        state.fail(UpdateError::NetworkError).unwrap();
+        assert_eq!(state.phase(), Phase::Staged);
+        assert_eq!(state.target(), Some(&old));
+
+        let new = build("0.1.0-dev.10");
+        state.begin_check().unwrap();
+        state
+            .finish_check(CheckOutcome::Available(new.clone()), NOW.into())
+            .unwrap();
+        state.begin_download(10).unwrap();
+        assert_eq!(state.target(), Some(&new));
+        state.record_progress(10).unwrap();
+        state.finish_download().unwrap();
+        assert_eq!(state.target(), Some(&new));
+        let mut failed = state.clone();
+        failed.fail(UpdateError::ArchiveInvalid).unwrap();
+        assert_eq!(failed.phase(), Phase::Error);
+        failed.clear().unwrap();
+        assert_eq!(failed.phase(), Phase::Staged);
+        assert_eq!(failed.target(), Some(&old));
+        state.finish_verification().unwrap();
+        state.begin_check().unwrap();
+        state
+            .finish_check(CheckOutcome::UpToDate, NOW.into())
+            .unwrap();
+        assert_eq!(state.target(), Some(&new));
     }
 
     #[test]
@@ -729,6 +838,7 @@ mod tests {
                 "target": null,
                 "progress": null,
                 "error_code": null,
+                "refusal_code": null,
                 "last_checked_at_utc": null,
                 "blocked_by": ["lease", "journal"],
                 "can_leave_dev": null,

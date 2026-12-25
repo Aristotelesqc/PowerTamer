@@ -14,7 +14,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::gate::{ConfigLock, ConfigLockLease, GateError, win32::Win32ConfigLock};
 use crate::i18n::LocalePreference;
 use crate::journal::store::{AtomicReplaceError, temp_path_for, write_atomic_replace_file_tracked};
-use crate::section_settings::{Overrides, apply_patch};
+use crate::section_settings::{Overrides, apply_patch, known_general_field};
 
 pub(super) type Values = BTreeMap<String, Value>;
 pub(super) const WRITABLE: [Section; 5] = [
@@ -57,6 +57,11 @@ impl std::fmt::Debug for Config {
         f.debug_struct("Config").finish_non_exhaustive()
     }
 }
+
+const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
+
+/// The format of every section file, `lighting.json` and `monitors-view.json` included.
+pub(crate) const SECTION_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +120,13 @@ impl Config {
         )
     }
 
+    pub(crate) fn startup_compatible(&self) -> bool {
+        Section::ACTIVE
+            .into_iter()
+            .filter(|section| *section != Section::Status)
+            .all(|section| self.load_startup(section).is_ok())
+    }
+
     pub(super) fn load_startup(&self, section: Section) -> Result<Values, ()> {
         match section {
             Section::General => self.startup_general().cloned().map_err(|_| ()),
@@ -160,21 +172,39 @@ impl Config {
         if section == Section::KeepAwake {
             return crate::keep_awake::config::load_preference(&path).map(keep_awake_values);
         }
-        let file = match File::open(path) {
+        self.read_document(section).map(|(settings, _)| settings)
+    }
+
+    // Keep the original bytes for merging extensions under the live write lease.
+    fn read_document(&self, section: Section) -> io::Result<(Values, Vec<u8>)> {
+        let file = match File::open(self.path(section)) {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Values::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok((Values::new(), Vec::new()));
+            }
             Err(error) => return Err(error),
         };
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid_settings_config");
-        const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
         let mut bytes = Vec::new();
         file.take(MAX_SETTINGS_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_SETTINGS_BYTES {
             return Err(invalid());
         }
-        let value = decode_payload(&bytes).map_err(|_| invalid())?;
+        let mut value = decode_payload(&bytes).map_err(|_| invalid())?;
+        if section == Section::General {
+            // Only the on-disk General document may contain future fields. Never pass them
+            // to the patch validator, snapshots or the effective configuration.
+            let root = value.as_object_mut().ok_or_else(invalid)?;
+            root.retain(|key, _| matches!(key.as_str(), "schema_version" | "settings"));
+            if let Some(settings) = root.get_mut("settings") {
+                settings
+                    .as_object_mut()
+                    .ok_or_else(invalid)?
+                    .retain(|key, _| known_general_field(key));
+            }
+        }
         let mut document: Document = serde_json::from_value(value).map_err(|_| invalid())?;
-        if document.schema_version != 1 {
+        if document.schema_version != SECTION_SCHEMA_VERSION {
             return Err(invalid());
         }
         if !document.settings.is_empty() {
@@ -196,7 +226,7 @@ impl Config {
             // Read files written before tray visibility was refused without honoring the override.
             document.settings.remove("tray_icon_enabled");
         }
-        Ok(document.settings)
+        Ok((document.settings, bytes))
     }
 
     pub(super) fn lock_live(&self, section: Section) -> io::Result<Box<dyn ConfigLockLease>> {
@@ -225,11 +255,18 @@ impl Config {
             let preference = settings.get("enabled").and_then(Value::as_bool);
             return crate::keep_awake::config::save_preference(&path, preference, before_replace);
         }
-        let bytes = serde_json::to_vec(&Document {
-            schema_version: 1,
-            settings,
-        })
-        .map_err(|error| AtomicReplaceError::BeforeReplace(error.into()))?;
+        let bytes = if section == Section::General {
+            let (_, source) = self
+                .read_document(section)
+                .map_err(AtomicReplaceError::BeforeReplace)?;
+            encode_general(&source, settings).map_err(AtomicReplaceError::BeforeReplace)?
+        } else {
+            serde_json::to_vec(&Document {
+                schema_version: SECTION_SCHEMA_VERSION,
+                settings,
+            })
+            .map_err(|error| AtomicReplaceError::BeforeReplace(error.into()))?
+        };
         write_atomic_replace_file_tracked(&path, &temp_path_for(&path), &bytes, before_replace)
     }
 
@@ -269,9 +306,143 @@ impl Config {
     }
 }
 
+// An older build must preserve the exact JSON of values it cannot interpret, including
+// numbers that would lose precision on a round trip through serde_json::Value.
+fn encode_general(source: &[u8], settings: Values) -> io::Result<Vec<u8>> {
+    use serde_json::value::{RawValue, to_raw_value};
+    type Members = BTreeMap<String, Box<RawValue>>;
+    let mut root: Members = if source.is_empty() {
+        BTreeMap::from([(
+            "schema_version".into(),
+            to_raw_value(&SECTION_SCHEMA_VERSION)?,
+        )])
+    } else {
+        serde_json::from_slice(source)?
+    };
+    let mut merged: Members = match root.remove("settings") {
+        Some(raw) => serde_json::from_str(raw.get())?,
+        None => Members::new(),
+    };
+    merged.retain(|key, _| !known_general_field(key));
+    for (key, value) in settings {
+        merged.insert(key, to_raw_value(&value)?);
+    }
+    root.insert("settings".into(), to_raw_value(&merged)?);
+    let bytes = serde_json::to_vec(&root)?;
+    if bytes.len() as u64 > MAX_SETTINGS_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "settings_too_large",
+        ));
+    }
+    Ok(bytes)
+}
+
 fn keep_awake_values(preference: Option<bool>) -> Values {
     preference
         .into_iter()
         .map(|enabled| ("enabled".into(), json!(enabled)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestLease;
+    impl ConfigLockLease for TestLease {}
+
+    struct GeneralFile(Config);
+
+    impl GeneralFile {
+        fn new(contents: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "powertamer-general-{}",
+                crate::pipe::windows_pipe::new_instance_id().unwrap()
+            ));
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("general.json"), contents).unwrap();
+            Self(Config::new(dir, Arc::new(TestLease)))
+        }
+    }
+
+    impl Drop for GeneralFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0.path(Section::General));
+            let _ = std::fs::remove_dir(&self.0.dir);
+        }
+    }
+
+    #[test]
+    fn general_extensions_survive_edit_and_reset_without_becoming_settings() {
+        let extra = r#"{"large":1234567890123456789012345,"flags":[true,null]}"#;
+        let file = GeneralFile::new(&format!(
+            r#"{{"schema_version":1,"later":{extra},"settings":{{"future":{extra},"theme":"light","tray_icon_enabled":false}}}}"#
+        ));
+        let config = &file.0;
+        let general = Section::General;
+        assert_eq!(
+            config.load_startup(general).unwrap(),
+            Values::from([("theme".into(), json!("light"))])
+        );
+        let _lease = config.lock_live(general).unwrap();
+        for next in [
+            Values::from([("theme".into(), json!("dark"))]),
+            Values::new(),
+        ] {
+            let before = config.load(general).unwrap();
+            assert!(matches!(
+                config.save_verified(general, &before, next.clone(), || Ok(())),
+                Ok(None)
+            ));
+            assert_eq!(config.load(general).unwrap(), next);
+            let written = std::fs::read_to_string(config.path(general)).unwrap();
+            assert!(written.contains(&format!(r#""future":{extra}"#)));
+            assert!(written.contains(&format!(r#""later":{extra}"#)));
+            assert!(!written.contains("tray_icon_enabled"));
+        }
+    }
+
+    #[test]
+    fn general_extensions_cannot_be_patched_or_force_an_unreadable_save() {
+        let settings = BTreeMap::from([("future".into(), Patch::Override { value: json!(true) })]);
+        assert!(apply_patch(Section::General, settings, None, 1, &mut Overrides::new()).is_err());
+        let mut source = r#"{"schema_version":1,"settings":{"future":""}}"#.to_owned();
+        let end = source.len() - 3;
+        source.insert_str(end, &"x".repeat(MAX_SETTINGS_BYTES as usize - source.len()));
+        let file = GeneralFile::new(&source);
+        let config = &file.0;
+        let general = Section::General;
+        let _lease = config.lock_live(general).unwrap();
+        assert!(config.load(general).unwrap().is_empty());
+        let theme = Values::from([("theme".into(), json!("dark"))]);
+        assert!(config.save(general, theme, || Ok(())).is_err());
+        assert_eq!(
+            std::fs::read_to_string(config.path(general)).unwrap(),
+            source
+        );
+    }
+
+    #[test]
+    fn general_extensions_do_not_mask_corruption_or_allow_overwriting_newer_documents() {
+        for invalid in [
+            r#"{"schema_version":2,"settings":{"future":1}}"#,
+            r#"{"schema_version":1,"settings":{"future":true,"theme":"rainbow"}}"#,
+            r#"{"schema_version":1,"settings":{"future":1,"future":2}}"#,
+            r#"{"schema_version":1,"settings":null}"#,
+        ] {
+            let file = GeneralFile::new(invalid);
+            let config = &file.0;
+            assert!(config.load(Section::General).is_err());
+            assert!(
+                config
+                    .save(Section::General, Values::new(), || Ok(()))
+                    .is_err()
+            );
+            assert_eq!(
+                std::fs::read_to_string(config.path(Section::General)).unwrap(),
+                invalid
+            );
+        }
+    }
 }

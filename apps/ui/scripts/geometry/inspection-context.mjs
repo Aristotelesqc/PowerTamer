@@ -46,18 +46,23 @@ export function reproduceCommand({ route, selector, viewport, colorScheme, textS
 
 export function buildInspectionContext({
   view, route, scenario = null, lab = null, locale, previewTheme, textScale,
-  viewport, selector, description, contracts, revision = null,
+  viewport, selector, description, contracts, revision = null, platform = null,
 }) {
   const { component, rect, box, tag, chain = [], scroll = null, colorScheme = null } = description;
   return {
     schema: INSPECTION_CONTEXT_SCHEMA,
     revision: revision ? { commit: revision.commit ?? null, dirty: revision.dirty ?? null } : null,
+    // The operating system of the browser that rendered it: text is not as wide on Linux (#457).
+    platform,
     view,
     route: relativeRoute(route),
     scenario: view === 'app' ? scenario : null,
     // The lab renders what the workbench posts to it, so its component and props are
     // recorded; the inspector command cannot post them, so the lab view has no command.
-    lab: view === 'lab' && lab ? { component: lab.component, props: { ...lab.props } } : null,
+    // In the state matrix, the inspected cell's state and theme are recorded too.
+    lab: view === 'lab' && lab
+      ? { component: lab.component, view: lab.view ?? 'interactive', state: lab.state ?? null, scheme: lab.scheme ?? null, props: { ...lab.props } }
+      : null,
     locale,
     previewTheme,
     // What "system" resolved to in the preview, which the command reproduces.

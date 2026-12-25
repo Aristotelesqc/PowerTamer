@@ -68,14 +68,16 @@ const sampleInput = {
   viewport: { width: 960, height: 800 }, selector: 'main > section:nth-of-type(3) > h2',
   description: sampleDescription,
   contracts: [{ name: 'a', tags: [], anchors: ['settings-card'] }, { name: 'b', tags: ['settings-card'], anchors: ['select'] }],
-  revision: { commit: '0123456789abcdef0123456789abcdef01234567', dirty: false },
+  revision: { commit: '0123456789abcdef0123456789abcdef01234567', dirty: false }, platform: 'linux',
 };
 
 test('the inspection context has the documented, versioned shape', () => {
   const context = buildInspectionContext(sampleInput);
   assert.equal(context.schema, INSPECTION_CONTEXT_SCHEMA);
+  assert.equal(context.platform, 'linux');
+  assert.equal(buildInspectionContext({ ...sampleInput, platform: undefined }).platform, null, 'unknown is null');
   assert.deepEqual(Object.keys(context), [
-    'schema', 'revision', 'view', 'route', 'scenario', 'lab', 'locale', 'previewTheme', 'colorScheme', 'textScale',
+    'schema', 'revision', 'platform', 'view', 'route', 'scenario', 'lab', 'locale', 'previewTheme', 'colorScheme', 'textScale',
     'viewport', 'scroll', 'component', 'element', 'bounds', 'box', 'source', 'command',
   ]);
   assert.deepEqual(Object.keys(context.component), ['id', 'version', 'instance', 'enclosing', 'bounds', 'contracts']);
@@ -89,7 +91,13 @@ test('the inspection context has the documented, versioned shape', () => {
   const lab = buildInspectionContext({ ...sampleInput, view: 'lab', route: '/harness/lab.html?lang=en', lab: { component: 'SettingsCard', props: { version: 'v2' } } });
   assert.equal(lab.command, null);
   assert.equal(lab.scenario, null);
-  assert.deepEqual(lab.lab, { component: 'SettingsCard', props: { version: 'v2' } });
+  assert.deepEqual(lab.lab, { component: 'SettingsCard', view: 'interactive', state: null, scheme: null, props: { version: 'v2' } });
+  const cell = buildInspectionContext({
+    ...sampleInput, view: 'lab', route: '/harness/lab.html?lang=en',
+    lab: { component: 'SettingsCard', view: 'matrix', state: 'v2-disabled', scheme: 'dark', props: { version: 'v2', disabled: true } },
+  });
+  assert.deepEqual(cell.lab, { component: 'SettingsCard', view: 'matrix', state: 'v2-disabled', scheme: 'dark', props: { version: 'v2', disabled: true } });
+  assert.equal(cell.command, null);
   assert.equal(buildInspectionContext({ ...sampleInput, description: { ...sampleDescription, component: null } }).component, null);
 });
 

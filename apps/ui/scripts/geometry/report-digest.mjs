@@ -100,6 +100,13 @@ function indexOf(input, side) {
   return map;
 }
 
+// Where a report was measured: its runtime, and the operating system when the report
+// records one (#457), so a Linux and a Windows run of the same browser stay apart.
+function host(report) {
+  const { runtime, platform } = report.environment;
+  return platform && platform !== 'unavailable' ? `${runtime} on ${platform}` : runtime;
+}
+
 // Pairs the two runs by scenario and invariant. `slack` (CSS px) is how far the
 // worst measured shifts of two runs may differ before they are called different;
 // it defaults to the larger of the two tolerances.
@@ -124,13 +131,13 @@ export function compare(left, right, { slack } = {}) {
       differences.push({
         scenario, invariant, difference: 'status', left: one.result.status, right: two.result.status,
         leftWorst: first, rightWorst: second,
-        leftRuntime: one.report.environment.runtime, rightRuntime: two.report.environment.runtime,
+        leftRuntime: host(one.report), rightRuntime: host(two.report),
       });
     } else if (gap > allowed) {
       differences.push({
         scenario, invariant, difference: 'measurement', left: one.result.status, right: two.result.status,
         leftDelta: first?.delta ?? 0, rightDelta: second?.delta ?? 0, gap: Math.round(gap * 1000) / 1000, allowed,
-        leftRuntime: one.report.environment.runtime, rightRuntime: two.report.environment.runtime,
+        leftRuntime: host(one.report), rightRuntime: host(two.report),
       });
     }
   }

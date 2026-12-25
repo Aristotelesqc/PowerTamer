@@ -7,6 +7,7 @@ use super::machine::{BuildRef, CheckOutcome, UpdaterState};
 use super::manifest::{self, Channel, Manifest, State, UpdateError};
 use super::net::{self, HttpsUrl, NetError, Policy, Transport};
 use super::semver::SemVer;
+use std::time::Duration;
 
 /// A manifest is a few kilobytes; anything near this size is not one of ours.
 pub(crate) const MANIFEST_MAX_BYTES: u64 = 256 * 1024;
@@ -51,11 +52,20 @@ pub(crate) struct CheckInputs<'a> {
     /// The channel's persisted high-water marks.
     pub(crate) state: &'a State,
     pub(crate) stable_base_floor: &'a SemVer,
-    /// The config and journal schema versions this build reads.
-    pub(crate) supported_ceilings: (u32, u32),
+    /// The config and journal schema versions of the data on disk ([`super::schemas::on_disk`]).
+    pub(crate) on_disk_schemas: (u32, u32),
     /// An explicit, user-confirmed `Dev -> Stable` switch (ADR 0025 §3).
     pub(crate) confirmed_channel_switch: bool,
     pub(crate) trusted_keys: &'a [&'a str],
+}
+
+/// A manifest paired with the exact signed JSON bytes and detached Minisign signature that
+/// verified it, so staging and pre-install re-verification keep the authentic proof on disk.
+#[derive(Debug)]
+pub(crate) struct VerifiedManifest {
+    pub(crate) manifest: Manifest,
+    pub(crate) raw_json: Vec<u8>,
+    pub(crate) signature: String,
 }
 
 /// The result of a successful check.
@@ -63,8 +73,16 @@ pub(crate) struct CheckInputs<'a> {
 pub(crate) enum Found {
     UpToDate,
     /// A verified manifest for a newer build. The archive is not fetched yet.
-    Available(Box<Manifest>),
+    Available(Box<VerifiedManifest>),
 }
+
+/// How long to wait before each new attempt when a manifest and its signature do not match. The
+/// `dev` pair is replaced as two separate files, so a check can fall between the two (ADR 0009 §2).
+const PAIR_RETRY_DELAYS: [Duration; 2] = if cfg!(test) {
+    [Duration::ZERO; 2]
+} else {
+    [Duration::from_secs(1), Duration::from_secs(3)]
+};
 
 /// Fetches and verifies the channel's manifest, then decides whether it offers an upgrade.
 pub(crate) fn check(
@@ -76,6 +94,41 @@ pub(crate) fn check(
     if inputs.trusted_keys.is_empty() {
         return Err(UpdateError::SignatureInvalid);
     }
+    let mut delays = PAIR_RETRY_DELAYS.iter();
+    let verified = loop {
+        match fetch_pair(transport, policy, inputs) {
+            Err(UpdateError::SignatureInvalid) => match delays.next() {
+                Some(delay) => std::thread::sleep(*delay),
+                None => return Err(UpdateError::SignatureInvalid),
+            },
+            result => break result?,
+        }
+    };
+    // The archive must come from this repository's releases too, so a signed manifest cannot
+    // point the download anywhere else.
+    if !HttpsUrl::parse(&verified.manifest.archive.url).is_some_and(|url| policy.is_origin(&url)) {
+        return Err(UpdateError::ArchiveInvalid);
+    }
+    let decision = manifest::decide(
+        &verified.manifest,
+        inputs.running,
+        inputs.state,
+        inputs.stable_base_floor,
+        inputs.on_disk_schemas,
+        inputs.confirmed_channel_switch,
+    )?;
+    Ok(match decision {
+        manifest::Decision::UpToDate => Found::UpToDate,
+        manifest::Decision::Available => Found::Available(Box::new(verified)),
+    })
+}
+
+/// Fetches a manifest and its signature, and verifies one against the other.
+fn fetch_pair(
+    transport: &mut dyn Transport,
+    policy: &Policy,
+    inputs: CheckInputs<'_>,
+) -> Result<VerifiedManifest, UpdateError> {
     let (manifest_url, _) = manifest_urls(inputs.channel);
     let (manifest_bytes, resolved) =
         net::fetch(transport, policy, manifest_url, MANIFEST_MAX_BYTES)
@@ -93,22 +146,10 @@ pub(crate) fn check(
         inputs.trusted_keys,
         inputs.channel,
     )?;
-    // The archive must come from this repository's releases too, so a signed manifest cannot
-    // point the download anywhere else.
-    if !HttpsUrl::parse(&manifest.archive.url).is_some_and(|url| policy.is_origin(&url)) {
-        return Err(UpdateError::ArchiveInvalid);
-    }
-    let decision = manifest::decide(
-        &manifest,
-        inputs.running,
-        inputs.state,
-        inputs.stable_base_floor,
-        inputs.supported_ceilings,
-        inputs.confirmed_channel_switch,
-    )?;
-    Ok(match decision {
-        manifest::Decision::UpToDate => Found::UpToDate,
-        manifest::Decision::Available => Found::Available(Box::new(manifest)),
+    Ok(VerifiedManifest {
+        manifest,
+        raw_json: manifest_bytes,
+        signature: signature.to_owned(),
     })
 }
 
@@ -136,12 +177,22 @@ pub(crate) fn build_ref(manifest: &Manifest) -> BuildRef {
 /// Returns the verified manifest when a build is available, for the download step. A check that
 /// cannot start (another step runs) is refused with `update_in_progress` and changes nothing.
 pub(crate) fn run_check(
+    lock: &super::lock::UpdateLock,
     updater: &mut UpdaterState,
     transport: &mut dyn Transport,
     policy: &Policy,
     inputs: CheckInputs<'_>,
     now_utc: impl FnOnce() -> String,
-) -> Result<Option<Box<Manifest>>, UpdateError> {
+) -> Result<Option<Box<VerifiedManifest>>, UpdateError> {
+    // Serialize against the exclusive installer even for a user-initiated check.
+    let _lease = lock.acquire_shared().map_err(|err| err.update_error())?;
+    if updater
+        .pending_channel()
+        .is_some_and(|old| old != channel_name(inputs.channel))
+    {
+        // The service must discard the previous channel's pending build first.
+        return Err(UpdateError::InProgress);
+    }
     updater
         .begin_check()
         .map_err(|refused| refused.update_error().unwrap_or(UpdateError::InProgress))?;
@@ -149,15 +200,16 @@ pub(crate) fn run_check(
         Ok(found) => {
             let (outcome, manifest) = match found {
                 Found::UpToDate => (CheckOutcome::UpToDate, None),
-                Found::Available(manifest) => (
-                    CheckOutcome::Available(build_ref(&manifest)),
-                    Some(manifest),
+                Found::Available(verified) => (
+                    CheckOutcome::Available(build_ref(&verified.manifest)),
+                    Some(verified),
                 ),
             };
             updater
                 .finish_check(outcome, now_utc())
                 .expect("the updater is checking");
-            Ok(manifest)
+            // A manifest newer than the running build may match the already staged one.
+            Ok(manifest.filter(|_| updater.phase() == super::machine::Phase::Available))
         }
         Err(error) => {
             updater.fail(error).expect("the updater is checking");
@@ -167,7 +219,7 @@ pub(crate) fn run_check(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::machine::Phase;
     use super::super::net::RELEASES;
     use super::super::net::tests::Scripted;
@@ -198,6 +250,17 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
 
     const NOW: &str = "2026-12-18T12:00:00Z";
 
+    fn lock() -> super::super::lock::UpdateLock {
+        super::super::lock::UpdateLock::new(Box::new(
+            crate::gate::test_support::FakeConfigLock::new(),
+        ))
+    }
+
+    #[cfg(windows)]
+    pub(in crate::updater) fn signed_fixture() -> (Scripted, &'static str) {
+        (serve(Channel::Stable, STABLE, STABLE_SIG), KEY)
+    }
+
     fn serve(channel: Channel, manifest: &str, signature: &str) -> Scripted {
         let (manifest_url, signature_url) = manifest_urls(channel);
         Scripted::default()
@@ -222,7 +285,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
                 running: &running,
                 state,
                 stable_base_floor: &floor,
-                supported_ceilings: (1, 1),
+                on_disk_schemas: (1, 1),
                 confirmed_channel_switch: false,
                 trusted_keys: keys,
             },
@@ -248,10 +311,12 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
             &State::default(),
             &[KEY],
         );
-        let Ok(Found::Available(manifest)) = found else {
+        let Ok(Found::Available(verified)) = found else {
             panic!("expected an available build, got {found:?}");
         };
-        assert_eq!(manifest.version, "0.3.0");
+        assert_eq!(verified.manifest.version, "0.3.0");
+        assert_eq!(verified.raw_json, STABLE.as_bytes());
+        assert_eq!(verified.signature, STABLE_SIG);
         let mut transport = serve(Channel::Dev, DEV, DEV_SIG);
         assert!(matches!(
             run(
@@ -355,6 +420,64 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         );
     }
 
+    /// Serves the signature of the previous manifest for the first requests, as a check that falls
+    /// between the two uploads of a new `dev` build sees it.
+    struct Replacing {
+        old: Scripted,
+        new: Scripted,
+        old_signatures: usize,
+        requests: usize,
+    }
+
+    impl Transport for Replacing {
+        fn get(
+            &mut self,
+            url: &HttpsUrl,
+            limit: u64,
+            sink: &mut net::Sink<'_>,
+        ) -> Result<net::Reply, NetError> {
+            self.requests += 1;
+            if url.path().ends_with(".minisig") && self.old_signatures > 0 {
+                self.old_signatures -= 1;
+                return self.old.get(url, limit, sink);
+            }
+            self.new.get(url, limit, sink)
+        }
+    }
+
+    #[test]
+    fn a_pair_caught_between_two_uploads_is_fetched_again_a_few_times() {
+        let running = SemVer::parse("0.3.0-dev.6").unwrap();
+        let floor = SemVer::parse("0.1.0").unwrap();
+        let state = State::default();
+        let run = |old_signatures| {
+            let mut transport = Replacing {
+                old: serve(Channel::Dev, DEV, STABLE_SIG),
+                new: serve(Channel::Dev, DEV, DEV_SIG),
+                old_signatures,
+                requests: 0,
+            };
+            let found = check(
+                &mut transport,
+                &RELEASES,
+                CheckInputs {
+                    channel: Channel::Dev,
+                    running: &running,
+                    state: &state,
+                    stable_base_floor: &floor,
+                    on_disk_schemas: (1, 1),
+                    confirmed_channel_switch: false,
+                    trusted_keys: &[KEY],
+                },
+            );
+            (found.map(|_| ()), transport.requests)
+        };
+        assert_eq!(run(0), (Ok(()), 2));
+        assert_eq!(run(2), (Ok(()), 6));
+        // A mismatch that lasts is refused, after a bounded number of attempts.
+        assert_eq!(run(9), (Err(UpdateError::SignatureInvalid), 6));
+    }
+
     #[test]
     fn an_archive_outside_the_repository_releases_is_refused() {
         let mut transport = serve(Channel::Stable, FOREIGN, FOREIGN_SIG);
@@ -449,7 +572,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
             running,
             state,
             stable_base_floor: running,
-            supported_ceilings: (1, 1),
+            on_disk_schemas: (1, 1),
             confirmed_channel_switch: false,
             trusted_keys: keys,
         }
@@ -461,7 +584,8 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         let state = State::default();
         let mut updater = UpdaterState::new(None);
         let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
-        let manifest = run_check(
+        let verified = run_check(
+            &lock(),
             &mut updater,
             &mut transport,
             &RELEASES,
@@ -470,7 +594,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         )
         .unwrap()
         .unwrap();
-        assert_eq!(manifest.version, "0.3.0");
+        assert_eq!(verified.manifest.version, "0.3.0");
         assert_eq!(updater.phase(), Phase::Available);
         assert_eq!(
             updater.target(),
@@ -484,6 +608,61 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
     }
 
     #[test]
+    fn checking_during_install_does_not_touch_the_network_or_state() {
+        let lock = lock();
+        let install = lock.acquire_exclusive().unwrap();
+        let mut state = UpdaterState::default();
+        let running = SemVer::parse("0.2.0").unwrap();
+        let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
+        assert_eq!(
+            run_check(
+                &lock,
+                &mut state,
+                &mut transport,
+                &RELEASES,
+                inputs(&running, &State::default(), &[KEY]),
+                || NOW.into()
+            )
+            .unwrap_err(),
+            UpdateError::InProgress
+        );
+        assert_eq!(state, UpdaterState::default());
+        drop(install);
+        let offer = run_check(
+            &lock,
+            &mut state,
+            &mut transport,
+            &RELEASES,
+            inputs(&running, &State::default(), &[KEY]),
+            || NOW.into(),
+        )
+        .unwrap()
+        .unwrap();
+        state
+            .begin_download(offer.manifest.archive.size_bytes)
+            .unwrap();
+        state
+            .record_progress(offer.manifest.archive.size_bytes)
+            .unwrap();
+        state.finish_download().unwrap();
+        state.finish_verification().unwrap();
+        let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
+        assert!(
+            run_check(
+                &lock,
+                &mut state,
+                &mut transport,
+                &RELEASES,
+                inputs(&running, &State::default(), &[KEY]),
+                || NOW.into()
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(state.phase(), Phase::Staged);
+    }
+
+    #[test]
     fn run_check_reports_failures_and_keeps_the_last_check_time() {
         let running = SemVer::parse("0.2.0").unwrap();
         let state = State::default();
@@ -491,6 +670,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         let mut transport = Scripted::default();
         assert_eq!(
             run_check(
+                &lock(),
                 &mut updater,
                 &mut transport,
                 &RELEASES,
@@ -505,6 +685,51 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
     }
 
     #[test]
+    fn a_failed_check_while_staged_changes_nothing() {
+        let lock = lock();
+        let running = SemVer::parse("0.2.0").unwrap();
+        let state = State::default();
+        let mut updater = UpdaterState::new(Some("2026-12-17T00:00:00Z".into()));
+        let mut transport = serve(Channel::Stable, STABLE, STABLE_SIG);
+        let offer = run_check(
+            &lock,
+            &mut updater,
+            &mut transport,
+            &RELEASES,
+            inputs(&running, &state, &[KEY]),
+            || NOW.into(),
+        )
+        .unwrap()
+        .unwrap();
+        updater
+            .begin_download(offer.manifest.archive.size_bytes)
+            .unwrap();
+        updater
+            .record_progress(offer.manifest.archive.size_bytes)
+            .unwrap();
+        updater.finish_download().unwrap();
+        updater.finish_verification().unwrap();
+        let staged_target = updater.target().unwrap().clone();
+
+        let mut offline = Scripted::default();
+        assert_eq!(
+            run_check(
+                &lock,
+                &mut updater,
+                &mut offline,
+                &RELEASES,
+                inputs(&running, &state, &[KEY]),
+                || "2026-12-19T00:00:00Z".into(),
+            )
+            .unwrap_err(),
+            UpdateError::NetworkError
+        );
+        assert_eq!(updater.phase(), Phase::Staged);
+        assert_eq!(updater.target(), Some(&staged_target));
+        assert_eq!(updater.last_checked_at_utc(), Some(NOW));
+    }
+
+    #[test]
     fn run_check_is_refused_while_a_check_runs() {
         let running = SemVer::parse("0.2.0").unwrap();
         let state = State::default();
@@ -513,6 +738,7 @@ nnXtY6khJeoV03phT49IIYD3ne5JDMb/oOtkWX5muVHQPlQZrIS76bG+1CcdG4yL/zspaUNbsU+sU5gL
         let mut transport = Scripted::default();
         assert_eq!(
             run_check(
+                &lock(),
                 &mut updater,
                 &mut transport,
                 &RELEASES,

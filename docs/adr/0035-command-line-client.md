@@ -49,6 +49,23 @@
   §15), #395 (MCP mode, evaluation); related #347 (second launch opens the settings window), #57
   (updater)
 
+*Amended by [ADR 0038](0038-resident-update-lock-transition.md#3-two-phase-resident-install-transition)
+(2026-12-22) for §5 only: the updater runs the quit routine before it takes the exclusive
+`update.lock`. During an updater-owned stop, a tray Quit, a user `core.quit` or an unclassified
+`WM_CLOSE` before Phase 2 joins it and wins (the install is abandoned and the core exits; a
+`require_clean` request exits only on a clean outcome); a request during Phase 2 is held until the
+supervisor's ACK or recovery; `installer_stop` stays refused with `update_in_progress`.*
+
+*Amended by [ADR 0044](0044-source-install-through-core.md#4-when-the-clean-stop-fails-the-steps-of-decision-5c)
+(2026-12-24): in §3, the internal channel of `powertamer.exe` gains two requests that only a source
+install uses: a read-only check that answers even while a core hangs, and a swap that takes
+`staging.lock`, then `update.lock` exclusively instead of shared, and leads to a core start through
+the supervisor. In §5, the ordered stop also serves `install.ps1 -FromSource` over an installed
+core, with the limits of ADR 0044 §4: unlike the installer, it ends at a live `Remote-stream lease`
+or an open installed mock when the core answers, and never ends a running supervisor. `install_stop`
+(§13) applies to it as to the installer. The updater itself still never uses `WM_CLOSE` or
+termination.*
+
 ## Context
 
 The owner wants a complete, documented command line that can replace most actions of the
@@ -455,6 +472,11 @@ pwrtmr open [<page>]
   core first. An unknown page answers `unknown_section`, exit 11.
 
 ### 8. Command grammar, output and exit codes
+
+*Extended on 2026-12-22 by [ADR 0042](0042-pwrtmr-hardware-and-signals.md#decision): a
+`hardware` command reads `hardware.describe` online only; `watch` takes `--signals`, `--interval`
+and `--per-core` to select telemetry signals, with the reason `no_signal_accepted` (exit 5) and
+`status=unsupported reason=no_telemetry` (exit 13). Every other rule of this section stands.*
 
 ```text
 pwrtmr [global options] <command> [arguments]

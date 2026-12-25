@@ -18,7 +18,15 @@ mod log;
 #[cfg(all(windows, any(powertamer_mock, test)))]
 mod mock;
 #[cfg(all(windows, powertamer_mock))]
+mod mock_gate;
+#[cfg(all(windows, powertamer_mock))]
 mod mock_launcher;
+#[cfg(any(powertamer_mock, test))]
+#[allow(
+    dead_code,
+    reason = "isolated test scenarios until the real core serves telemetry (#397)"
+)]
+mod mock_telemetry;
 #[cfg(all(windows, powertamer_mock))]
 mod mock_tray;
 mod monitors;
@@ -27,6 +35,9 @@ mod paths;
 mod pipe;
 #[cfg(windows)]
 mod platform;
+mod quit;
+#[cfg(windows)]
+mod request;
 #[cfg(windows)]
 mod section_settings;
 #[cfg(windows)]
@@ -48,12 +59,23 @@ use powertamer_contracts::{MockPipeTag, MockProfile};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+/// Internal startup flags passed by the update supervisor (ADR 0009 §3 step 5).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct UpdateStartup {
+    pub(crate) verify_tx_id: Option<String>,
+    pub(crate) ready_handle: Option<usize>,
+    pub(crate) commit_handle: Option<usize>,
+    pub(crate) rolled_back: bool,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum CliAction {
     Run {
         log_dir: Option<PathBuf>,
         journal_dir: Option<PathBuf>,
         config_dir: Option<PathBuf>,
+        background: bool,
+        update: UpdateStartup,
     },
     Version,
     Help,
@@ -133,6 +155,7 @@ enum CliError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RequestedMode {
     Run,
+    RunBackground,
     Version,
     Help,
     #[cfg(powertamer_mock)]
@@ -185,6 +208,10 @@ where
     let mut journal_dir = None;
     let mut config_dir = None;
     let mut wake_at_lock = None;
+    let mut update_verify_tx: Option<String> = None;
+    let mut ready_handle: Option<usize> = None;
+    let mut commit_handle: Option<usize> = None;
+    let mut update_rolled_back = false;
     #[cfg(powertamer_mock)]
     let mut mock_tag = None;
     #[cfg(powertamer_mock)]
@@ -246,6 +273,49 @@ where
             set_mode(&mut mode, RequestedMode::Version)?;
         } else if arg == "--help" {
             set_mode(&mut mode, RequestedMode::Help)?;
+        } else if arg == "--background" {
+            // The resident path is silent on a duplicate launch. Keep this mode
+            // distinct from bare launches so #347 can activate Settings on manual starts only.
+            set_mode(&mut mode, RequestedMode::RunBackground)?;
+        } else if arg == "--update-verify" {
+            let value = iter
+                .next()
+                .ok_or_else(|| CliError::UnknownArg("--update-verify".into()))?;
+            if value.is_empty() || update_verify_tx.is_some() {
+                return Err(CliError::ConflictingActions);
+            }
+            update_verify_tx = Some(value);
+        } else if arg == "--ready-handle" {
+            let value = iter
+                .next()
+                .ok_or_else(|| CliError::UnknownArg("--ready-handle".into()))?;
+            let parsed = value
+                .parse::<usize>()
+                .ok()
+                .filter(|&v| v != 0)
+                .ok_or_else(|| CliError::UnknownArg(format!("--ready-handle={value}")))?;
+            if ready_handle.is_some() {
+                return Err(CliError::ConflictingActions);
+            }
+            ready_handle = Some(parsed);
+        } else if arg == "--commit-handle" {
+            let value = iter
+                .next()
+                .ok_or_else(|| CliError::UnknownArg("--commit-handle".into()))?;
+            let parsed = value
+                .parse::<usize>()
+                .ok()
+                .filter(|&v| v != 0)
+                .ok_or_else(|| CliError::UnknownArg(format!("--commit-handle={value}")))?;
+            if commit_handle.is_some() {
+                return Err(CliError::ConflictingActions);
+            }
+            commit_handle = Some(parsed);
+        } else if arg == "--update-rolled-back" {
+            if update_rolled_back {
+                return Err(CliError::ConflictingActions);
+            }
+            update_rolled_back = true;
         } else if arg == "--list-monitors" {
             set_mode(&mut mode, RequestedMode::ListMonitors)?;
         } else if arg == "--restore-owned" {
@@ -383,6 +453,7 @@ where
         && !matches!(
             chosen,
             RequestedMode::Run
+                | RequestedMode::RunBackground
                 | RequestedMode::ListMonitors
                 | RequestedMode::OptIn(_)
                 | RequestedMode::OptOut(_)
@@ -392,11 +463,45 @@ where
         return Err(CliError::ConflictingActions);
     }
 
+    let verify_flags = (
+        update_verify_tx.is_some(),
+        ready_handle.is_some(),
+        commit_handle.is_some(),
+    );
+    if !matches!(verify_flags, (true, true, true) | (false, false, false))
+        || (ready_handle.is_some() && ready_handle == commit_handle)
+    {
+        return Err(CliError::ConflictingActions);
+    }
+    if (update_verify_tx.is_some() || update_rolled_back)
+        && !matches!(chosen, RequestedMode::Run | RequestedMode::RunBackground)
+    {
+        return Err(CliError::ConflictingActions);
+    }
     match chosen {
         RequestedMode::Run => Ok(CliAction::Run {
             log_dir,
             journal_dir,
             config_dir,
+            background: false,
+            update: UpdateStartup {
+                verify_tx_id: update_verify_tx,
+                ready_handle,
+                commit_handle,
+                rolled_back: update_rolled_back,
+            },
+        }),
+        RequestedMode::RunBackground => Ok(CliAction::Run {
+            log_dir,
+            journal_dir,
+            config_dir,
+            background: true,
+            update: UpdateStartup {
+                verify_tx_id: update_verify_tx,
+                ready_handle,
+                commit_handle,
+                rolled_back: update_rolled_back,
+            },
         }),
         RequestedMode::Version => Ok(CliAction::Version),
         RequestedMode::Help => Ok(CliAction::Help),
@@ -442,6 +547,20 @@ fn set_mode(slot: &mut Option<RequestedMode>, next: RequestedMode) -> Result<(),
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--request")
+    {
+        return request::run();
+    }
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--update-supervisor")
+    {
+        return updater::install::run_supervisor_from_args();
+    }
     #[cfg(all(windows, not(target_env = "msvc")))]
     // SAFETY: No windows have been created. MSVC builds set this through the manifest instead.
     unsafe {
@@ -455,7 +574,9 @@ fn main() -> ExitCode {
             log_dir,
             journal_dir,
             config_dir,
-        }) => run_platform(log_dir, journal_dir, config_dir),
+            background: _,
+            update,
+        }) => run_platform(log_dir, journal_dir, config_dir, update),
         other => {
             attach_parent_console();
             match other {
@@ -607,6 +728,24 @@ fn run_mock(
     let Some(scenarios) = scenarios else {
         return mock_cli_error("invalid_mock_state");
     };
+    // An installed mock runs from the files an update replaces, so it holds the shared lock for
+    // its whole life, taken before anything answers on its pipe (ADR 0028 §4, ADR 0038 §2).
+    let _install_lease = match updater::startup::acquire_installed_shared() {
+        Ok(lease) => lease,
+        Err(updater::lock::LockError::Held) => {
+            cli::write_stderr_line(r#"{"origin":"mock","error_code":"update_in_progress"}"#);
+            return ExitCode::FAILURE;
+        }
+        Err(updater::lock::LockError::Io { code }) => {
+            cli::write_stderr_line(
+                &serde_json::json!({
+                    "origin": "mock", "error_code": "update_lock_failed", "os_code": code,
+                })
+                .to_string(),
+            );
+            return ExitCode::FAILURE;
+        }
+    };
     let result = if tray {
         mock_tray::run(scenarios, tag, profile)
     } else {
@@ -658,8 +797,9 @@ fn run_platform(
     log_dir: Option<PathBuf>,
     journal_dir: Option<PathBuf>,
     config_dir: Option<PathBuf>,
+    update: UpdateStartup,
 ) -> ExitCode {
-    core::run(log_dir, journal_dir, config_dir)
+    core::run(log_dir, journal_dir, config_dir, update)
 }
 
 #[cfg(not(windows))]
@@ -667,6 +807,7 @@ fn run_platform(
     _log_dir: Option<PathBuf>,
     _journal_dir: Option<PathBuf>,
     _config_dir: Option<PathBuf>,
+    _update: UpdateStartup,
 ) -> ExitCode {
     cli::write_stderr_line("powertamer requires Windows");
     ExitCode::from(1)
@@ -993,6 +1134,137 @@ mod tests {
     }
 
     #[test]
+    fn background_only_starts_the_resident() {
+        assert_eq!(
+            parse_args(args(&["powertamer", "--background"])),
+            Ok(CliAction::Run {
+                log_dir: None,
+                journal_dir: None,
+                config_dir: None,
+                background: true,
+                update: UpdateStartup::default(),
+            })
+        );
+        for action in [
+            "--background",
+            "--version",
+            "--uninstall",
+            "--restore-owned",
+        ] {
+            assert_eq!(
+                parse_args(args(&["powertamer", "--background", action])),
+                Err(CliError::ConflictingActions)
+            );
+        }
+        assert!(parse_args(args(&["powertamer", "--background=on"])).is_err());
+    }
+
+    #[test]
+    fn parses_internal_update_startup_flags_and_rejects_conflicts() {
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--background",
+                "--update-verify",
+                "tx-1",
+                "--ready-handle",
+                "42",
+                "--commit-handle",
+                "43"
+            ])),
+            Ok(CliAction::Run {
+                log_dir: None,
+                journal_dir: None,
+                config_dir: None,
+                background: true,
+                update: UpdateStartup {
+                    verify_tx_id: Some("tx-1".into()),
+                    ready_handle: Some(42),
+                    commit_handle: Some(43),
+                    rolled_back: false,
+                },
+            })
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "powertamer",
+                "--background",
+                "--update-rolled-back"
+            ])),
+            Ok(CliAction::Run {
+                log_dir: None,
+                journal_dir: None,
+                config_dir: None,
+                background: true,
+                update: UpdateStartup {
+                    verify_tx_id: None,
+                    ready_handle: None,
+                    commit_handle: None,
+                    rolled_back: true,
+                },
+            })
+        );
+        for incomplete in [
+            vec!["powertamer", "--update-verify", "tx-1"],
+            vec!["powertamer", "--ready-handle", "42"],
+            vec!["powertamer", "--commit-handle", "43"],
+            vec![
+                "powertamer",
+                "--update-verify",
+                "tx-1",
+                "--ready-handle",
+                "42",
+            ],
+            vec![
+                "powertamer",
+                "--update-verify",
+                "tx-1",
+                "--commit-handle",
+                "43",
+            ],
+            vec![
+                "powertamer",
+                "--ready-handle",
+                "42",
+                "--commit-handle",
+                "43",
+            ],
+            vec![
+                "powertamer",
+                "--update-verify",
+                "tx-1",
+                "--ready-handle",
+                "42",
+                "--commit-handle",
+                "42",
+            ],
+            vec![
+                "powertamer",
+                "--update-verify",
+                "tx-1",
+                "--ready-handle",
+                "42",
+                "--commit-handle",
+                "43",
+                "--commit-handle",
+                "44",
+            ],
+        ] {
+            assert_eq!(
+                parse_args(args(&incomplete)),
+                Err(CliError::ConflictingActions),
+                "{incomplete:?}"
+            );
+        }
+        assert_eq!(
+            parse_args(args(&["powertamer", "--version", "--update-rolled-back"])),
+            Err(CliError::ConflictingActions)
+        );
+        assert!(parse_args(args(&["powertamer", "--ready-handle", "0"])).is_err());
+        assert!(parse_args(args(&["powertamer", "--commit-handle", "0"])).is_err());
+    }
+
+    #[test]
     fn parses_default_run() {
         assert_eq!(
             parse_args(args(&["powertamer"])),
@@ -1000,6 +1272,8 @@ mod tests {
                 log_dir: None,
                 journal_dir: None,
                 config_dir: None,
+                background: false,
+                update: UpdateStartup::default(),
             })
         );
     }
@@ -1026,6 +1300,8 @@ mod tests {
                 log_dir: Some(PathBuf::from("logs")),
                 journal_dir: Some(PathBuf::from("journal")),
                 config_dir: Some(PathBuf::from("cfg")),
+                background: false,
+                update: UpdateStartup::default(),
             })
         );
         assert_eq!(
@@ -1034,6 +1310,8 @@ mod tests {
                 log_dir: Some(PathBuf::from("logs")),
                 journal_dir: None,
                 config_dir: None,
+                background: false,
+                update: UpdateStartup::default(),
             })
         );
     }

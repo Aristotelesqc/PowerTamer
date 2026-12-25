@@ -1,0 +1,67 @@
+# The one rule that picks a language, checked in Rust and in TypeScript (#484).
+# These catalogs exist for the cases only. A line gives a Windows list, then the catalog it must get.
+catalogs: en es-419 es-ES fr pt-AO pt-BR pt-PT sr-Cyrl sr-Latn zh-Hans zh-Hant
+
+en-GB = en
+fr = fr
+fr-CA = fr
+FR-Latn-CA = fr
+fr_CA = fr
+
+# A missing script is the likely one for the region.
+zh-CN = zh-Hans
+zh-SG = zh-Hans
+zh = zh-Hans
+zh-TW = zh-Hant
+zh-HK = zh-Hant
+zh-Hant-CN = zh-Hant
+sr = sr-Cyrl
+sr-ME = sr-Latn
+sr-Latn = sr-Latn
+sr-Cyrl-ME = sr-Cyrl
+
+# The exact tag, else the likely region.
+pt-PT = pt-PT
+pt_PT = pt-PT
+pt-BR = pt-BR
+pt = pt-BR
+pt-MZ = pt-BR
+
+# A region of three digits.
+es-419 = es-419
+es-MX = es-ES
+fr-419 = fr
+zh-Hant-419 = zh-Hant
+
+# Extensions do not change the catalog.
+fr-CA-u-hc-h23 = fr
+fr-x-true = fr
+pt-PT-u-hc-h23 = pt-PT
+pt_PT_x_test = pt-PT
+zh-TW-t-en-x-a = zh-Hant
+pt-PT-abcde = pt-BR
+
+# A script without a catalog is not replaced by another one.
+fr-Cyrl = none
+
+# No catalog, or not a language tag.
+de-DE = none
+invalid! = none
+??? = none
+fr-CA! = none
+fr-12 = none
+fr-a = none
+fr-x = none
+fr-u = none
+fr-u-hc-u-nu = none
+fr--CA = none
+fr-u-hc--h23 = none
+fr-CA-FR = none
+fr-abcde-ABCDE = none
+x-fr = none
+
+# The first language of the list that has a catalog.
+de-DE fr-CA en-US = fr
+de-DE en-GB fr-FR = en
+invalid! zh-TW en-US = zh-Hant
+de-DE ja-JP = none

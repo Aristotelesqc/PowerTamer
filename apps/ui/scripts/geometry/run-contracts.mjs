@@ -1,6 +1,9 @@
 // Runs every browser geometry contract in one command (#202):
 //
-//   pnpm --dir apps/ui test:geometry [-- --only <name|tag>]... [--out-dir <dir>] [--url <dev server>]
+//   pnpm --dir apps/ui test:geometry [-- --only <name|tag>]... [--out-dir <dir>] [--url <dev server>] [--site <dir>]
+//
+// --site <dir> serves a built RenderRail browser preview (`pnpm build:renderrail`, #455)
+// with `vite preview` instead of the dev server, and passes `site: true` to each host.
 //
 // It starts the Vite dev server (or uses --url), launches Chrome through
 // playwright-core, composes each host test with the geometry core, adapter and
@@ -11,15 +14,24 @@
 // invariant. Browser results measure geometry only: they are never visual
 // evidence of the Windows app (see apps/ui/README.md).
 //
+// It runs on any system Chrome runs on. The reference is named in harness/hosts.mjs. On another
+// system, a contract tagged as depending on the reference's fonts is ADVISORY (#457) unless its
+// page was drawn with a measured stand-in for them (host-fonts.mjs), and one that checks what
+// only the reference has always is. An advisory result is shown and never decides the exit
+// code, unless the contract threw or its page raised an uncaught error.
+//
 // Chrome: `PT_CHROME=<path>` selects an executable; otherwise the installed Chrome
 // (`channel: 'chrome'`, present on GitHub's runners) is used.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { HOSTS } from '../../harness/hosts.mjs';
+import { createPlaywrightAdapter } from './adapter.mjs';
 import { composeRunCode } from './compose.mjs';
 import { CONTRACTS, selectContracts } from './contracts.mjs';
 import { digest, duplicateKeys, formatDigest } from './report-digest.mjs';
+import { usedFonts } from './used-fonts.mjs';
 
 const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -30,6 +42,7 @@ function parse(argv) {
     if (arg === '--only') args.only.push(argv[++index]);
     else if (arg === '--out-dir') args.outDir = resolve(argv[++index]);
     else if (arg === '--url') args.url = argv[++index];
+    else if (arg === '--site') args.site = resolve(argv[++index]);
     else if (arg === '--list') args.list = true;
     else if (arg !== '--') throw new Error(`Unknown argument: ${arg}`);
   }
@@ -48,7 +61,9 @@ export function settleRun(contract, { result, error, pageErrors = [] }) {
   } else {
     run.status = result?.status ?? result?.selfTest ?? 'fail';
     run.invariants = result?.summary?.length ?? 0;
-    if (run.status !== 'pass') run.summary = (result?.summary ?? []).filter((line) => !line.startsWith('PASS')).slice(0, 20);
+    // A run that passes still shows the defects its host accepts for now, each with its issue.
+    const shown = (result?.summary ?? []).filter((line) => (run.status === 'pass' ? line.startsWith('KNOWN') : !line.startsWith('PASS')));
+    if (run.status !== 'pass' || shown.length) run.summary = shown.slice(0, 20);
     reports = result?.reports ?? [];
   }
   if (pageErrors.length) {
@@ -59,6 +74,24 @@ export function settleRun(contract, { result, error, pageErrors = [] }) {
     }
   }
   return { run, reports: contract.selfTest ? [] : reports };
+}
+
+// Whether a run only advises, on another host than the reference: its contract checks what only
+// the reference has, or depends on the reference's fonts and no stand-in for them drew the page
+// (or the host could not say what did). A contract that threw did not measure the rest, and a page
+// error is a defect on any host: both keep their verdict.
+export function isAdvisory(run, { tags = [] }, platform, hosts = HOSTS) {
+  if (platform === hosts.reference || run.pageErrors || run.error) return false;
+  if (tags.includes(hosts.referenceOnlyTag)) return true;
+  return tags.includes(hosts.advisoryTag) && !Object.values(hosts.fonts).some(({ family }) => run.fonts?.includes(family));
+}
+
+export const succeeded = (runs) => runs.every(({ status, advisory }) => advisory || status === 'pass');
+
+export function runLine({ status, advisory, name, invariants, seconds, fonts }, platform, hosts = HOSTS) {
+  const measured = `${name} (${invariants} checks, ${seconds}s)`;
+  if (!advisory) return `${status === 'pass' ? 'PASS' : 'FAIL'} ${measured}`;
+  return `ADVISORY ${measured}: ${status} on ${platform} with ${fonts?.[0] ?? 'an unknown font'}, judged on ${hosts.reference}`;
 }
 
 // One failing entry when two reports of the run share a scenario and invariant, since
@@ -72,6 +105,17 @@ export function duplicateRun(reports) {
   };
 }
 
+// The built browser preview under its Pages base, as GitHub Pages serves it.
+async function startSite(outDir) {
+  const { preview } = await import('vite');
+  const server = await preview({
+    root: uiRoot, mode: 'renderrail', logLevel: 'error',
+    build: { outDir },
+    preview: { port: 14300, strictPort: false, open: false },
+  });
+  return { url: server.resolvedUrls.local[0], close: () => server.close() };
+}
+
 async function startServer() {
   const { createServer } = await import('vite');
   const server = await createServer({
@@ -82,15 +126,16 @@ async function startServer() {
   return { url: server.resolvedUrls.local[0], close: () => server.close() };
 }
 
-export async function runContracts({ only = [], url, outDir }) {
+export async function runContracts({ only = [], url, outDir, site }) {
   const contracts = selectContracts(CONTRACTS, only);
   const { chromium } = await import('playwright-core');
-  const server = url ? { url, close: async () => {} } : await startServer();
+  const server = url ? { url, close: async () => {} } : site ? await startSite(site) : await startServer();
   const browser = await chromium.launch(process.env.PT_CHROME
     ? { executablePath: process.env.PT_CHROME }
     : { channel: 'chrome' });
   const base = server.url.endsWith('/') ? server.url : `${server.url}/`;
   const browserVersion = browser.version();
+  const platform = createPlaywrightAdapter(null).platformName(process);
   const runs = [];
   const reports = [];
   try {
@@ -107,15 +152,20 @@ export async function runContracts({ only = [], url, outDir }) {
         const source = readFileSync(join(uiRoot, 'scripts', contract.host), 'utf8');
         const code = composeRunCode(source, {
           revision: 'local', command: `pnpm --dir apps/ui test:geometry -- --only ${contract.name}`, artifactDir: outDir, ...contract.options,
+          ...(site ? { site: true } : {}),
         });
         outcome.result = await (0, eval)(`(${code})`)(page);
       } catch (error) {
         outcome.error = error;
       } finally {
+        // After the contract, so on the page it measured and without disturbing it.
+        const fonts = outcome.error ? null : await usedFonts(page);
         const { run, reports: measured } = settleRun(contract, { ...outcome, pageErrors });
         run.seconds = Math.round((Date.now() - started) / 100) / 10;
+        run.fonts = fonts;
+        if (isAdvisory(run, contract, platform)) run.advisory = true;
         runs.push(run);
-        reports.push(...measured);
+        reports.push(...measured.map((report) => ({ ...report, contract: contract.name })));
         await context.close();
       }
     }
@@ -127,8 +177,8 @@ export async function runContracts({ only = [], url, outDir }) {
   if (duplicates) runs.push(duplicates);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'geometry-report.json'), JSON.stringify({ reports }, null, 2));
-  writeFileSync(join(outDir, 'run-summary.json'), JSON.stringify({ schema: 'ui-geometry-run/1', browser: browserVersion, runs }, null, 2));
-  return { runs, reports, browser: browserVersion };
+  writeFileSync(join(outDir, 'run-summary.json'), JSON.stringify({ schema: 'ui-geometry-run/1', browser: browserVersion, platform, runs }, null, 2));
+  return { runs, reports, browser: browserVersion, platform };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
@@ -138,16 +188,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       process.stdout.write(`${name}\t${tags.join(',')}${anchors.length ? `\tanchors: ${anchors.join(',')}` : ''}\n`);
     }
   } else {
-    const { runs, reports, browser } = await runContracts(args);
-    process.stdout.write(`Browser: Chrome ${browser}\n`);
+    const { runs, reports, browser, platform } = await runContracts(args);
+    process.stdout.write(`Browser: Chrome ${browser} on ${platform}${platform === HOSTS.reference ? '' : ` (the reference is ${HOSTS.reference})`}\n`);
     for (const run of runs) {
-      process.stdout.write(`${run.status === 'pass' ? 'PASS' : 'FAIL'} ${run.name} (${run.invariants} checks, ${run.seconds}s)\n`);
+      process.stdout.write(`${runLine(run, platform)}\n`);
       for (const line of run.summary ?? []) process.stdout.write(`  ${line}\n`);
       if (run.error) process.stdout.write(`  error: ${run.error}\n`);
       for (const message of run.pageErrors ?? []) process.stdout.write(`  page error: ${message}\n`);
     }
     if (reports.length) process.stdout.write(`\n${formatDigest(digest({ reports }))}\n`);
     process.stdout.write(`Reports: ${join(args.outDir, 'geometry-report.json')}\n`);
-    process.exitCode = runs.every(({ status }) => status === 'pass') ? 0 : 1;
+    process.exitCode = succeeded(runs) ? 0 : 1;
   }
 }

@@ -37,6 +37,11 @@ write-ahead crash recovery ([ADR 0005](../../docs/adr/0005-mutation-journal.md))
     exhaustion. The log includes the result and error code of each follow-up DDC read. A newer
     intent, session lock, lock deadline, display Off, or shutdown cancels the follow-ups.
     `WM_DISPLAYCHANGE` can resolve a returning monitor or trigger a pending restore.
+  - When another session takes the console (Remote Desktop, another Windows user) or Windows cannot
+    say who holds it: stops all monitor writes and marks owned records `relinquished`. Protection
+    comes back once this session is verified to hold the console again, asked at each console event,
+    on resume and, while the console counts as lost, at lock and unlock. A monitor with a
+    `relinquished` record stays blocked until `--restore-owned` or `--forget`.
   - On `PBT_APMSUSPEND`: cancels queued writes and keeps journal entries on disk; on
     `PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`: reconciles using fresh post-resume WTS and
     display observations.
@@ -117,9 +122,9 @@ running application's behaviour.
 - **Caffeine** reports executable presence with effect `unknown`. Its paused and active
   modes can run under the same name. [Zhorn Software documentation](https://www.zhornsoftware.co.uk/caffeine/index.html)
 
-The reason shown by `powercfg /requests` comes from the embedded English and French Fluent
+The reason shown by `powercfg /requests` comes from the embedded Fluent
 catalogs in [`locales/`](../../locales/). The core looks through the Windows user's UI language
-preferences in order and selects the first supported base language (`fr-CA` uses French).
+preferences in order and selects the first language with a catalog (`fr-CA` uses French).
 It checks the preferences again on `WM_SETTINGCHANGE`. Catalog selection defaults to English,
 and resolution failures fall back to English and then the stable key.
 Workspace tests check syntax, IDs and the reason's argument and attribute signature.
@@ -202,6 +207,8 @@ Autostart is off by default. Enable it from the tray or run `powertamer --autost
 `powertamer --autostart off` removes the task and `powertamer --autostart status` prints `on`,
 `off`, `points_elsewhere`, or `modified`. These commands also work while the core is running.
 Run `on` from the new executable after moving the ZIP contents or to repair a modified task.
+New registrations pass only `--background` to start the resident without activating Settings.
+Checking status leaves older tasks without arguments untouched, including disabled tasks.
 The executable path must be free of `%` because Task Scheduler expands it.
 
 The task lives under `\PowerTamer` in Task Scheduler and includes the current user's SID in its
@@ -247,6 +254,11 @@ up PowerTamer settings or logs. Keep the executable and recovery journal after a
 | `9` | Install or user data path could not be resolved |
 
 If task removal failed, retry `powertamer --autostart off`, then rerun uninstall.
+
+A `journal_set_aside` line means that a [recovery journal could not be read](#mutation-journal), so
+a monitor that PowerTamer turned off may still be off. Check that every monitor is on, and use its
+power button if it is not. Then run `powertamer --forget all` and rerun uninstall. If forget prints
+`set_aside_kept` with a number above 0, sign out the other open Windows sessions and run it again.
 
 ### Main window connection
 
@@ -341,9 +353,20 @@ output to `Out-Host` so the shell waits for the release executable.
   (`verified_complete`), `3` (`restored_unverified`), `4` (`incomplete`), or `5` (`refused`).
   The command and the uninstall recovery flow require the exact monitor identity. If that
   identity is missing, recovery is incomplete and keeps the record even if Windows lists a
-  same-model device.
+  same-model device. A journal set aside, from any session and any earlier run, also makes the
+  recovery incomplete: the output has a line `journal_set_aside count=<n>`, or
+  `journal_set_aside error=list_failed` if they cannot be listed. If the journal folder itself cannot
+  be read, the output is `status=incomplete` with the reason `journal_degraded` or
+  `journal_migration_degraded`.
 - `--forget <record_id|all>`: offline command (requires stopped core and `monitor.lock`) that
-  discards permanently unrecoverable journal records.
+  discards permanently unrecoverable journal records. `all` also deletes the journals set aside for
+  this session, for an unknown one and for those that Windows confirms are gone. It prints how many
+  it deleted (`set_aside_removed`) and how many stay (`set_aside_kept`). For one that stays because
+  another session is open, sign that session out and run `--forget all` again. Exit code `4` means
+  that a step failed, and `reason` names it: opening this session's journal (`journal_degraded`),
+  merging the others (`journal_migration_degraded`), listing or deleting the journals set aside
+  (`set_aside_list_failed`, `set_aside_remove_failed`), or saving (`journal_write_failed`). Repair
+  the access to the journal folder, then try again.
 
 ## Journal and diagnostic log locations
 
@@ -358,8 +381,9 @@ output to `Out-Host` so the shell waits for the release executable.
   path, adapter-relative target ID, output technology, EDID model, and optional serial
   corroboration. Records without this evidence can only be restored by exact identity.
 - Corrupt or unsupported journals are quarantined to `session-<id>.json.corrupt-<utc>` or
-  `.unsupported-v<N>-<utc>` and never blindly replayed; if opening, parsing, quarantining, or
-  updating fails, all DDC writes are blocked (fail closed).
+  `.unsupported-v<N>-<utc>` and never blindly replayed; if opening, quarantining, or updating
+  fails, all DDC writes are blocked (fail closed). A journal that is not valid UTF-8 is corrupt too.
+  Only `--forget all` deletes these files.
 
 ### Diagnostic log
 

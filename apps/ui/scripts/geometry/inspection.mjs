@@ -30,13 +30,18 @@ export function describeInPage({ selector, index, properties }) {
   const clean = (value) => value?.trim().replace(/\s+/g, ' ').slice(0, 120) || null;
   // aria-label, then aria-labelledby, then the content of a control named by its
   // content, then the first heading or legend.
+  const spoken = (node) => {
+    const copy = node.cloneNode(true);
+    for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+    return copy.textContent;
+  };
   const nameOf = (node) => {
     const label = clean(node.getAttribute('aria-label'));
     if (label) return label;
     const ids = node.getAttribute('aria-labelledby')?.split(/\s+/).filter(Boolean) ?? [];
     const labelled = clean(ids.map((id) => document.getElementById(id)?.textContent ?? '').join(' '));
     if (labelled) return labelled;
-    if (node.matches('button, a[href], summary, [role="button"], [role="link"], [role="tab"]')) return clean(node.textContent);
+    if (node.matches('button, a[href], summary, [role="button"], [role="link"], [role="tab"]')) return clean(spoken(node));
     return clean(node.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"], legend')?.textContent);
   };
   let component = null;

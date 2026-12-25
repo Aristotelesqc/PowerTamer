@@ -253,6 +253,20 @@ pub enum Peer<'a> {
     Server { expected_image: &'a Path },
 }
 
+/// Reads the process ID of the peer connected to a named pipe handle.
+pub fn peer_process_id(pipe: &impl AsRawHandle, peer: Peer<'_>) -> io::Result<u32> {
+    let pipe = pipe.as_raw_handle();
+    let mut pid = 0;
+    // SAFETY: The connected pipe handle remains live and `pid` is writable.
+    unsafe {
+        check(match peer {
+            Peer::Client => GetNamedPipeClientProcessId(pipe, &mut pid),
+            Peer::Server { .. } => GetNamedPipeServerProcessId(pipe, &mut pid),
+        })?;
+    }
+    Ok(pid)
+}
+
 /// Check the account and session of a peer on the ordinary PowerTamer pipe.
 ///
 /// The DACL and session check isolate other accounts and sessions. A basename

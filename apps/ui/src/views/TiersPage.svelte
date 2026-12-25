@@ -2,13 +2,14 @@
   import { tick } from 'svelte';
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
+  import Icon from '../components/Icon.svelte';
   import NumberInput from '../components/NumberInput.svelte';
   import RadioGroup from '../components/RadioGroup.svelte';
   import Select from '../components/Select.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
-  import { formatDuration, formatNumber, t } from '../i18n.svelte';
+  import { amount, formatDuration, formatNumber, t } from '../i18n.svelte';
   import { canRebaseFields, type Patch, type PatchNotice, type PatchSetting, type PatchSettings,
     type SectionSnapshot } from '../section-client';
   import { readOnlyReason, reasonKey } from './section-presentation';
@@ -219,7 +220,7 @@
     if (error === 'gap') return t('tiers-patch-gap');
     const pair = DROWSY_PAIRS.find(({ enter, exit }) => enter.field === error.field || exit.field === error.field);
     if (!pair) return t('ui-patch-rejected-message');
-    if (error.kind === 'gap') return t(pair.gapMessage, { metric: t(pair.metric), gap: formatNumber(pair.gap) });
+    if (error.kind === 'gap') return t(pair.gapMessage, { metric: t(pair.metric), gap: amount(pair.gap) });
     const field = error.field === pair.enter.field ? pair.enter : pair.exit;
     return t('tiers-number-range-error', {
       setting: t(field.label), min: formatNumber(field.min), max: formatNumber(field.max),
@@ -348,7 +349,7 @@
 </script>
 
 <SettingsCard title={t('tiers-enabled')} description={enabledDescription || undefined}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE7E8;</span>{/snippet}
+  {#snippet icon()}<Icon name="power" />{/snippet}
   {#snippet children(titleId, descriptionId)}
     <div class="card-control" role="group" aria-labelledby={titleId} aria-busy={busy || undefined}
       data-setting="enabled" tabindex="-1">
@@ -368,7 +369,7 @@
 </SettingsCard>
 
 <SettingsCard title={t('tiers-overview')} variant="stacked">
-  {#snippet icon()}<span class="pt-card-glyph">&#xE946;</span>{/snippet}
+  {#snippet icon()}<Icon name="info-outline" />{/snippet}
   <dl class="tier-overview">
     {#each tierNames as tier (tier)}
       <div>
@@ -382,7 +383,7 @@
 <h2 class="group-heading">{t('tiers-group-away')}</h2>
 <div class="away-card">
   <SettingsCard title={t('tiers-away-idle')} description={t('tiers-away-description')}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE917;</span>{/snippet}
+    {#snippet icon()}<Icon name="clock" />{/snippet}
     {#snippet children(titleId, descriptionId)}
       <div class="card-select away-select" role="group" aria-labelledby={titleId}
         data-setting="away_idle_override_sec" tabindex="-1">
@@ -436,7 +437,7 @@
   <SettingsExpander title={t('tiers-custom-limits')} {summary} note={modifiedNote} statusLine
     reserveStatus={drowsyAvailable ? statusReserve : undefined}
     {expanded} onRequestExpanded={(value) => { expanded = value; }}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
+    {#snippet icon()}<Icon name="settings" />{/snippet}
     <div class="limits-container">
       <div class="limits-layout">
         <div class="duration-row">
@@ -532,7 +533,7 @@
 
 <h2 class="group-heading">{t('tiers-manual-heading')}</h2>
 <SettingsCard title={t('tiers-manual-title')} description={t('tiers-manual-unavailable')}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE769;</span>{/snippet}
+  {#snippet icon()}<Icon name="pause" />{/snippet}
 </SettingsCard>
 
 <style>

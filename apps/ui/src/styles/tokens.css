@@ -17,12 +17,16 @@
 
   /* TextBlock_themeresources.xaml: BaseTextBlockStyle uses XamlAutoFontFamily.
      Windows typography.md supplies line metrics; DESIGN.md selects the CSS optical stacks. */
-  --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-text: "Segoe UI Variable Text", "Segoe UI", var(--font-script), system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", var(--font-script), system-ui, sans-serif;
+  /* The Windows interface font of a script that Segoe UI does not have, set by language below. */
+  --font-script: "Segoe UI";
   /* ADR 0017: system symbol glyphs. */
   --font-symbol: "Segoe Fluent Icons", "Segoe MDL2 Assets";
   /* Monochrome SVGs follow their surrounding text or signal color. */
   --icon-fill: currentcolor;
+  --symbol-size: 100cqmin;
+  --leading-symbol: 1;
   /* CaptionTextBlockStyle and BodyTextBlockStyle: Normal */
   --weight-regular: 400;
   /* BaseTextBlockStyle: SemiBold */
@@ -268,6 +272,8 @@
   --text-tertiary: light-dark(#00000072, #ffffff87);
   /* TextFillColorDisabled */
   --text-disabled: light-dark(#0000005c, #ffffff5d);
+  /* TextFillColorInverse */
+  --text-inverse: light-dark(#fff, #000000e4);
   /* TextOnAccentFillColorPrimary */
   --text-on-accent-primary: light-dark(#fff, #000);
   /* TextOnAccentFillColorDisabled */
@@ -305,6 +311,33 @@
   /* Cooling curve accent fills derived from active Fluent accent. */
   --cooling-accent-tint: color-mix(in srgb, var(--accent-fill-default) 14%, transparent);
   --cooling-accent-glow: color-mix(in srgb, var(--accent-fill-default) 28%, transparent);
+}
+
+/* Without these, Windows picks a font from its own language: Japanese could show Chinese shapes.
+   Segoe UI itself has Latin, Greek, Cyrillic, Arabic, Hebrew, Armenian and Georgian.
+   One :lang() per language: Chrome drops a list inside it. */
+:root:where(:lang(zh)) {
+  --font-script: "Microsoft YaHei UI";
+}
+
+:root:where(:lang(zh-Hant), :lang(zh-TW), :lang(zh-HK), :lang(zh-MO)) {
+  --font-script: "Microsoft JhengHei UI";
+}
+
+:root:where(:lang(ja)) {
+  --font-script: "Yu Gothic UI";
+}
+
+:root:where(:lang(ko)) {
+  --font-script: "Malgun Gothic";
+}
+
+:root:where(:lang(th), :lang(lo), :lang(km)) {
+  --font-script: "Leelawadee UI";
+}
+
+:root:where(:lang(hi), :lang(as), :lang(bn), :lang(gu), :lang(kn), :lang(kok), :lang(ml), :lang(mr), :lang(ne), :lang(or), :lang(pa), :lang(si), :lang(ta), :lang(te)) {
+  --font-script: "Nirmala UI";
 }
 
 :root:where([data-backdrop="solid"]) {
@@ -356,6 +389,7 @@
     --text-secondary: CanvasText;
     --text-tertiary: CanvasText;
     --text-disabled: GrayText;
+    --text-inverse: Canvas;
     --text-on-accent-primary: HighlightText;
     --text-on-accent-disabled: GrayText;
     /* AccentTextFillColorPrimaryBrush → SystemColorWindowTextColor. */

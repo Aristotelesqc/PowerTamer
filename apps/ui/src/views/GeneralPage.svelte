@@ -1,18 +1,20 @@
 <script lang="ts">
+  import Icon from '../components/Icon.svelte';
   import RadioGroup from '../components/RadioGroup.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import AboutSection from './AboutSection.svelte';
   import { t } from '../i18n.svelte';
-  import type { PatchSetting, SectionSnapshot } from '../section-client';
+  import type { PatchSetting, RunAction, SectionSnapshot } from '../section-client';
   import { readOnlyReason, themeOf, themes } from './section-presentation';
   import SettingRow from './SettingRow.svelte';
   import UpdatesSection from './UpdatesSection.svelte';
   import { updatesContext } from './updates-presentation';
 
-  let { snapshot, busy, patch, showAbout = true, showUpdates = true }: {
+  let { snapshot, busy, patch, action, showAbout = true, showUpdates = true }: {
     snapshot: SectionSnapshot;
     busy: boolean;
     patch: PatchSetting;
+    action: RunAction;
     showAbout?: boolean;
     /** The exploratory profile shows its own Updates page instead. */
     showUpdates?: boolean;
@@ -34,7 +36,7 @@
   description={t(snapshot.observed_context.locale_scope === 'all_surfaces'
     ? 'general-language-all-surfaces' : 'general-language-window')}
   field={{ kind: 'language', action: 'general.set_locale' }}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE774;</span>{/snippet}
+  {#snippet icon()}<Icon name="globe" />{/snippet}
 </SettingRow>
 {#if themeSetting}
   <div class="theme" data-setting="theme" tabindex="-1">
@@ -50,28 +52,28 @@
   </div>
 {:else}
   <SettingsCard title={t('general-appearance')} description={t('general-appearance-windows')}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE7F4;</span>{/snippet}
+    {#snippet icon()}<Icon name="monitor" />{/snippet}
   </SettingsCard>
 {/if}
 
 <h2>{t('general-windows-integration')}</h2>
 <SettingsCard title={t('general-startup')} description={t('general-startup-unavailable')}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE7E8;</span>{/snippet}
+  {#snippet icon()}<Icon name="power" />{/snippet}
 </SettingsCard>
 {#if trayAction?.unavailable_reason === 'tray_visibility_unimplemented'}
   <SettingsCard title={t('general-tray-icon')} description={t('ui-reason-tray-visibility-unimplemented')}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE7E7;</span>{/snippet}
+    {#snippet icon()}<Icon name="notification" />{/snippet}
   </SettingsCard>
 {:else if trayAction && typeof snapshot.desired_settings.values.tray_icon_enabled?.value === 'boolean'}
   <SettingRow {snapshot} {busy} {patch} name="tray_icon_enabled" title={t('general-tray-icon')}
     description={t('general-tray-description')} field={{ kind: 'switch', action: 'general.set_tray_enabled' }}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE7E7;</span>{/snippet}
+    {#snippet icon()}<Icon name="notification" />{/snippet}
   </SettingRow>
 {/if}
 
 {#if showUpdates && updates}
 <h2>{t('general-updates')}</h2>
-<UpdatesSection {snapshot} context={updates} {busy} {patch} />
+<UpdatesSection {snapshot} context={updates} {busy} {action} />
 {/if}
 
 {#if showAbout}

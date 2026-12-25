@@ -225,6 +225,24 @@ pub fn run_restore_owned_with(
         return (RestoreOwnedOutcome::Incomplete, lines);
     }
 
+    // A journal that could not be read may name a monitor that is still off. The list includes the
+    // ones that this run has just set aside.
+    let set_aside = match fs.list_set_aside_files(&journal_dir) {
+        Ok(files) => {
+            if !files.is_empty() {
+                lines.push(format!("journal_set_aside count={}", files.len()));
+            }
+            files.len()
+        }
+        Err(err) => {
+            lines.push(format!(
+                "journal_set_aside error=list_failed os_error={}",
+                err.raw_os_error().unwrap_or(-1)
+            ));
+            1
+        }
+    };
+
     let foreign_live_entries =
         count_live_foreign_entries(&*fs, &journal_dir, own_session_id, live_sessions);
 
@@ -240,7 +258,7 @@ pub fn run_restore_owned_with(
 
     let entries = writer.entries();
     let mut unverified_count = 0usize;
-    let mut incomplete_count = foreign_live_entries;
+    let mut incomplete_count = foreign_live_entries + set_aside;
 
     for entry in entries {
         if entry.phase == EntryPhase::RestoreUnverified {
@@ -473,6 +491,9 @@ fn count_live_foreign_entries(
 }
 
 /// Discards unresolved journal records via `--forget` while holding the per-user gate.
+///
+/// [`ForgetTarget::All`] also deletes the journals set aside, for the sessions whose records it can
+/// discard: this one, the unknown one and those that Windows confirms are gone.
 #[cfg(any(windows, test))]
 #[allow(clippy::too_many_arguments)]
 pub fn run_forget_with(
@@ -516,6 +537,37 @@ pub fn run_forget_with(
     }
 
     let _ = migrate_inactive_sessions(&writer, own_session_id, live_sessions, true, logger);
+    if writer.is_degraded() {
+        lines.push("status=failed reason=journal_migration_degraded".to_string());
+        return (4, lines);
+    }
+
+    // Listed before anything is discarded, so that a folder that cannot be listed changes nothing.
+    let mut set_aside = Vec::new();
+    let mut kept = 0usize;
+    if *target == ForgetTarget::All {
+        match writer.fs().list_set_aside_files(writer.journal_dir()) {
+            Ok(files) => {
+                let total = files.len();
+                set_aside = files;
+                set_aside.retain(|file| match file.session_id {
+                    None => true,
+                    Some(id) => {
+                        own_session_id == Some(id)
+                            || live_sessions.is_some_and(|live| !live.contains(&id))
+                    }
+                });
+                kept = total - set_aside.len();
+            }
+            Err(err) => {
+                lines.push(format!(
+                    "status=failed reason=set_aside_list_failed os_error={}",
+                    err.raw_os_error().unwrap_or(-1)
+                ));
+                return (4, lines);
+            }
+        }
+    }
 
     let mut removed = 0usize;
     let res = writer.mutate_batch(
@@ -534,8 +586,27 @@ pub fn run_forget_with(
         lines.push("status=failed reason=journal_write_failed".to_string());
         return (4, lines);
     }
+    let mut set_aside_removed = 0usize;
+    let mut failure = None;
+    for file in &set_aside {
+        match writer.fs().remove_file_if_exists(&file.path) {
+            Ok(()) => set_aside_removed += 1,
+            Err(err) => failure = Some(err.raw_os_error().unwrap_or(-1)),
+        }
+    }
     writer.close_clean(logger);
-    lines.push(format!("status=ok removed={removed}"));
+    let mut counts = format!("removed={removed}");
+    if *target == ForgetTarget::All {
+        kept += set_aside.len() - set_aside_removed;
+        counts += &format!(" set_aside_removed={set_aside_removed} set_aside_kept={kept}");
+    }
+    if let Some(code) = failure {
+        lines.push(format!(
+            "status=failed reason=set_aside_remove_failed os_error={code} {counts}"
+        ));
+        return (4, lines);
+    }
+    lines.push(format!("status=ok {counts}"));
     (0, lines)
 }
 
@@ -1732,6 +1803,335 @@ mod tests {
         let _ = std::fs::remove_dir_all(&log_dir);
     }
 
+    /// An offline command in session 1 with one monitor, over an in-memory journal folder.
+    struct Offline {
+        fs: Arc<FakeJournalFs>,
+        gate: FakeGate,
+        discovery: FakeDiscovery,
+        ddc: FakeDdcBackend,
+        logger: Logger,
+    }
+
+    impl Offline {
+        fn new() -> Self {
+            let ddc = FakeDdcBackend::new();
+            ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+            Self {
+                fs: Arc::new(FakeJournalFs::new()),
+                gate: FakeGate::new(),
+                discovery: FakeDiscovery::new(DiscoverySnapshot {
+                    monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+                    ambiguous: Vec::new(),
+                }),
+                ddc,
+                logger: Logger::open_or_degraded(None),
+            }
+        }
+
+        fn with_file(name: &str, contents: &[u8]) -> Self {
+            let offline = Self::new();
+            offline.seed(name, contents);
+            offline
+        }
+
+        fn seed(&self, name: &str, contents: &[u8]) {
+            self.fs
+                .seed_bytes(&Path::new("journal").join(name), contents);
+        }
+
+        fn has(&self, name: &str) -> bool {
+            self.fs
+                .all_paths()
+                .contains(&Path::new("journal").join(name))
+        }
+
+        fn restore(&self, live: Option<&[u32]>) -> (RestoreOwnedOutcome, Vec<String>) {
+            let live = live.map(|ids| ids.iter().copied().collect::<HashSet<u32>>());
+            run_restore_owned_with(
+                PathBuf::from("journal"),
+                Some(1),
+                Ok(false),
+                auth_ok(),
+                live.as_ref(),
+                &self.gate,
+                self.fs.clone(),
+                &self.discovery,
+                &self.ddc,
+                Arc::new(FakeClock::new(1_709_210_096_789)),
+                &self.logger,
+            )
+        }
+
+        fn forget(&self, target: ForgetTarget, live: Option<&[u32]>) -> (u8, Vec<String>) {
+            let live = live.map(|ids| ids.iter().copied().collect::<HashSet<u32>>());
+            run_forget_with(
+                &target,
+                PathBuf::from("journal"),
+                Some(1),
+                Ok(false),
+                live.as_ref(),
+                &self.gate,
+                self.fs.clone(),
+                Arc::new(FakeClock::new(1_709_210_096_789)),
+                &self.logger,
+            )
+        }
+    }
+
+    const SET_ASIDE_1: &str = "session-1.json.corrupt-20240101T000000Z";
+    const SET_ASIDE_7: &str = "session-7.json.corrupt-20240101T000000Z";
+    const SET_ASIDE_UNKNOWN: &str = "session-unknown.json.corrupt-20240101T000000Z";
+
+    #[test]
+    fn a_journal_set_aside_is_never_verified_until_the_user_discards_it() {
+        const NEWER: &[u8] = br#"{"schema_version":99,"entries":[]}"#;
+        for (name, contents) in [
+            // Set aside by this run.
+            ("session-1.json", b"{broken".as_slice()),
+            ("session-1.json", b"{\xff\xfe"),
+            ("session-1.json", NEWER),
+            ("session-7.json", b"{broken"),
+            ("session-7.json", b"{\xff\xfe"),
+            ("session-7.json", NEWER),
+            ("session-unknown.json", b"{broken"),
+            // Set aside by an earlier run.
+            (SET_ASIDE_1, b"{broken"),
+            ("session-1.json.unsupported-v99-20240101T000000Z", NEWER),
+            (SET_ASIDE_7, b"{broken"),
+            (SET_ASIDE_UNKNOWN, b"{broken"),
+        ] {
+            let offline = Offline::with_file(name, contents);
+            for _ in 0..2 {
+                let (outcome, lines) = offline.restore(Some(&[1]));
+                assert_eq!(outcome, RestoreOwnedOutcome::Incomplete, "{name}");
+                assert_eq!(outcome.exit_code(), 4);
+                assert_eq!(
+                    lines,
+                    [
+                        "journal_set_aside count=1",
+                        "status=incomplete unverified=0 incomplete=1 foreign_live=0",
+                    ],
+                    "{name}"
+                );
+            }
+            // Kept as it was, whatever its name is now.
+            let paths = offline.fs.all_paths();
+            assert_eq!(paths.len(), 1, "{name}");
+            assert_eq!(
+                offline.fs.read_raw(&paths[0]).unwrap(),
+                String::from_utf8_lossy(contents)
+            );
+
+            assert_eq!(
+                offline.forget(ForgetTarget::All, Some(&[1])),
+                (
+                    0,
+                    vec!["status=ok removed=0 set_aside_removed=1 set_aside_kept=0".to_owned()]
+                ),
+                "{name}"
+            );
+            assert!(offline.fs.all_paths().is_empty(), "{name}");
+            let (outcome, _) = offline.restore(Some(&[1]));
+            assert_eq!(outcome, RestoreOwnedOutcome::VerifiedComplete, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_readable_empty_journal_or_none_is_still_verified() {
+        let empty = serialize_journal(&JournalFile {
+            schema_version: 1,
+            entries: Vec::new(),
+        });
+        for offline in [
+            Offline::new(),
+            Offline::with_file("session-1.json", empty.as_bytes()),
+        ] {
+            assert_eq!(
+                offline.restore(Some(&[1])),
+                (
+                    RestoreOwnedOutcome::VerifiedComplete,
+                    vec![
+                        "status=verified_complete unverified=0 incomplete=0 foreign_live=0"
+                            .to_owned()
+                    ]
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn readable_records_are_restored_beside_a_journal_set_aside() {
+        let offline = Offline::with_file(SET_ASIDE_7, b"{broken");
+        let journal = serialize_journal(&JournalFile {
+            schema_version: 1,
+            entries: vec![seed_off_entry("rec-1", MON_A, EntryPhase::Applied)],
+        });
+        offline.seed("session-1.json", journal.as_bytes());
+        offline.ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                vcp_0xd6: 5,
+                ..FakeMonitorBehavior::default()
+            },
+        );
+
+        // Even when the sessions cannot be listed.
+        let (outcome, lines) = offline.restore(None);
+        assert_eq!(outcome, RestoreOwnedOutcome::Incomplete);
+        assert_eq!(lines[0], "journal_set_aside count=1");
+        assert!(lines[1].ends_with("outcome=verified_on"));
+        assert_eq!(offline.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(!offline.has("session-1.json"));
+        assert!(offline.has(SET_ASIDE_7));
+    }
+
+    #[test]
+    fn a_journal_set_aside_is_reported_when_monitors_cannot_be_listed() {
+        let offline = Offline::with_file("session-1.json", b"{broken");
+        offline.discovery.set_enumerate_error(Some(87));
+        let (outcome, lines) = offline.restore(Some(&[1]));
+        assert_eq!(outcome, RestoreOwnedOutcome::Incomplete);
+        assert_eq!(
+            lines,
+            [
+                "journal_set_aside count=1",
+                "status=incomplete reason=discovery_failed error_code=87",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_or_file_that_cannot_be_used_is_never_verified_nor_forgotten() {
+        let failing = |name: &str, fail: fn(&FakeJournalFs)| {
+            let offline = Offline::with_file(name, b"{broken");
+            fail(&offline.fs);
+            offline
+        };
+        for (offline, restore_line, forget_line) in [
+            // The folder itself: listing the other sessions' journals fails first.
+            (
+                failing(SET_ASIDE_1, |fs| fs.set_fail_session_list(true)),
+                "status=incomplete reason=journal_migration_degraded",
+                "status=failed reason=journal_migration_degraded",
+            ),
+            (
+                failing(SET_ASIDE_1, |fs| fs.set_fail_set_aside_list(true)),
+                "journal_set_aside error=list_failed os_error=5",
+                "status=failed reason=set_aside_list_failed os_error=5",
+            ),
+            (
+                failing("session-1.json", |fs| fs.set_fail_quarantine(true)),
+                "status=incomplete reason=journal_degraded",
+                "status=failed reason=journal_degraded",
+            ),
+            (
+                failing("session-1.json", |fs| fs.set_fail_reads(true)),
+                "status=incomplete reason=journal_degraded",
+                "status=failed reason=journal_degraded",
+            ),
+            (
+                failing("session-7.json", |fs| fs.set_fail_quarantine(true)),
+                "status=incomplete reason=journal_migration_degraded",
+                "status=failed reason=journal_migration_degraded",
+            ),
+        ] {
+            let (outcome, lines) = offline.restore(Some(&[1]));
+            assert_eq!(outcome, RestoreOwnedOutcome::Incomplete);
+            assert_eq!(lines[0], restore_line);
+            let (code, lines) = offline.forget(ForgetTarget::All, Some(&[1]));
+            assert_eq!(code, 4);
+            assert_eq!(lines, [forget_line]);
+        }
+    }
+
+    #[test]
+    fn uninstall_is_incomplete_with_a_journal_set_aside() {
+        use crate::autostart::{Failure, Status};
+
+        let offline = Offline::with_file("session-1.json", b"{broken");
+        let restore = || offline.restore(Some(&[1]));
+        let (code, lines) = uninstall_with(restore, || Ok(Status::Off), &[]);
+        assert_eq!(code, 4);
+        assert_eq!(lines[0], "journal_set_aside count=1");
+        let (code, _) = uninstall_with(restore, || Err(Failure::schtasks("delete_task", 5)), &[]);
+        assert_eq!(code, 8);
+        assert_eq!(offline.fs.all_paths().len(), 1);
+    }
+
+    #[test]
+    fn forget_all_discards_only_what_no_other_open_session_may_own() {
+        let journal = serialize_journal(&JournalFile {
+            schema_version: 1,
+            entries: vec![seed_off_entry("rec-1", MON_A, EntryPhase::Applied)],
+        });
+        let similar = "session-1.json.corrupt-20240101T000000Z.bak";
+        for (live, removed, kept, stays) in [
+            (Some([1].as_slice()), 3, 0, false),
+            (Some([1, 7].as_slice()), 2, 1, true),
+            (None, 2, 1, true),
+        ] {
+            let offline = Offline::with_file("session-1.json", journal.as_bytes());
+            for name in [SET_ASIDE_1, SET_ASIDE_7, SET_ASIDE_UNKNOWN, similar] {
+                offline.seed(name, b"{broken");
+            }
+            // One record never takes the files with it.
+            let one = offline.forget(ForgetTarget::RecordId("rec-0".to_owned()), live);
+            assert_eq!(one, (0, vec!["status=ok removed=0".to_owned()]));
+            assert_eq!(offline.fs.all_paths().len(), 5);
+
+            assert_eq!(
+                offline.forget(ForgetTarget::All, live),
+                (
+                    0,
+                    vec![format!(
+                        "status=ok removed=1 set_aside_removed={removed} set_aside_kept={kept}"
+                    )]
+                )
+            );
+            assert!(!offline.has(SET_ASIDE_1));
+            assert!(!offline.has(SET_ASIDE_UNKNOWN));
+            assert_eq!(offline.has(SET_ASIDE_7), stays);
+            assert!(offline.has(similar));
+        }
+    }
+
+    #[test]
+    fn forget_all_fails_when_a_file_set_aside_cannot_be_deleted() {
+        let offline = Offline::with_file(SET_ASIDE_1, b"{broken");
+        offline.fs.set_fail_removals(true);
+        assert_eq!(
+            offline.forget(ForgetTarget::All, Some(&[1])),
+            (
+                4,
+                vec![
+                    "status=failed reason=set_aside_remove_failed os_error=5 removed=0 \
+                     set_aside_removed=0 set_aside_kept=1"
+                        .to_owned()
+                ]
+            )
+        );
+        assert!(offline.has(SET_ASIDE_1));
+    }
+
+    #[test]
+    fn forget_all_leaves_files_set_aside_while_the_core_runs() {
+        let offline = Offline::with_file(SET_ASIDE_1, b"{broken");
+        let (code, lines) = run_forget_with(
+            &ForgetTarget::All,
+            PathBuf::from("journal"),
+            Some(1),
+            Ok(true),
+            None,
+            &offline.gate,
+            offline.fs.clone(),
+            Arc::new(FakeClock::new(1_709_210_096_789)),
+            &offline.logger,
+        );
+        assert_eq!(code, 5);
+        assert_eq!(lines, ["status=refused reason=core_running"]);
+        assert!(offline.has(SET_ASIDE_1));
+    }
+
     #[test]
     fn closed_stdout_pipe_does_not_panic() {
         struct ClosedPipeWriter {
@@ -1826,6 +2226,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// These tests are about lost updates, not about the wait: a slow disk on a CI runner can hold
+    /// the lock for half a second per edit.
+    const LOCK_WAIT_MS: u64 = 60_000;
+
     #[test]
     fn issue17_concurrent_opt_in_edits_to_distinct_monitors_preserve_both_without_lost_updates() {
         use crate::gate::test_support::FakeConfigLock;
@@ -1848,7 +2252,15 @@ mod tests {
         let bar_a = Arc::clone(&barrier);
         let t_a = std::thread::spawn(move || {
             bar_a.wait();
-            update_opt_state_locked(Ok(false), &*lock_a, &path_a, MON_A, true, Some(true), 2_000)
+            update_opt_state_locked(
+                Ok(false),
+                &*lock_a,
+                &path_a,
+                MON_A,
+                true,
+                Some(true),
+                LOCK_WAIT_MS,
+            )
         });
 
         let path_b = Arc::clone(&config_path);
@@ -1863,7 +2275,7 @@ mod tests {
                 MON_B,
                 true,
                 Some(false),
-                2_000,
+                LOCK_WAIT_MS,
             )
         });
 
@@ -1914,13 +2326,21 @@ mod tests {
             let opted_in = idx % 2 == 0;
             handles.push(std::thread::spawn(move || {
                 b.wait();
-                update_opt_state_locked(Ok(false), &*l, &p, MON_A, opted_in, Some(true), 2_000)
+                update_opt_state_locked(
+                    Ok(false),
+                    &*l,
+                    &p,
+                    MON_A,
+                    opted_in,
+                    Some(true),
+                    LOCK_WAIT_MS,
+                )
             }));
         }
 
         for h in handles {
-            let (code, _) = h.join().expect("join editor");
-            assert_eq!(code, 0);
+            let (code, lines) = h.join().expect("join editor");
+            assert_eq!(code, 0, "{lines:?}");
         }
 
         let loaded = MonitorsConfig::load_strict(&config_path).expect("valid serialized json");
