@@ -13,8 +13,8 @@ Get-Content $D\SHA256SUMS.txt | ForEach-Object {
     $hash, $name = $_ -split '\s+', 2
     Check "hash of $name" ((Get-FileHash "$D\$name").Hash -eq $hash)
 }
-$con = "$env:RUNNER_TEMP\con.exe"
-Add-Type -Path con.cs -OutputAssembly $con -OutputType ConsoleApplication
+$con = "$env:RUNNER_TEMP\window.exe"
+Add-Type -Path window.cs -OutputAssembly $con -OutputType ConsoleApplication
 $cmdFile = "$D\essai-double-clic.cmd"
 
 function Get-Runs { @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $_.CommandLine -like '*essai.ps1*' }) }
