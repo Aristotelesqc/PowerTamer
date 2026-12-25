@@ -1,7 +1,8 @@
 //! Single bounded query over redirected standard handles (ADR 0035 §3).
+use crate::section_settings::{actions, section_from_name, unavailable};
 use crate::updater::lock::{LockError, UpdateLease, UpdateLock};
-use powertamer_contracts::{ErrorCode, MAX_FRAME_BYTES, Request, Response, RpcError};
-use serde_json::json;
+use powertamer_contracts::{ActionParams, ErrorCode, MAX_FRAME_BYTES, Request, Response, RpcError};
+use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
     process::ExitCode,
@@ -23,10 +24,55 @@ fn read_input(input: impl Read) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// `section.get` from the files. Asks no core, so a stuck one does not hide its settings.
+fn saved(params: &Value) -> Result<Value, RpcError> {
+    let dir = crate::paths::resolve_config_dir(None)
+        .map_err(|_| RpcError::new(ErrorCode::InternalError))?;
+    crate::pipe::real::saved_section(dir, params)
+}
+
+/// Why an action cannot run here. The ones that only write saved settings will not need a core
+/// (ADR 0035 §3, #343).
+fn refuse_action(
+    params: &Value,
+    running: impl FnOnce() -> Result<bool, u32>,
+) -> Result<Value, RpcError> {
+    let params: ActionParams = serde_json::from_value(params.clone())
+        .map_err(|_| RpcError::new(ErrorCode::InvalidParams))?;
+    let known = actions(section_from_name(&params.section)?, None);
+    if !known
+        .iter()
+        .any(|action| action.action_id == params.action_id)
+    {
+        return Err(unavailable("unknown_action"));
+    }
+    Err(match running() {
+        Ok(true) => unavailable("core_not_answering"),
+        Ok(false) => unavailable("requires_core"),
+        Err(_) => RpcError::new(ErrorCode::InternalError),
+    })
+}
+
+/// The exit code of an error, the same as `pwrtmr` gives it (ADR 0035 §8).
+fn exit_code(error: &RpcError) -> u8 {
+    let reason = error
+        .details
+        .as_ref()
+        .and_then(|details| details["unavailable_reason"].as_str());
+    match (error.error_code, reason) {
+        (ErrorCode::UnknownSection | ErrorCode::InvalidParams, _)
+        | (ErrorCode::ActionUnavailable, Some("unknown_action")) => 11,
+        (ErrorCode::ActionUnavailable, Some("requires_core" | "core_not_answering")) => 10,
+        (ErrorCode::ActionUnavailable, _) => 5,
+        _ => 1,
+    }
+}
+
 fn answer(
     bytes: &[u8],
     build: Option<&str>,
     lease: Result<&UpdateLease, LockError>,
+    saved: impl FnOnce(&Value) -> Result<Value, RpcError>,
     running: impl FnOnce() -> Result<bool, u32>,
 ) -> (u8, Response) {
     let reject = |error| (1, Response::new(None, None, Err(RpcError::new(error))));
@@ -72,19 +118,21 @@ fn answer(
     if build != Some(identity().as_str()) {
         return error(13, ErrorCode::VersionMismatch);
     }
-    if request.method != "core.status" {
-        return error(13, ErrorCode::UnknownMethod);
-    }
-    if request.params != json!({}) {
-        return error(11, ErrorCode::InvalidParams);
-    }
-    match running() {
-        Ok(running) => (
-            0,
-            request.response(Ok(json!({"running":running,"source":"saved"}))),
-        ),
-        Err(_) => error(1, ErrorCode::InternalError),
-    }
+    let result = match request.method.as_str() {
+        "core.status" if request.params != json!({}) => {
+            Err(RpcError::new(ErrorCode::InvalidParams))
+        }
+        "core.status" => running()
+            .map(|running| json!({"running":running,"source":"saved"}))
+            .map_err(|_| RpcError::new(ErrorCode::InternalError)),
+        "section.get" => saved(&request.params),
+        "section.action" => refuse_action(&request.params, running),
+        _ => return error(13, ErrorCode::UnknownMethod),
+    };
+    (
+        result.as_ref().err().map_or(0, exit_code),
+        request.response(result),
+    )
 }
 
 // A manually invoked --request can inherit a pipe that never reaches EOF or
@@ -141,6 +189,7 @@ fn serve() -> Result<u8, u8> {
             &bytes,
             build,
             lease.as_ref().map_err(|err| *err),
+            saved,
             crate::singleton::is_running,
         ),
         Err(12) => (
@@ -186,7 +235,13 @@ mod tests {
             .acquire_shared()
             .unwrap();
         for state in [Ok(true), Ok(false), Err(5)] {
-            let (code, reply) = answer(query().as_bytes(), Some(&identity()), Ok(&lease), || state);
+            let (code, reply) = answer(
+                query().as_bytes(),
+                Some(&identity()),
+                Ok(&lease),
+                |_| panic!("unexpected read"),
+                || state,
+            );
             assert_eq!(reply.id.as_deref(), Some("1"));
             assert_eq!(reply.correlation_id.as_deref(), Some("2"));
             match state {
@@ -203,14 +258,74 @@ mod tests {
     }
 
     #[test]
+    fn reads_saved_settings_without_asking_for_a_core() {
+        let lease = UpdateLock::new(Box::new(FakeConfigLock::new()))
+            .acquire_shared()
+            .unwrap();
+        let get = |params: Value| {
+            let query = json!({"envelope":"request","id":"1","correlation_id":"2","method":"section.get","params":params});
+            let dir = std::env::temp_dir().join("powertamer-no-such-folder");
+            answer(
+                query.to_string().as_bytes(),
+                Some(&identity()),
+                Ok(&lease),
+                |params| crate::pipe::real::saved_section(dir, params),
+                || panic!("unexpected singleton probe"),
+            )
+        };
+        let (code, reply) = get(json!({"section":"keepAwake"}));
+        let result = reply.result.unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(result["source"], "saved");
+        assert_eq!(result["observed_context"], json!({}));
+        assert_eq!(
+            result["desired_settings"]["values"]["enabled"]["value"],
+            false
+        );
+        assert_eq!(result["actions"][0]["unavailable_reason"], "requires_core");
+        assert_eq!(get(json!({"section":"nothing"})).0, 11);
+        assert_eq!(get(json!({})).0, 11);
+    }
+
+    #[test]
+    fn an_action_says_whether_a_core_runs() {
+        let lease = UpdateLock::new(Box::new(FakeConfigLock::new()))
+            .acquire_shared()
+            .unwrap();
+        for (action, running, code, reason) in [
+            ("updates.check_now", false, 10, "requires_core"),
+            ("updates.check_now", true, 10, "core_not_answering"),
+            ("updates.nothing", true, 11, "unknown_action"),
+        ] {
+            let query = json!({"envelope":"request","id":"1","correlation_id":"2","method":"section.action","params":{"section":"general","action_id":action,"params":{}}});
+            let (exit, reply) = answer(
+                query.to_string().as_bytes(),
+                Some(&identity()),
+                Ok(&lease),
+                |_| panic!("unexpected read"),
+                || Ok(running),
+            );
+            assert_eq!(exit, code, "{action}");
+            assert_eq!(
+                reply.error.unwrap().details.unwrap()["unavailable_reason"],
+                reason
+            );
+        }
+    }
+
+    #[test]
     fn refuses_before_observing_on_bad_build_lock_or_request() {
         let lease = UpdateLock::new(Box::new(FakeConfigLock::new()))
             .acquire_shared()
             .unwrap();
         let check = |s: &str, build: &str, lock| {
-            answer(s.as_bytes(), Some(build), lock, || {
-                panic!("unexpected singleton probe")
-            })
+            answer(
+                s.as_bytes(),
+                Some(build),
+                lock,
+                |_| panic!("unexpected read"),
+                || panic!("unexpected singleton probe"),
+            )
             .0
         };
         let id = identity();

@@ -321,14 +321,38 @@ Function ${UN}PtRestart
   ${EndIf}
   ${If} $PtCoreStopped = 1
     StrCpy $PtCoreStopped 0
-    ; As the signed-in user even when the installer is elevated, and without opening a window.
-    ; A build without pwrtmr may not know the option.
     ${If} ${FileExists} "${PT_CLIENT}"
-      nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
+      UserInfo::GetAccountType
+      Pop $PtStartResult
+      ${If} $PtStartResult == "Admin"
+        ; This starts a program as the signed-in user, but in a job that a core cannot leave, so pwrtmr
+        ; would refuse. The core stays in that job (#557).
+        nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
+        Pop $PtStartResult
+      ${Else}
+        nsExec::Exec /TIMEOUT=30000 '"${PT_CLIENT}" start --no-wait'
+        Pop $PtStartResult
+        ${If} $PtStartResult != "0"
+          ; An older one does not know the command, or the program that ran the installer keeps it in such
+          ; a job. Never leave PowerTamer stopped (ADR 0035 section 5), even if this core can end with that
+          ; job (#557). The next one restores the monitors from the journal.
+          Push "pwrtmr did not start the core (result $PtStartResult)"
+          Call ${UN}PtLog
+          ClearErrors
+          Exec '"$INSTDIR\powertamer.exe" --background'
+          StrCpy $PtStartResult 0
+          ${If} ${Errors}
+            ; Windows may have to ask the person first, which only this one can do.
+            nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
+            Pop $PtStartResult
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
     ${Else}
+      ; A build without pwrtmr may not know the option.
       nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" ""
+      Pop $PtStartResult
     ${EndIf}
-    Pop $PtStartResult
     Push "core started again (result $PtStartResult)"
     Call ${UN}PtLog
   ${EndIf}
@@ -708,6 +732,11 @@ FunctionEnd
 
 ; NSIS calls these when the install stops after the hooks, for example during the copy.
 Function .onInstFailed
+  ${If} $PtLock P<> 0
+    ; The checks passed, so a file could not be replaced or its program could not be closed.
+    Push "failed during the copy"
+    Call PtLog
+  ${EndIf}
   Call PtRestart
 FunctionEnd
 Function un.onUninstFailed

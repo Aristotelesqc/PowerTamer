@@ -597,6 +597,93 @@ struct SectionState {
     unavailable: Option<&'static str>,
 }
 
+impl SectionState {
+    fn load(config: Option<&Config>, section: Section) -> Self {
+        let (settings, unavailable) = match section {
+            Section::Status => (Values::new(), Some("read_only_section")),
+            section if WRITABLE.contains(&section) => match config {
+                Some(config) => match config.load_startup(section) {
+                    Ok(settings) => (settings, None),
+                    Err(_) => (Values::new(), Some("config_unreadable")),
+                },
+                None => (Values::new(), Some("config_unavailable")),
+            },
+            _ => (Values::new(), Some("module_unimplemented")),
+        };
+        Self {
+            revision: 1,
+            settings: with_provenance(settings, &Overrides::new(), 1),
+            unavailable,
+        }
+    }
+
+    fn desired(&self, section: Section) -> DesiredSettings {
+        let mut desired = resolve(section, self.revision, &self.settings, self.unavailable);
+        if self.unavailable.is_some() {
+            for setting in desired.values.values_mut() {
+                setting.value = Value::Null;
+            }
+        }
+        desired
+    }
+
+    fn enabled(&self) -> bool {
+        self.settings
+            .get("enabled")
+            .is_some_and(|(value, _)| *value == true)
+    }
+}
+
+/// No tier is active: the engine does not run yet.
+fn tier_control(tiers_enabled: bool) -> TierControl {
+    TierControl {
+        effective_tier: Tier::Unavailable,
+        control_mode: ControlMode::Unavailable,
+        tiers_enabled,
+        passive_yielded: false,
+        cause_code: "tier_engine_unimplemented".into(),
+        manual_override: None,
+        remote_stream_leases: Vec::new(),
+        simulated: false,
+    }
+}
+
+/// `section.get` without the pipe: what the files say, with nothing that only a running core knows
+/// (ADR 0035 §3). A running core replaces its files in one step, so this never reads half of one.
+pub(crate) fn saved_section(config_dir: std::path::PathBuf, params: &Value) -> RpcResult<Value> {
+    struct Unlocked;
+    impl crate::gate::ConfigLockLease for Unlocked {}
+
+    let params: GetParams = parse(params)?;
+    let section = section_from_name(&params.section)?;
+    let config = Config::new(config_dir, Arc::new(Unlocked));
+    let state = SectionState::load(Some(&config), section);
+    let snapshot = SectionSnapshot {
+        section,
+        revision: state.revision,
+        observed_context: Default::default(),
+        capability: Capability {
+            scope: scope(section),
+            write_role: match state.unavailable {
+                Some("module_unimplemented") => WriteRole::Unsupported,
+                _ => WriteRole::ReadOnlyYielding,
+            },
+            unavailable_reason: Some(state.unavailable.unwrap_or("requires_core").to_owned()),
+            owner_hint: None,
+            simulated: false,
+        },
+        effective_tier_and_control: tier_control(
+            SectionState::load(Some(&config), Section::Tiers).enabled(),
+        ),
+        desired_settings: state.desired(section),
+        verified_applied_settings: Vec::new(),
+        actions: actions(section, Some(state.unavailable.unwrap_or("requires_core"))),
+    };
+    let mut value = to_value(snapshot)?;
+    value["source"] = json!("saved");
+    Ok(value)
+}
+
 struct RealStore {
     updater: Option<Service>,
     config: Option<Arc<Config>>,
@@ -621,27 +708,7 @@ impl RealStore {
         let sections = Section::ACTIVE
             .into_iter()
             .chain(Section::RESERVED)
-            .map(|section| {
-                let (settings, unavailable) = match section {
-                    Section::Status => (Values::new(), Some("read_only_section")),
-                    section if WRITABLE.contains(&section) => match &config {
-                        Some(config) => match config.load_startup(section) {
-                            Ok(settings) => (settings, None),
-                            Err(_) => (Values::new(), Some("config_unreadable")),
-                        },
-                        None => (Values::new(), Some("config_unavailable")),
-                    },
-                    _ => (Values::new(), Some("module_unimplemented")),
-                };
-                (
-                    section,
-                    SectionState {
-                        revision: 1,
-                        settings: with_provenance(settings, &Overrides::new(), 1),
-                        unavailable,
-                    },
-                )
-            })
+            .map(|section| (section, SectionState::load(config.as_deref(), section)))
             .collect();
         let observations = latest_observations.borrow().clone();
         Self {
@@ -670,12 +737,7 @@ impl RealStore {
 
     fn snapshot(&self, section: Section) -> SectionSnapshot {
         let state = &self.sections[&section];
-        let mut desired = resolve(section, state.revision, &state.settings, state.unavailable);
-        if state.unavailable.is_some() {
-            for setting in desired.values.values_mut() {
-                setting.value = Value::Null;
-            }
-        }
+        let mut desired = state.desired(section);
         let observed_context = match section {
             Section::Status | Section::Tiers => self.observations.context(),
             Section::KeepAwake => object(json!({
@@ -755,16 +817,7 @@ impl RealStore {
                 owner_hint: None,
                 simulated: false,
             },
-            effective_tier_and_control: TierControl {
-                effective_tier: Tier::Unavailable,
-                control_mode: ControlMode::Unavailable,
-                tiers_enabled: self.tiers_enabled(),
-                passive_yielded: false,
-                cause_code: "tier_engine_unimplemented".into(),
-                manual_override: None,
-                remote_stream_leases: Vec::new(),
-                simulated: false,
-            },
+            effective_tier_and_control: tier_control(self.tiers_enabled()),
             desired_settings: desired,
             verified_applied_settings: Vec::new(),
             actions: action_list,
@@ -772,10 +825,7 @@ impl RealStore {
     }
 
     fn tiers_enabled(&self) -> bool {
-        self.sections[&Section::Tiers]
-            .settings
-            .get("enabled")
-            .is_some_and(|(value, _)| *value == true)
+        self.sections[&Section::Tiers].enabled()
     }
 
     fn sync_keep_awake(&mut self) -> bool {

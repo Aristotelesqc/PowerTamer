@@ -8,7 +8,7 @@ use powertamer_contracts::{
     FrameError, Hello, HelloType, MAX_FRAME_BYTES, Request, RequestType, VERSION, Welcome,
     welcome_profile_matches,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::runtime::Builder;
 use tokio::time::{Instant, timeout_at};
 use windows_sys::Win32::Foundation::{
@@ -23,7 +23,20 @@ pub enum Error {
     Version,
     Timeout(&'static str),
     LostAfterExit,
+    /// The connection ended after an action was sent, so nobody knows whether it ran.
+    Unanswered,
+    /// The job of this program does not let a core outlive it.
+    JobNoBreakaway,
     Failed,
+}
+
+/// What to ask of a core that answers.
+pub struct Call {
+    /// Without one, only the handshake.
+    pub request: Option<(&'static str, Value)>,
+    /// The request ends the core.
+    pub quit: bool,
+    pub no_wait: bool,
 }
 
 fn pin_server(client: &impl AsRawHandle, peer: Peer<'_>) -> Result<OwnedHandle, Error> {
@@ -49,20 +62,13 @@ fn wait(process: &OwnedHandle, until: Instant, stage: &'static str) -> Result<()
     }
 }
 
-fn request(id: String, quit: Option<Value>) -> Request {
-    let (method, params) = match quit {
-        Some(params) => (
-            "section.action",
-            json!({"section":"status","action_id":"core.quit","params":params}),
-        ),
-        None => ("section.get", json!({"section":"status"})),
-    };
+pub(crate) fn request(id: String, method: &str, params: &Value) -> Request {
     Request {
         envelope: RequestType::Request,
         correlation_id: id.clone(),
         id,
         method: method.into(),
-        params,
+        params: params.clone(),
     }
 }
 
@@ -77,9 +83,7 @@ pub(crate) fn identity(name: &str) -> String {
 pub fn run(
     core: &Path,
     target: &PipeTarget,
-    quit: Option<Value>,
-    no_wait: bool,
-    version_only: bool,
+    call: &Call,
     timeout: Duration,
 ) -> Result<(Value, Value), Error> {
     let until = Instant::now() + timeout;
@@ -100,10 +104,7 @@ pub fn run(
             expected_image: core,
         };
         // Pin before verifying the image and before any command can cause the server to exit.
-        let process = quit
-            .as_ref()
-            .map(|_| pin_server(&client, peer))
-            .transpose()?;
+        let process = call.quit.then(|| pin_server(&client, peer)).transpose()?;
         pipe::verify_peer(&client, peer).map_err(|_| Error::Peer)?;
 
         let hello = Hello {
@@ -115,7 +116,7 @@ pub fn run(
             client_instance_id: pipe::new_instance_id().map_err(|_| Error::Failed)?,
             mock_profile: target.expected_profile(),
         };
-        // Each status phase has its own two-second bound inside the overall command budget.
+        // Each phase of the other commands has its own two-second bound inside the overall command budget.
         let deadline = || {
             if process.is_some() {
                 until
@@ -152,20 +153,29 @@ pub fn run(
             return Err(Error::Version);
         }
 
-        if version_only {
+        let Some((method, params)) = &call.request else {
             return Ok((raw, None, Some(Value::Null)));
-        }
-        let command = request(hello.client_instance_id, quit);
-        let answer = timeout_at(deadline(), async {
+        };
+        let command = request(hello.client_instance_id, method, params);
+        // Only a read may be asked again elsewhere, so an action gets the whole budget.
+        let acts = *method == "section.action" && !call.quit;
+        let answer = timeout_at(if acts { until } else { deadline() }, async {
             send(&mut client, &command).await?;
             receive(&mut client).await
         })
         .await
-        .map_err(|_| elapsed("restoring"))?;
+        .map_err(|_| {
+            if acts {
+                Error::Timeout("answering")
+            } else {
+                elapsed("restoring")
+            }
+        })?;
         // Never retry a mutation once sent. Drop the pipe before waiting for server shutdown.
         drop(client);
         let frame = match answer {
             Ok(frame) => frame,
+            Err(FrameError::Io(_)) if acts => return Err(Error::Unanswered),
             Err(FrameError::Io(_)) => {
                 return Ok((raw, process, None));
             }
@@ -180,7 +190,7 @@ pub fn run(
         {
             return Err(Error::Failed);
         }
-        Ok((raw, process.filter(|_| ok && !no_wait), Some(frame)))
+        Ok((raw, process.filter(|_| ok && !call.no_wait), Some(frame)))
     })?;
     // Release the IOCP driver and any pending pipe reads before blocking on
     // process exit. A server can be waiting for its client to disconnect.
@@ -205,6 +215,7 @@ pub fn run(
 mod tests {
     use super::*;
     use powertamer_contracts::{MockPipeTag, MockProfile, WelcomeCapabilities, WelcomeType};
+    use serde_json::json;
 
     fn target(tag: &str) -> PipeTarget {
         PipeTarget::Mock(MockPipeTag::parse(tag).unwrap(), MockProfile::Exploratory)
@@ -253,17 +264,12 @@ mod tests {
             return;
         }
         let command: Request = serde_json::from_value(incoming.unwrap()).unwrap();
-        if case == "status" {
-            assert_eq!(command.method, "section.get");
-            assert_eq!(command.params, json!({"section":"status"}));
-        } else {
-            assert_eq!(command.method, "section.action");
-            assert_eq!(
-                command.params,
-                json!({"section":"status","action_id":"core.quit","params":{"require_clean":true,"installer_stop":true}})
-            );
-        }
-        if case == "lost" {
+        let (method, params) = question(case).unwrap();
+        assert_eq!(
+            (command.method.as_str(), &command.params),
+            (method, &params)
+        );
+        if matches!(case, "lost" | "action-lost") {
             return;
         }
         send(&mut server, &command.response(Ok(json!({"received":true}))))
@@ -273,6 +279,21 @@ mod tests {
         assert!(matches!(receive(&mut server).await, Err(FrameError::Io(_))));
         if matches!(case, "timeout" | "no-wait") {
             tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+
+    fn question(case: &str) -> Option<(&'static str, Value)> {
+        match case {
+            "version" => None,
+            "status" => Some(("section.get", json!({"section":"status"}))),
+            "action" | "action-lost" => Some((
+                "section.action",
+                json!({"section":"general","action_id":"updates.check_now","params":{}}),
+            )),
+            _ => Some((
+                "section.action",
+                json!({"section":"status","action_id":"core.quit","params":{"require_clean":true,"installer_stop":true}}),
+            )),
         }
     }
 
@@ -300,7 +321,15 @@ mod tests {
         let renamed = folder.join("powertamer.exe");
         std::fs::copy(image, &renamed).unwrap();
         for case in [
-            "version", "status", "mismatch", "quit", "lost", "timeout", "no-wait",
+            "version",
+            "status",
+            "action",
+            "action-lost",
+            "mismatch",
+            "quit",
+            "lost",
+            "timeout",
+            "no-wait",
         ] {
             let tag = pipe::new_instance_id().unwrap().replace('-', "");
             let mut child = Command::new(&renamed)
@@ -321,13 +350,14 @@ mod tests {
                     .lines()
                     .any(|line| line.unwrap().contains("fixture-ready"))
             );
-            let quit = !matches!(case, "version" | "status");
             let reply = run(
                 &renamed,
                 &target(&tag),
-                quit.then(|| json!({"require_clean":true,"installer_stop":true})),
-                case == "no-wait",
-                case == "version",
+                &Call {
+                    request: question(case),
+                    quit: !matches!(case, "version" | "status" | "action" | "action-lost"),
+                    no_wait: case == "no-wait",
+                },
                 Duration::from_secs(if case == "timeout" { 1 } else { 5 }),
             );
             let exited = child.try_wait().unwrap().is_some();
@@ -336,6 +366,7 @@ mod tests {
                 "mismatch" => assert_eq!(reply, Err(Error::Version)),
                 "version" => assert!(reply.unwrap().1.is_null()),
                 "lost" => assert_eq!(reply, Err(Error::LostAfterExit)),
+                "action-lost" => assert_eq!(reply, Err(Error::Unanswered)),
                 "timeout" => assert_eq!(reply, Err(Error::Timeout("exiting"))),
                 _ => assert_eq!(reply.unwrap().1["result"]["received"], true),
             }

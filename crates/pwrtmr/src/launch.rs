@@ -1,4 +1,4 @@
-//! The private, one-shot --request channel (ADR 0035 §§3–4).
+//! Launches `powertamer.exe`: once for a private question, or to stay (ADR 0035 §§3–4, 6).
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -11,10 +11,13 @@ use std::time::{Duration, Instant};
 
 use powertamer_contracts::MAX_FRAME_BYTES;
 use windows_sys::Win32::Foundation::{
-    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_ACCESS_DENIED, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
+use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CreateProcessW, DETACHED_PROCESS,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     GetExitCodeProcess, InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROCESS_INFORMATION, STARTF_FORCEOFFFEEDBACK, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     STARTUPINFOW, UpdateProcThreadAttribute, WaitForSingleObject,
@@ -31,7 +34,8 @@ fn wide(value: &OsStr) -> Result<Vec<u16>, Error> {
     Ok(units)
 }
 
-fn launch(core: &Path, mut handles: [HANDLE; 3]) -> Result<OwnedHandle, Error> {
+/// The path of the core and its folder, for `CreateProcessW`.
+fn program(core: &Path) -> Result<(Vec<u16>, Vec<u16>), Error> {
     if !core.is_absolute()
         || !core
             .file_name()
@@ -39,16 +43,86 @@ fn launch(core: &Path, mut handles: [HANDLE; 3]) -> Result<OwnedHandle, Error> {
     {
         return Err(Error::Failed);
     }
-    let image = wide(core.as_os_str())?;
-    let directory = wide(core.parent().ok_or(Error::Failed)?.as_os_str())?;
+    Ok((
+        wide(core.as_os_str())?,
+        wide(core.parent().ok_or(Error::Failed)?.as_os_str())?,
+    ))
+}
+
+fn command_line(core: &Path, arguments: &str) -> Vec<u16> {
+    let mut command = OsString::from("\"");
+    command.push(core);
+    command.push(format!("\" {arguments}"));
+    command.encode_wide().chain([0]).collect()
+}
+
+/// Keeps the process of a successful `CreateProcessW`.
+fn owned(info: PROCESS_INFORMATION) -> OwnedHandle {
+    // SAFETY: CreateProcessW transferred these two handles to us on success.
+    unsafe {
+        drop(OwnedHandle::from_raw_handle(info.hThread));
+        OwnedHandle::from_raw_handle(info.hProcess)
+    }
+}
+
+/// Starts the core, which stays after this program, its console and its job. It inherits no handle,
+/// so a script that reads the output of `pwrtmr start` does not wait for the core to end.
+pub fn start(core: &Path) -> Result<OwnedHandle, Error> {
+    detached(core, "--background")
+}
+
+fn detached(core: &Path, arguments: &str) -> Result<OwnedHandle, Error> {
+    let (image, directory) = program(core)?;
+    let mut command = command_line(core, arguments);
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        dwFlags: STARTF_FORCEOFFFEEDBACK,
+        ..Default::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    // SAFETY: The terminated paths, the writable command line and both structures outlive the call.
+    let created = unsafe {
+        CreateProcessW(
+            image.as_ptr(),
+            command.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB,
+            null(),
+            directory.as_ptr(),
+            &startup,
+            &mut info,
+        )
+    };
+    if created != 0 {
+        return Ok(owned(info));
+    }
+    // SAFETY: Read right after the failed call, on the same thread.
+    let error = unsafe { GetLastError() };
+    let mut in_job = 0;
+    // SAFETY: The pseudo handle needs no closing, and a null job means any job.
+    let known = unsafe { IsProcessInJob(GetCurrentProcess(), null_mut(), &mut in_job) } != 0;
+    Err(if error == ERROR_ACCESS_DENIED && known && in_job != 0 {
+        Error::JobNoBreakaway
+    } else {
+        Error::Failed
+    })
+}
+
+/// Whether a process still runs.
+pub fn running(process: &OwnedHandle) -> bool {
+    // SAFETY: The handle is owned by the caller and carries every right of a process it created.
+    unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT }
+}
+
+fn launch(core: &Path, mut handles: [HANDLE; 3]) -> Result<OwnedHandle, Error> {
+    let (image, directory) = program(core)?;
     let build = identity("powertamer");
     if build.contains(['"', '\\', '\0']) {
         return Err(Error::Failed);
     }
-    let mut command = OsString::from("\"");
-    command.push(core);
-    command.push(format!("\" --request --client-build \"{build}\""));
-    let mut command: Vec<_> = command.encode_wide().chain([0]).collect();
+    let mut command = command_line(core, &format!("--request --client-build \"{build}\""));
 
     for handle in handles {
         // SAFETY: All three handles belong to the child ends held by exchange until launch returns.
@@ -107,11 +181,7 @@ fn launch(core: &Path, mut handles: [HANDLE; 3]) -> Result<OwnedHandle, Error> {
     if !created {
         return Err(Error::Failed);
     }
-    // SAFETY: CreateProcessW transferred these two handles to us on success.
-    unsafe {
-        drop(OwnedHandle::from_raw_handle(info.hThread));
-        Ok(OwnedHandle::from_raw_handle(info.hProcess))
-    }
+    Ok(owned(info))
 }
 
 fn remaining(deadline: Instant) -> Result<Duration, Error> {
@@ -217,6 +287,119 @@ pub fn exchange(core: &Path, input: &[u8], timeout: Duration) -> Result<(u32, Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs itself three times: the test, a caller inside a job, and the core that this one starts.
+    #[test]
+    fn a_started_core_outlives_the_job_of_its_caller_or_is_not_started() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetProcessId, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
+        };
+        const ARGUMENTS: &str = "--exact --nocapture \
+            launch::tests::a_started_core_outlives_the_job_of_its_caller_or_is_not_started";
+        let image = std::env::current_exe().unwrap();
+        if image.file_name().unwrap() == "powertamer.exe" {
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        if let Some(core) = std::env::var_os("PWRTMR_TEST_START") {
+            // Wait until the test has put this process in its job.
+            io::stdin().read_line(&mut String::new()).unwrap();
+            let result = detached(Path::new(&core), ARGUMENTS);
+            match &result {
+                // SAFETY: The handle is owned by the result.
+                Ok(process) => {
+                    println!("\nresult={}", unsafe {
+                        GetProcessId(process.as_raw_handle())
+                    })
+                }
+                Err(error) => println!("\nresult={error:?}"),
+            }
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+
+        let folder = std::env::temp_dir()
+            .join(powertamer_contracts::windows_pipe::new_instance_id().unwrap());
+        std::fs::create_dir(&folder).unwrap();
+        let core = folder.join("powertamer.exe");
+        std::fs::copy(&image, &core).unwrap();
+        for allowed in [true, false] {
+            // SAFETY: Null arguments make a private job, and its owned handle closes it.
+            let job = unsafe {
+                let job = CreateJobObjectW(null(), null());
+                assert!(!job.is_null());
+                OwnedHandle::from_raw_handle(job)
+            };
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | if allowed {
+                    JOB_OBJECT_LIMIT_BREAKAWAY_OK
+                } else {
+                    0
+                };
+            let mut caller = Command::new(&image)
+                .args(ARGUMENTS.split_whitespace())
+                .env("PWRTMR_TEST_START", &core)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // SAFETY: The structure and both owned handles outlive these calls.
+            unsafe {
+                assert!(
+                    SetInformationJobObject(
+                        job.as_raw_handle(),
+                        JobObjectExtendedLimitInformation,
+                        (&raw const limits).cast(),
+                        size_of_val(&limits) as u32,
+                    ) != 0
+                );
+                assert!(AssignProcessToJobObject(job.as_raw_handle(), caller.as_raw_handle()) != 0);
+            }
+            writeln!(caller.stdin.as_mut().unwrap()).unwrap();
+            let mut output = BufReader::new(caller.stdout.take().unwrap());
+            let result = output
+                .by_ref()
+                .lines()
+                .find_map(|line| line.unwrap().strip_prefix("result=").map(str::to_owned))
+                .unwrap();
+            if !allowed {
+                assert_eq!(result, "JobNoBreakaway");
+                drop(job);
+                caller.wait().unwrap();
+                continue;
+            }
+            // SAFETY: The process still runs, so the number is still its own.
+            let started = unsafe {
+                let process = OpenProcess(
+                    PROCESS_SYNCHRONIZE | PROCESS_TERMINATE,
+                    0,
+                    result.parse().unwrap(),
+                );
+                assert!(!process.is_null());
+                OwnedHandle::from_raw_handle(process)
+            };
+            // Closing the job ends the caller. Its output then ends too, unless the core inherited it.
+            drop(job);
+            caller.wait().unwrap();
+            output.read_to_end(&mut Vec::new()).unwrap();
+            let outlived = running(&started);
+            // SAFETY: The handle was opened with both rights.
+            unsafe {
+                TerminateProcess(started.as_raw_handle(), 0);
+                WaitForSingleObject(started.as_raw_handle(), 5_000);
+            }
+            assert!(outlived);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn output_limit_includes_exactly_one_full_frame() {

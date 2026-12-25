@@ -8,10 +8,13 @@
   The NSIS installer to test.
 .PARAMETER Built
   The folder that holds the programs the installer was made from.
+.PARAMETER OutsideJob
+  Set by the script itself, when it has left the job of the runner.
 #>
 param(
     [Parameter(Mandatory)][string]$Installer,
-    [Parameter(Mandatory)][string]$Built
+    [Parameter(Mandatory)][string]$Built,
+    [switch]$OutsideJob
 )
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:LOCALAPPDATA 'PowerTamer'
@@ -19,6 +22,40 @@ if ($env:GITHUB_ACTIONS -cne 'true') { throw 'This script replaces the installed
 if (Test-Path -LiteralPath $app) { throw "$app already exists." }
 
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
+$Built = (Resolve-Path -LiteralPath $Built).Path
+
+# The runner keeps its programs in a job that does not let a core outlive it, so pwrtmr would rightly
+# refuse to start one there. Task Scheduler does the same. A program that WMI starts is in no such job, as
+# on a user's PC, but it has neither this output nor these variables.
+if (-not $OutsideJob) {
+    $script = Join-Path $env:RUNNER_TEMP 'test-installer.cmd'
+    $output = Join-Path $env:RUNNER_TEMP 'test-installer.log'
+    $code = Join-Path $env:RUNNER_TEMP 'test-installer.code'
+    Set-Content -LiteralPath $script -Value '@echo off',
+        "set GITHUB_ACTIONS=$env:GITHUB_ACTIONS",
+        "set RUNNER_TEMP=$env:RUNNER_TEMP",
+        "`"$((Get-Process -Id $PID).Path)`" -NoProfile -File `"$PSCommandPath`" -Installer `"$Installer`" -Built `"$Built`" -OutsideJob > `"$output`" 2>&1",
+        ">`"$code`" echo %errorlevel%"
+    Remove-Item -LiteralPath $output, $code -ErrorAction SilentlyContinue
+    $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "cmd.exe /d /c `"$script`"" }
+    if ($started.ReturnValue -ne 0) { throw "WMI could not start the test: $($started.ReturnValue)" }
+    $shown = 0
+    do {
+        Start-Sleep -Seconds 1
+        $runs = Get-Process -Id $started.ProcessId -ErrorAction SilentlyContinue
+        $ended = Get-Content -LiteralPath $code -ErrorAction SilentlyContinue
+        $lines = @(Get-Content -LiteralPath $output -ErrorAction SilentlyContinue)
+        # The last line may not be complete yet.
+        $count = if ($runs) { $lines.Count - 1 } else { $lines.Count }
+        if ($count -gt $shown) {
+            $lines[$shown..($count - 1)] | Out-Host
+            $shown = $count
+        }
+    } while ($runs)
+    if (-not $ended) { throw 'The test ended without a result.' }
+    exit [int]$ended
+}
+
 $programs = [ordered]@{
     'powertamer.exe'    = 'powertamer.exe'
     'powertamer-ui.exe' = 'powertamer-ui.exe'
@@ -53,9 +90,14 @@ function Wait-Until([string]$What, [scriptblock]$Condition, [int]$Seconds = 60) 
 }
 
 function Install([int]$Expected, [string]$Mode = '/S') {
+    $log = Join-Path $app 'logs\installer.log'
+    $old = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue).Count
     $process = Start-Program $Installer @($Mode)
     if (-not $process.WaitForExit(180000)) { throw 'The installer did not end.' }
-    if ($process.ExitCode -ne $Expected) { throw "The installer ended with $($process.ExitCode), not $Expected." }
+    if ($process.ExitCode -ne $Expected) {
+        $new = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Select-Object -Skip $old)
+        throw "The installer ended with $($process.ExitCode), not $Expected, and logged: $($new -join ' | ')"
+    }
 }
 
 function Assert-Installed {
@@ -75,7 +117,7 @@ function Get-Core {
 
 function Test-CoreAnswers {
     # While no core answers, pwrtmr succeeds too, but adds source=saved.
-    (& $client status 2>$null | Out-String).Trim() -ceq 'status=ok running=true'
+    (& $client status 2>$null | Out-String).Trim() -cmatch '^status=ok running=true( commit=[0-9a-f]{40})?$'
 }
 
 function Set-Marks {
@@ -104,6 +146,24 @@ function Assert-Restarted($Previous) {
 function Stop-Core {
     & $client quit | Out-Host
     Wait-Until 'the core has ended' { -not (Get-Core) }
+}
+
+# Puts the built pwrtmr back in place of the stand-in, and gives back the calls that this one got.
+function Restore-Client {
+    Wait-Until 'the stand-in has ended' {
+        -not (Get-Process -Name pwrtmr -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $client })
+    }
+    Get-Calls
+    Copy-Item -LiteralPath (Join-Path $Built 'pwrtmr.exe') -Destination $client -Force
+}
+
+# Runs one command of the installed pwrtmr, and compares its exit code and its first line.
+function Assert-Answer([string[]]$Arguments, [int]$Code, [string]$Line) {
+    $answer = @(& $client @Arguments)
+    if ($LASTEXITCODE -ne $Code -or $answer[0] -cnotlike $Line) {
+        throw "pwrtmr $Arguments answered $LASTEXITCODE, not ${Code}: $($answer -join ' | ')"
+    }
+    $answer
 }
 
 function Get-Log { @(Get-Content -LiteralPath (Join-Path $app 'logs\installer.log')) }
@@ -198,6 +258,23 @@ if ($LASTEXITCODE -ne 0 -or -not $version.StartsWith('pwrtmr ')) { throw "Unexpe
 $answer = (& $client quit | Out-String).TrimEnd()
 if ($LASTEXITCODE -ne 0 -or $answer -cne 'status=not_running') { throw "Unexpected answer to quit: $answer" }
 
+# With no core, pwrtmr reads the saved settings and does not run an action. Then it starts one. A
+# running core can raise the revision by itself, so any number is right.
+$ok = 'status=ok section=general revision='
+$null = Assert-Answer 'get', 'general', 'theme' 0 "${ok}1 source=saved"
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=dark' 10 'status=refused reason=requires_core'
+$null = Assert-Answer 'start' 0 "status=started core_version=$(($version -split ' ')[1])"
+$null = Assert-Answer 'start' 0 'status=already_running'
+if (@(Get-Core).Count -ne 1) { throw 'Expected exactly one core.' }
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=dark' 0 "${ok}*"
+$answer = Assert-Answer 'get', 'general', 'theme' 0 "${ok}*"
+if ($answer[1] -cne 'field=theme value=dark') { throw "The setting did not change: $($answer[1])" }
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=blue' 11 'status=rejected reason=out_of_bounds field=theme*'
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=system', '--expect-revision', '0' 5 `
+    'status=refused reason=revision_conflict*'
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=system' 0 "${ok}*"
+Stop-Core
+
 Write-Host '2. An install waits for a short command to end by itself.'
 $running = Start-Core
 Set-Answers 'real'
@@ -277,8 +354,9 @@ icacls $window /deny '*S-1-1-0:(WD)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not protect the window program.' }
 Install 2
 icacls $window /remove:d '*S-1-1-0' | Out-Null
-$last = (Get-Log)[-2..-1]
-if ($last[0] -cnotlike '*core stopped by: clean quit (*' -or $last[1] -cnotlike '*core started again (result 0)') {
+$last = (Get-Log)[-3..-1]
+if ($last[0] -cnotlike '*core stopped by: clean quit (*' -or $last[1] -cnotlike '*failed during the copy' -or
+    $last[2] -cnotlike '*core started again (result 0)') {
     throw "The install did not fail during the copy: $($last -join ' | ')"
 }
 Assert-Restarted $first
@@ -437,7 +515,41 @@ Assert-Installed
 Assert-Restarted $first
 Stop-Core
 
-Write-Host '18. With nothing running, the uninstaller also removes the folder of pwrtmr.'
+Write-Host '18. Without administrator rights, pwrtmr starts PowerTamer again. When it cannot, the installer does.'
+function Start-Basic([string]$Path, [string]$Arguments, [string]$Machine = 'amd64') {
+    runas.exe /trustlevel:0x20000 "/machine:$Machine" "`"$Path`" $Arguments" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Could not start $Path without administrator rights ($LASTEXITCODE)." }
+}
+# Only administrators can read the folders of the runner.
+$copy = Join-Path $env:LOCALAPPDATA 'Temp\test-installer-setup.exe'
+Copy-Item -LiteralPath $Installer -Destination $copy
+Start-Basic $core '--background'
+Wait-Until 'the core answers' { Test-CoreAnswers }
+# The stand-in gives the two refusals: the first is for a job that a core cannot leave, and the second is
+# the answer of an older pwrtmr, which does not know the command.
+foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway', '2 status=error reason=unknown_arg') {
+    $first = Get-Core
+    $lines = @(Get-Log).Count
+    Set-Answers 'real', $answer
+    $held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
+    try {
+        Start-Basic $copy '/S' 'x86' # As NSIS makes them.
+        Wait-Until 'the installer starts PowerTamer again' { (Get-Log)[-1] -clike '*core started again*' -and @(Get-Log).Count -gt $lines }
+    } finally {
+        $held.Close()
+    }
+    $end = @(Get-Log)[-2..-1]
+    if ($end[1] -cnotlike '*core started again (result 0)') { throw "Unexpected end: $((Get-Log)[-5..-1] -join ' | ')" }
+    $expected = if ($answer -ceq 'real') { '*refused: powertamer.exe is in use' } else { "*pwrtmr did not start the core (result $($answer[0]))" }
+    if ($end[0] -cnotlike $expected) { throw "Not the expected way to start the core: $($end[0])" }
+    Wait-Until 'PowerTamer runs again' { Get-Core }
+    $calls = @(Restore-Client)
+    if ($calls.Count -ne 2 -or $calls[1] -cne 'start --no-wait') { throw "Unexpected calls: $($calls -join ' | ')" }
+    Assert-Restarted $first
+}
+Stop-Core
+
+Write-Host '19. With nothing running, the uninstaller also removes the folder of pwrtmr.'
 Uninstall
 if (Test-Path -LiteralPath (Split-Path $client)) { throw 'The uninstaller left the folder of pwrtmr.' }
 Get-Log

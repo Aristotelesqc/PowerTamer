@@ -27,6 +27,16 @@ impl Section {
         Self::Lighting,
     ];
     pub const RESERVED: [Self; 3] = [Self::Cpu, Self::Gpu, Self::Profiles];
+
+    /// The section that takes this action. Most actions carry its name in front.
+    pub fn of_action(action_id: &str) -> Option<Self> {
+        match action_id.split_once('.')?.0 {
+            "core" => Some(Self::Status),
+            "lease" => Some(Self::Tiers),
+            "updates" => Some(Self::General),
+            name => serde_json::from_value(Value::String(name.into())).ok(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
