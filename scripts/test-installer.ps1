@@ -92,7 +92,7 @@ function Wait-Until([string]$What, [scriptblock]$Condition, [int]$Seconds = 60) 
 function Install([int]$Expected, [string]$Mode = '/S') {
     $process = Start-Program $Installer @($Mode)
     if (-not $process.WaitForExit(180000)) { throw 'The installer did not end.' }
-    if ($process.ExitCode -ne $Expected) { throw "The installer ended with $($process.ExitCode), not $Expected." }
+    if ($process.ExitCode -ne $Expected) { throw "The installer ended with $($process.ExitCode), not $Expected`: $((Get-Log)[-5..-1] -join ' | ')" }
 }
 
 function Assert-Installed {
