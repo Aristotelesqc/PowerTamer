@@ -118,18 +118,15 @@ function Restore-Client {
 # Runs a command line outside the job of the runner. That job does not let a core outlive it, so pwrtmr
 # rightly refuses to start one there. Gives back the output, then a line with the exit code.
 function Invoke-Outside([string]$Command) {
-    $name = 'PowerTamer installer test command'
     $script = Join-Path $work 'outside.cmd'
     $output = Join-Path $work 'outside.txt'
     $code = Join-Path $work 'outside.code'
     Remove-Item -LiteralPath $code -ErrorAction SilentlyContinue
     Set-Content -LiteralPath $script -Value '@echo off', "$Command > `"$output`" 2>&1", ">`"$code`" echo %errorlevel%"
-    $null = Register-ScheduledTask -TaskName $name -Force `
-        -Action (New-ScheduledTaskAction -Execute $script) `
-        -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest)
-    Start-ScheduledTask -TaskName $name
+    # WMI starts it, in this session. Task Scheduler has a job of the same kind.
+    $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "cmd.exe /d /c `"$script`"" }
+    if ($started.ReturnValue -ne 0) { throw "WMI could not start this: $Command" }
     Wait-Until "this ends: $Command" { (Test-Path -LiteralPath $code) -and (Get-Content -LiteralPath $code) }
-    Unregister-ScheduledTask -TaskName $name -Confirm:$false
     Get-Content -LiteralPath $output
     "exit $((Get-Content -LiteralPath $code).Trim())"
 }
