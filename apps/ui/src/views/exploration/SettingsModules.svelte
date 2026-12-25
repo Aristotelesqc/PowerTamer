@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '../../components/Button.svelte';
+  import Icon from '../../components/Icon.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
   import { t } from '../../i18n.svelte';
   import ModuleSetting from './ModuleSetting.svelte';
@@ -9,7 +10,7 @@
 </script>
 
 <SettingsCard title={t('ui-nav-settings')} description={t('exploration-module-settings-description')}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
+  {#snippet icon()}<Icon name="settings" />{/snippet}
 </SettingsCard>
 
 <h2>{t('exploration-settings-automation-controls')}</h2>

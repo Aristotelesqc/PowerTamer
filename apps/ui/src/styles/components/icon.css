@@ -1,16 +1,45 @@
-/* An SVG icon drawn as a mask in the color of its text (ADR 0002, ADR 0017). It fills the slot of
-   the component that shows it, which gives its size and its rotation. */
+/* An icon (ADR 0017 §3) fills the slot of the component that shows it, which gives its size and its
+   rotation. A symbol is a character of the Windows font; a drawing is a mask in the color of its
+   text (ADR 0002). */
+.pt-symbol,
 .pt-icon {
-  display: block;
   flex: none;
   inline-size: 100%;
   block-size: 100%;
+
+  &[data-mirrored]:dir(rtl) {
+    scale: -1 1;
+  }
+}
+
+.pt-symbol {
+  container-type: size;
+  display: grid;
+  place-items: center;
+  color: var(--icon-fill);
+  font-family: var(--font-symbol);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-symbol);
+
+  & > span {
+    grid-area: 1 / 1;
+    font-size: var(--symbol-size);
+  }
+
+  & > span + span {
+    color: var(--text-inverse);
+  }
+}
+
+.pt-icon {
+  display: block;
   background-color: var(--icon-fill);
   mask: var(--icon) center / contain no-repeat;
 }
 
 @media (forced-colors: active) {
-  .pt-icon {
+  .pt-icon,
+  .pt-symbol > span + span {
     forced-color-adjust: none;
   }
 }

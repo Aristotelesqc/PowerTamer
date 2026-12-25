@@ -1,6 +1,7 @@
 <script lang="ts">
   import Button from '../../components/Button.svelte';
   import Dialog from '../../components/Dialog.svelte';
+  import Icon from '../../components/Icon.svelte';
   import RadioGroup from '../../components/RadioGroup.svelte';
   import Select from '../../components/Select.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
@@ -71,7 +72,7 @@
 </script>
 
 <SettingsCard title={t('exploration-updates-installed')} description={t('exploration-updates-build', buildCopy(installed))}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE946;</span>{/snippet}
+  {#snippet icon()}<Icon name="info-outline" />{/snippet}
 </SettingsCard>
 
 <SettingsCard title={t('exploration-updates-status')} variant="stacked">

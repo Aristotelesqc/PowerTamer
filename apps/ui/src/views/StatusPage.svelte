@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../components/Icon.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
@@ -57,7 +58,7 @@
 </script>
 
 <SettingsCard title={t('status-tier')} description={cause} variant="stacked">
-  {#snippet icon()}<span class="pt-card-glyph">&#xE7E8;</span>{/snippet}
+  {#snippet icon()}<Icon name="power" />{/snippet}
   <div class="summary" aria-live="polite" aria-atomic="true">
     <strong>{coded(control.effective_tier, tierKeys)}</strong>
     <dl>
@@ -78,17 +79,17 @@
   <SettingRow snapshot={keepAwake} {busy} {patch} name="enabled" title={t('keep-awake-enabled')}
     description={t('keep-awake-windows-request', { state: t(keepAwakeActiveKey(keepAwake.observed_context.active)) })}
     field={{ kind: 'switch', action: 'keepAwake.set_enabled' }}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xEC32;</span>{/snippet}
+    {#snippet icon()}<Icon name="cup" />{/snippet}
   </SettingRow>
 {:else}
   <SettingsCard title={t('keep-awake-title')} description={t('status-keep-awake-unavailable')}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xEC32;</span>{/snippet}
+    {#snippet icon()}<Icon name="cup" />{/snippet}
   </SettingsCard>
 {/if}
 
 <SettingsExpander title={t('status-system-signals')} description={t('status-system-signals-description')}
   {expanded} onRequestExpanded={(value) => { expanded = value; }}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE946;</span>{/snippet}
+  {#snippet icon()}<Icon name="info-outline" />{/snippet}
   <dl class="signals">
     {#each signals as { key, value } (key)}
       <div><dt>{t(key)}</dt><dd><bdi>{value}</bdi></dd></div>

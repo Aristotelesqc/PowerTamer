@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../components/Icon.svelte';
   import InfoBar from '../components/InfoBar.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
@@ -26,7 +27,7 @@
 </script>
 
 <SettingsCard title={t('keep-awake-session')} description={t(request)} variant="stacked">
-  {#snippet icon()}<span class="pt-card-glyph">&#xEC32;</span>{/snippet}
+  {#snippet icon()}<Icon name="cup" />{/snippet}
   <ul aria-live="polite" aria-atomic="true">
     <li>{t('keep-awake-windows-request', { state: t(keepAwakeActiveKey(context.active)) })}</li>
     <li>{t('keep-awake-session-intent', { state: t(context.session_enabled === true ? 'ui-on' :
@@ -46,17 +47,17 @@
 
 <SettingRow {snapshot} {busy} {patch} name="enabled" title={t('keep-awake-enabled')}
   description={t('keep-awake-idle-sleep')} field={{ kind: 'switch', action: 'keepAwake.set_enabled' }}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xEC32;</span>{/snippet}
+  {#snippet icon()}<Icon name="cup" />{/snippet}
 </SettingRow>
 
 <SettingsCard title={t('keep-awake-windows-title')} description={t('keep-awake-windows-description')}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE917;</span>{/snippet}
+  {#snippet icon()}<Icon name="clock" />{/snippet}
 </SettingsCard>
 
 {#if Array.isArray(competing) && competing.length}
   <SettingsExpander title={t('keep-awake-other-tools')} description={t('keep-awake-other-tools-description')}
     {expanded} onRequestExpanded={(value) => { expanded = value; }}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
+    {#snippet icon()}<Icon name="settings" />{/snippet}
     <ul>
       {#each competing as detection (detection.tool_id)}
         <li>
@@ -86,7 +87,7 @@
 {:else}
   <SettingsCard title={t('keep-awake-other-tools')}
     description={t(Array.isArray(competing) ? 'keep-awake-none-detected' : 'keep-awake-tools-unknown')}>
-    {#snippet icon()}<span class="pt-card-glyph">&#xE713;</span>{/snippet}
+    {#snippet icon()}<Icon name="settings" />{/snippet}
   </SettingsCard>
 {/if}
 
