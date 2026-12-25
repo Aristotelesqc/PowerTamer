@@ -1,0 +1,15 @@
+name: Trial of issue 300
+on:
+  push:
+    branches: [claude/essai-300]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Try the two files with Windows PowerShell 5.1
+        shell: powershell
+        run: ./harness.ps1
