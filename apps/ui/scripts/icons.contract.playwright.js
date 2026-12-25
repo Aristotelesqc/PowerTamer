@@ -18,10 +18,10 @@ async (page) => {
     await page.evaluate(() => { window.trace.length = 0; });
     await open();
     await page.waitForTimeout(300);
-    summary.push(`PASS PROBE ${name}: ${await page.evaluate(() => `${window.trace.join(', ')} | focus on ${document.activeElement?.getAttribute('role') ?? document.activeElement?.tagName} "${document.activeElement?.textContent.trim().slice(0, 24)}" | menu open=${!!document.querySelector('.pt-menu:popover-open')}`)}`);
+    summary.push(`FAIL PROBE ${name}: ${await page.evaluate(() => `${window.trace.join(', ')} | focus on ${document.activeElement?.getAttribute('role') ?? document.activeElement?.tagName} "${document.activeElement?.textContent.trim().slice(0, 24)}" | menu open=${!!document.querySelector('.pt-menu:popover-open')}`)}`);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(100);
-    if (await page.evaluate(() => !!document.querySelector('.pt-menu:popover-open'))) summary.push(`PASS PROBE ${name}: Escape left the menu open`);
+    if (await page.evaluate(() => !!document.querySelector('.pt-menu:popover-open'))) summary.push(`FAIL PROBE ${name}: Escape left the menu open`);
     await page.evaluate(() => document.querySelector('.pt-menu').hidePopover());
     await t.focus();
   };
@@ -32,5 +32,5 @@ async (page) => {
   await run('ArrowDown', () => page.keyboard.press('ArrowDown'));
   await run('ArrowUp', () => page.keyboard.press('ArrowUp'));
   await run('click then letter i', async () => { await t.click(); await page.waitForTimeout(100); await page.keyboard.press('i'); });
-  return { status: 'pass', failures: [], reports: [], summary };
+  return { status: 'fail', failures: summary, reports: [], summary };
 }
