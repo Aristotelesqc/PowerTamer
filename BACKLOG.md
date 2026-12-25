@@ -13,12 +13,12 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 2 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 3 |
 | [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 46 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 2 |
 | [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 188 |
-| unclassified | 1 |
+| unclassified | 0 |
 
 ## Priority
 
@@ -510,9 +510,9 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
-| [#552](https://github.com/Aristotelesqc/PowerTamer/issues/552) Type-check the settings window with TypeScript 7 | unclassified | — | — | [#441](https://github.com/Aristotelesqc/PowerTamer/pull/441) | — |
 | [#213](https://github.com/Aristotelesqc/PowerTamer/issues/213) Stop validation feedback from shifting the Tiers custom-limits editor | blocked | p1 | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | bug |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
+| [#552](https://github.com/Aristotelesqc/PowerTamer/issues/552) Type-check the settings window with TypeScript 7 | review | — | — | [#441](https://github.com/Aristotelesqc/PowerTamer/pull/441) | — |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window | in-progress | p1 | — | — | — |
 | [#29](https://github.com/Aristotelesqc/PowerTamer/issues/29) Prototype to verify the stack | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -622,9 +622,9 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
-| [#552](https://github.com/Aristotelesqc/PowerTamer/issues/552) Type-check the settings window with TypeScript 7 | unclassified | — | — | [#441](https://github.com/Aristotelesqc/PowerTamer/pull/441) | — |
 | [#10](https://github.com/Aristotelesqc/PowerTamer/issues/10) Dependabot and security updates | blocked | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) Installer packaging, code signing and updates | review | p0 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | — | — |
+| [#552](https://github.com/Aristotelesqc/PowerTamer/issues/552) Type-check the settings window with TypeScript 7 | review | — | — | [#441](https://github.com/Aristotelesqc/PowerTamer/pull/441) | — |
 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) Repository and delivery foundation | in-progress | p0 | — | — | — |
 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) Installation, autostart, uninstall and release lifecycle | in-progress | p0 | — | — | — |
 | [#56](https://github.com/Aristotelesqc/PowerTamer/issues/56) User-session autostart and clean uninstall with restoration | in-progress | p0 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | — | — |
@@ -742,4 +742,3 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#465](https://github.com/Aristotelesqc/PowerTamer/issues/465): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#466](https://github.com/Aristotelesqc/PowerTamer/issues/466): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#467](https://github.com/Aristotelesqc/PowerTamer/issues/467): sub-issue of \#459 but its body has no `Parent #459` line.
-- [#552](https://github.com/Aristotelesqc/PowerTamer/issues/552): no status label.
