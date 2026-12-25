@@ -1,0 +1,626 @@
+diff --git a/apps/ui/harness/VISION.md b/apps/ui/harness/VISION.md
+index 26ef1eb..c2fc758 100644
+--- a/apps/ui/harness/VISION.md
++++ b/apps/ui/harness/VISION.md
+@@ -76,6 +76,15 @@ Many established design workflows start with an independent design document and
+ 
+ The idea emerged from concrete PowerTamer work: controls shifting during state changes motivated geometry contracts; repeated CSS corrections motivated shared components; design alternatives motivated versioned implementations; reproduction difficulties motivated named scenarios; agent review and coordination motivated structured diagnostics; communicating visual intent motivated interactive inspection, the sandbox, annotations and named explorations. Some of those capabilities are already being built and others remain proposed. Let actual usage determine their next boundaries.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/a9ac1e8baba0-dark.svg">
++  <img alt="Mermaid diagram" src="../../../docs/.mermaid/a9ac1e8baba0-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     subgraph External["Conventional separate-environment workflow (illustrative)"]
+@@ -95,6 +104,9 @@ flowchart TD
+     end
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ The design layer is analogous to test infrastructure in the sense that it belongs to the project, executes against its implementation, and grows with it. It does not replace design judgment with assertions, and a sandbox render does not become production code or acceptance evidence by itself.
+ 
+ ### Organizational integration is part of the design
+@@ -151,6 +163,15 @@ Host repository/
+     tests/
+ ```
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/ca787fc7d6d3-dark.svg">
++  <img alt="Mermaid diagram" src="../../../docs/.mermaid/ca787fc7d6d3-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     O["Shared RenderRail operations"] --> K["Framework-independent core"]
+@@ -164,6 +185,9 @@ flowchart TD
+     W -. "self-inspection and tooling contracts" .-> V
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ #### Technical reuse and visual isolation
+ 
+ - Keep generic operations, schemas, geometry and diagnostic logic independent of a particular UI framework. Implement the workbench in the host's existing compatible stack; reuse current build tools, runtime, utilities and suitable dependencies. For PowerTamer this means Svelte 5, TypeScript and CSS in the existing Tauri/WebView2 environment, with the existing browser and native harness paths. Do not introduce React, Lit, another styling framework, another renderer or a full Material UI kit merely to reproduce a visual language. New dependencies require demonstrated need and the existing review process.
+@@ -274,6 +298,15 @@ The objective is reversible visual iteration. A page asks for a component by a s
+ - Verify the manifest and catalogue agree, a version change does not require editing its consumers or hard-coded test expectations, and unselected alternatives (including their styles) and development overrides are excluded from stable artifacts. Native comparisons of materially different compositions still matter.
+ - Evaluate the SettingsCard experiment (draft PR #253 at the recorded baseline; not part of `dev`) through the existing review process. At the recorded head `e0920cd`, the manifest-driven Vite aliases and multiple version-specific stylesheets change ADR 0002's one-file-per-primitive ownership and stylesheet entry-point rules. If retaining that design, settle the scoped change in a separate accepted ADR extending or partially superseding the affected rules before dependent code merges; otherwise demonstrate a conforming design. Verify version-independent public semantic anchors, actual manifest selection, both implementations' applicable host contracts and stable bundle exclusion. Then grow the mechanism as real components need it. Avoid a wholesale migration or a generic registry framework before the first few real uses justify it.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/e11dd6c45eb9-dark.svg">
++  <img alt="Mermaid diagram" src="../../../docs/.mermaid/e11dd6c45eb9-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     P["Application page: stable component identity and typed props"] --> M["Reviewed version manifest"]
+@@ -288,6 +321,9 @@ flowchart TD
+     F --> R["Actual application render"]
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ Widgets are a useful dogfooding case: separate graphical primitives and versioned widget implementations, the semantic widget catalogue (identity, required data, availability and supported sizes), and the user's dashboard layout (instances, visibility, order and size). A new visual implementation must not erase the user's layout or change the authority or acquisition of its observations. The bento grid and responsive container behavior are PowerTamer host concerns; generic instrumentation can inspect the cells, spans, constraints, overflow and order. Do not make the dashboard depend on a completed workbench.
+ 
+ ### 5. A detachable development chrome around the actual application
+@@ -356,6 +392,15 @@ Potential operations, progressively:
+ - Allow an experiment to violate a visual or geometric contract while brainstorming; report the violation rather than imposing every production rule as an editing restriction. Security, isolation and authorization rules are never optional.
+ - Keep snapshots/exported edits declarative and bounded, with validated operations and selectors. No arbitrary executable scripts, HTML injection, production source patches, real IPC calls or persistent application configuration changes. An unsupported manipulation can remain a note or screenshot annotation instead of triggering speculative complexity.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/75c9d29f9334-dark.svg">
++  <img alt="Mermaid diagram" src="../../../docs/.mermaid/75c9d29f9334-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart LR
+     B["Current rendered baseline"] --> S["Temporary sandbox overrides"]
+@@ -370,6 +415,9 @@ flowchart LR
+     D --> B
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ The final implementation may differ mechanically from the sandbox operation while preserving its visual intent. A displacement override is not a mandate to introduce absolute positioning into production. The implementing agent must respect the shared components, tokens, responsive and accessibility constraints, and explain meaningful deviations. A successful experiment is evidence about an idea, not evidence that the clean implementation works; rebuild and verify the actual implementation with the sandbox disabled.
+ 
+ ### 7. Named, annotated, branching exploration history
+@@ -384,6 +432,15 @@ Each snapshot should eventually record:
+ - Free-form comments on the exploration and annotations attached to particular rendered elements or component instances; tags such as keep, change, explore, alternative, alignment, density and owner decision. Preserve positive feedback and explicitly protected design elements as well as defects.
+ - A human-readable summary of intent and constraints, including why the changes were made, open questions and any accepted deviations.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/994913f11e70-dark.svg">
++  <img alt="Mermaid diagram" src="../../../docs/.mermaid/994913f11e70-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     B["Baseline: source revision + component selections"] --> E1["Exploration A: compact navigation"]
+@@ -397,6 +454,9 @@ flowchart TD
+     P --> R["New verified baseline"]
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ The visual history should display thumbnails and names, not just opaque IDs. Restore or branch a saved exploration without overwriting the original or requiring a commit. Support comparing several alternatives and handing them off together. Comments and overlay tags attach to stable semantic identity plus instance/route context, not only coordinates or fragile generated selectors; coordinates and a screenshot are useful fallback evidence. Repeated component instances must be disambiguated. When a later revision makes a target missing or ambiguous, mark the override/annotation unresolved, preserve the original artifact and never silently retarget to the wrong element.
+ 
+ The following illustrates annotations in a dashboard. The marks are part of the tooling overlay, not the product composition.
+@@ -439,6 +499,15 @@ Illustrative operation surface (names and transport not mandated):
+ | compare / list | Discover history and compare changes, measurements, thumbnails and full-resolution evidence |
+ | export / import | Package or open a bounded, validated design-intent artifact for handoff and reproduction |
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/c0f8bc6a33b4-dark.svg">
++  <img alt="Mermaid diagram" src="../../../docs/.mermaid/c0f8bc6a33b4-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     H["Human: WYSIWYG chrome"] --> O["Shared typed operations and structured results"]
+@@ -454,6 +523,9 @@ flowchart TD
+     AD -. "future proven adapters" .-> NH["Other project renderers"]
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ Use the existing inspection and automation paths first. Keep the operation model independent of GUI widgets and vendor-specific agent APIs. A thin MCP transport is worth considering only after demonstrating the same commands via a local structured interface. Expose discovery, capabilities, errors and results explicitly. An agent should be able to query the state, execute a scoped batch, inspect the result and reproduce it without guessing UI details. Concurrent human/agent edits should not silently overwrite each other: start with separate sessions or explicit snapshots and add coordination only when needed. Keep local tools restricted to the admitted isolated target and avoid expanding privileges to satisfy automation convenience.
+ 
+ ### 9. Portable design-intent handoff
+diff --git a/docs/product-vision.md b/docs/product-vision.md
+index fef8c27..d7b32df 100644
+--- a/docs/product-vision.md
++++ b/docs/product-vision.md
+@@ -117,6 +117,15 @@ These scenarios describe the intended experience on supported hardware with the
+ 2. **Mandatory cross-cutting foundation (`In place` / `Decided` / `Planned`):** Every module shares a lightweight Rust runtime, ownership awareness, domain-appropriate recovery, event-driven and demand-driven telemetry, strict privilege boundaries, and a common approach to explainability (*"Who controls what / Why?"*). Disabled modules should add no continuous sampling or new policy writes; discovery, shared data requested by other features, and authorized recovery may still be needed.
+ 3. **Optional top-down orchestration (`Decided / Planned`):** Contextual tiers (`Active` / `Away` / `Drowsy`), schedules, profiles, power-source states, and remote-streaming leases can coordinate multiple domains, but they can also serve independent needs. Someone who wants scheduled keep-awake or contextual monitor management should not need to adopt unrelated modules. When several domains are combined, profiles let users compose and reuse settings: unspecified values inherit rather than reset, precedence is consistent, and previews explain conflicts and skipped settings before changes are authorized ([ADR 0014](adr/0014-profiles.md), [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59)).
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset=".mermaid/846a438356c3-dark.svg">
++  <img alt="Mermaid diagram" src=".mermaid/846a438356c3-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TB
+     subgraph Surfaces["Surfaces — thin clients of the same typed contracts"]
+@@ -158,6 +167,9 @@ flowchart TB
+     Modules -.->|"privileged writes"| Helper
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ **Anchors:** [`spec.md`](spec.md) (Principles 1–9) · [`adr/DECISIONS.md`](adr/DECISIONS.md) · [ADR 0014](adr/0014-profiles.md) · Epic [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59)
+ 
+ ---
+@@ -194,6 +206,15 @@ flowchart TB
+   Whenever signals are stale, missing, or contradictory, PowerTamer fails safe toward normal performance, display availability, and safe cooling.
+ * **Portable Config-as-Code (`Planned`):** Configuration cleanly separates **shareable logical recipes** (tiers, rules, profiles) from **local machine hardware bindings** (monitor identities, fan headers, device paths), making backups, diffs, and machine-to-machine portability painless ([#421](https://github.com/Aristotelesqc/PowerTamer/issues/421)).
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset=".mermaid/ab7deef55368-dark.svg">
++  <img alt="Mermaid diagram" src=".mermaid/ab7deef55368-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TB
+     In["Module settings, context<br/>or an explicit request"]
+@@ -217,6 +238,9 @@ flowchart TB
+     Apply -.-> TL
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ **Anchors:** [`adr/DECISIONS.md`](adr/DECISIONS.md) (ADR 0005, 0012, 0016, 0019, 0030, 0031, 0032) · [`adr/0008-process-rules.md`](adr/0008-process-rules.md) · Issues [#135](https://github.com/Aristotelesqc/PowerTamer/issues/135), [#136](https://github.com/Aristotelesqc/PowerTamer/issues/136), [#418](https://github.com/Aristotelesqc/PowerTamer/issues/418), [#419](https://github.com/Aristotelesqc/PowerTamer/issues/419), [#420](https://github.com/Aristotelesqc/PowerTamer/issues/420), [#421](https://github.com/Aristotelesqc/PowerTamer/issues/421)
+ 
+ ---
+@@ -404,6 +428,15 @@ Both tracks should accommodate different ways of experimenting: **manual measure
+ 
+ Meaningful comparison depends on preserving the exact configuration, workload, test conditions, repetitions, interruptions, and uncertainty behind the results. A measured optimum is only meaningful within that context.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset=".mermaid/a3a3ba47796a-dark.svg">
++  <img alt="Mermaid diagram" src=".mermaid/a3a3ba47796a-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart LR
+     subgraph Lab["Efficiency lab — exploratory, opt-in, bounded"]
+@@ -437,6 +470,9 @@ flowchart LR
+     Pick -.->|"separately qualified and authorized"| Base
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ **Anchors:** Issues [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43), [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37), [#41](https://github.com/Aristotelesqc/PowerTamer/issues/41), [#42](https://github.com/Aristotelesqc/PowerTamer/issues/42), [#152](https://github.com/Aristotelesqc/PowerTamer/issues/152), [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408), [#422](https://github.com/Aristotelesqc/PowerTamer/issues/422) · Origin: [PR #390](https://github.com/Aristotelesqc/PowerTamer/pull/390)
+ 
+ ---
+diff --git a/docs/research/2026-12-04-windows-platform-behaviour.md b/docs/research/2026-12-04-windows-platform-behaviour.md
+index f9915ef..1e17d07 100644
+--- a/docs/research/2026-12-04-windows-platform-behaviour.md
++++ b/docs/research/2026-12-04-windows-platform-behaviour.md
+@@ -69,6 +69,15 @@ Every substantive claim in this report is classified individually using five lev
+ 
+ Windows separates display hardware identity and DisplayPort HPD-loss behavior across persistent versus volatile identifiers, logical targets versus physical connectors, live observations versus historical metadata, and seven distinct display-state properties that do not form an unconditional causal chain.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/d30834ab0ac4-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/d30834ab0ac4-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TB
+     subgraph L1["1. Adapter & Logical Connector Layer (Port Anchor — NOT Proof of Physical Monitor Unit)"]
+@@ -113,6 +122,9 @@ flowchart TB
+     S5 -.->|"cached EDID stays on disk<br/>even when PHANTOM"| MON_HIST
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ *Caption & Legend (Diagram A):* Solid arrows (`-->`) indicate documented structural or contractual mappings; dashed arrows (`-.->`) indicate conditional, inferred, empirical, or unresolved relationships. Adapter and logical connector identity are persistent port anchors (not proof of physical monitor identity), historical registry EDID is not proof of live presence, and the seven display states under DisplayPort HPD loss are independent properties rather than an unconditional causal chain.
+ 
+ ### 1. QueryDisplayConfig target id scope, stability, and connectorInstance
+@@ -501,6 +513,15 @@ Legacy Vista-era MSDN docs ([ms775219(v=vs.85)](https://learn.microsoft.com/en-u
+ 
+ Windows separates OS-level session display power state, independent physical monitor power state, system sleep state (Traditional S3 versus Modern Standby S0), Win32 desktop-app execution availability (halted in S3 or frozen post-DAM in Modern Standby), explicit keep-awake requests, and wake/recovery candidates.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/eacd00816d38-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/eacd00816d38-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TB
+     subgraph S_DISP["1. OS-Level Session Display State (Session-Wide, NOT Per-Monitor DDC/CI)"]
+@@ -560,6 +581,9 @@ flowchart TB
+     W_PHY -.->|"separate physical<br/>panel recovery"| P_MON
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ *Caption & Legend (Diagram C):* Solid arrows (`-->`) denote documented OS state progressions or contractual pairings; dashed arrows (`-.->`) denote policy-gated effects, independent hardware transitions, or wake candidates requiring Windows 11 validation. All Windows timeouts (`VIDEOIDLE`, `VIDEOCONLOCK` 60 s default) are configurable rather than fixed invariants, and current implementation timings (~10 s auto-dim, ~5 s grace, ~5 s Low-Power) must not be hardcoded.
+ 
+ ### 9. How Windows turns displays off, display-state notifications, and lock-screen timeout
+@@ -832,6 +856,15 @@ None required (behaviors and configuration interfaces are documented; PowerTamer
+ 
+ Measuring a resident Windows 11 utility requires separating directly measured quantities, derived metrics, diagnostic attribution indicators, Microsoft hardware-assessment guidance, and proposed PowerTamer acceptance criteria—without equating context switches with all hardware wakeups, process I/O with physical disk I/O, or finite-soak stability with universal leak absence.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/eda731babbc3-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/eda731babbc3-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TB
+     subgraph G1["1. Directly Measured Quantities (Win32 API Contracts & ETW / CLI Capture)"]
+@@ -888,6 +921,9 @@ flowchart TB
+     A_GPU -.->|"verify zero waits"| ACC
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ *Caption & Legend (Diagram G):* Solid arrows (`-->`) link raw Win32/ETW measurements to derived metrics; dashed arrows (`-.->`) link measurements to diagnostic attribution graphs, Microsoft ADK/SleepStudy assessment guidance (not Win32 API contracts), and proposed PowerTamer engineering checks. Every quantitative assessment threshold in Box 4 matches Section G15 verbatim with its exact source and applicability.
+ 
+ ### 15. Documented measurement of an idle background process on Windows 11
+diff --git a/docs/research/2026-12-06-locked-session-display.md b/docs/research/2026-12-06-locked-session-display.md
+index 3c5b4c1..f2f954f 100644
+--- a/docs/research/2026-12-06-locked-session-display.md
++++ b/docs/research/2026-12-06-locked-session-display.md
+@@ -136,6 +136,15 @@ Microsoft's Win32 API pages do not contractually guarantee whether `SetThreadExe
+ 
+ #### Diagram A: Locked-Session Events and Unordered Observations
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/5dd66779dbbc-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/5dd66779dbbc-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     Init["Lock Initiation: Win+L or LockWorkStation()<br/>DOCUMENTED CONTRACT: asynchronous; nonzero != locked"]
+@@ -175,6 +184,9 @@ flowchart TD
+     Phys -. "Monitor/driver-dependent" .-> HPD
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ *Caption (Diagram A):* Flowchart separating documented causal initiation from parallel, unordered observations during session lock and display power-off. Grouped nodes intentionally avoid imposing a guaranteed temporal order among `WTS_SESSION_LOCK`, display-power GUIDs, WDDM power-down calls, physical panel extinction, and possible DP HPD artifacts.
+ 
+ ### 1.2 Reported Five-Second Pre-Standby Offset (OSR Single-Machine Observation)
+@@ -196,6 +208,15 @@ An April 6, 2026 technical post on the OSR Developer Community forum (`https://c
+ 
+ #### Chart B: Single-Machine OSR Observation — Observed Pre-Event-506 Gap
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/76082f8cdaba-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/76082f8cdaba-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ xychart-beta
+     title "OSR Single-Machine Observation (OBSERVED): Pre-Event-506 Gap"
+@@ -204,6 +225,9 @@ xychart-beta
+     bar [0, 0, 0, 0, 0, 5, 5, 5, 5, 5]
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ *Caption (Chart B):* **OBSERVED (measured, single Intel Windows 11 Modern Standby laptop on AC, `STANDBYIDLE = 0`)** from `https://community.osr.com/t/display-powers-off-5-seconds-before-modern-standby-entry-on-lock-what-triggers-it/60091`. A single bar series plots the observed gap (`[0, 0, 0, 0, 0, 5, 5, 5, 5, 5]` seconds) between physical display-off and Kernel-Power Event 506, avoiding Mermaid `xychart` overlapping multi-bar rendering (`https://github.com/orgs/mermaid-js/discussions/5326`, `https://github.com/mermaid-js/mermaid/issues/7392`). The complete three-series measurements (configured timeout, observed physical display-off, and reported standby event time) appear in the adjacent table. X-axis entries are discrete, non-uniformly spaced categorical settings; no interpolation, population statistics, or universal Windows timing formula is implied.
+ 
+ **Methodological caveats and distinction of terms:**
+@@ -227,6 +251,15 @@ xychart-beta
+ 
+ #### Diagram C: Traditional Sleep (S3) vs. Modern Standby (S0 Low Power Idle)
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/ad45a34aa318-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/ad45a34aa318-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     Start["Logical Display-Off Transition<br/>(VIDEOCONLOCK or VIDEOIDLE)"]
+@@ -276,6 +309,9 @@ flowchart TD
+     Start --> S0_Entry
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ *Caption (Diagram C):* Comparison of post-display-off trajectories on S3 versus Modern Standby platforms. Typical phase durations from Microsoft documentation are non-contractual norms and are intentionally omitted as fixed timing guarantees. Overall standby session state, software quiescing, background SoC activity (display remains OFF), application resume, and user-visible display wake are represented separately rather than treated as interchangeable events.
+ 
+ #### Table 2: Traditional Sleep (S3) vs. Modern Standby (S0 Low Power Idle), AC vs. DC
+@@ -478,6 +514,15 @@ Eight specific dimensions remain **UNKNOWN** on Windows 11 23H2–25H2 until emp
+ 
+ #### Diagram D: Power-Request Arbitration, Five-Layer Observability, and DDC/CI Bypass
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/8b57b40b7765-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/8b57b40b7765-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     L1["Layer 1: Application Intent<br/>(Media, presentations, KVM tools, games)"]
+@@ -512,6 +557,9 @@ flowchart TD
+     StratDirect ==> L5
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ *Caption (Diagram D):* Five-layer separation from application intent to physical monitor state. Conditional dashed edges explicitly show that not every application intention creates a kernel power request, and that a logical OS display transition (`Layer 4`) does not guarantee a uniform physical per-monitor outcome (`Layer 5`). Documented ETW event streaming is explicitly distinguished from the inferred absence of guaranteed historical pre-start completeness. Double arrow denotes direct DDC/CI `VCP 0xD6` commands bypassing Windows power arbitration.
+ 
+ #### Table 3: Non-Elevated vs. Privileged Observability Matrix
+@@ -596,6 +644,15 @@ These three strategies are presented strictly as **research alternatives with co
+ 
+ #### Diagram E: Experimental and Architectural Research Decision Framework
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/69b6bc86e87b-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/69b6bc86e87b-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     T1["Tier 1 Experiment T1.1:<br/>Validate CallNtPowerInformation(SystemExecutionState)<br/>across STES, PowerSetRequest, cross-process, locked, overrides and self-active"]
+@@ -621,6 +678,9 @@ flowchart TD
+     UserOpt --> S3["Strategy 3: Explicitly Authorized Preventive / Forced Extinction<br/>(Discloses bypass of Windows arbitration and DDC/CI recovery risks)"]
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ *Caption (Diagram E):* Research decision framework (not an approved ADR) showing how `T1.1` observability validation and `T1.6` preventive-versus-reactive monitor testing jointly constrain PowerTamer's three display-control strategies.
+ 
+ ### 6.3 Validation of Existing Implementation, Optional Approaches, and Unresolved Questions
+diff --git a/docs/research/2026-12-14-cooling-fan-control-parity-review-rev1.md b/docs/research/2026-12-14-cooling-fan-control-parity-review-rev1.md
+index f10104f..a28072c 100644
+--- a/docs/research/2026-12-14-cooling-fan-control-parity-review-rev1.md
++++ b/docs/research/2026-12-14-cooling-fan-control-parity-review-rev1.md
+@@ -245,6 +245,15 @@ Neon n'a pas besoin d'implémenter maintenant la courbe Auto, les plugins, HWiNF
+ 
+ Il doit terminer la convergence du travail existant. Les nouvelles découvertes vont dans le backlog.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/34528fc24952-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/34528fc24952-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     C["Claude: Consolidation de la recherche et du backlog"] --> P["Cooling: pause du développement"]
+@@ -253,6 +262,9 @@ flowchart TD
+     R --> F["Reprise future de #121: ADR 0015 enrichie + recherche Gemini + modèles Codex et Neon → moteur Rust canonique"]
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ ## Verdict global
+ 
+ Le rapport de Gemini est une bonne recherche sur Fan Control, mais une proposition architecturale mal contextualisée pour PowerTamer.
+diff --git a/docs/research/2026-12-14-cooling-fan-control-parity-review-rev2.md b/docs/research/2026-12-14-cooling-fan-control-parity-review-rev2.md
+index ffd2bf9..3d5e89f 100644
+--- a/docs/research/2026-12-14-cooling-fan-control-parity-review-rev2.md
++++ b/docs/research/2026-12-14-cooling-fan-control-parity-review-rev2.md
+@@ -42,6 +42,15 @@ Il a notamment découvert une contrainte que nous n'avions pas explicitement con
+ 
+ Architecture à privilégier si #125 réussit :
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/4fb5c2333263-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/4fb5c2333263-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     C["PowerTamer Core: politiques, profils, moteur Cooling, journal"] <-->|"IPC borné, supervision, watchdog"| H["Processus Rust isolé: rôle matériel de powertamer.exe"]
+@@ -49,6 +58,9 @@ flowchart TD
+     L --> P["PawnIO: accès matériel qualifié"]
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ Le processus peut être arrêté et recréé sans redémarrer le core principal. La récupération matérielle demeure toutefois soumise au journal et aux mécanismes de sécurité.
+ 
+ Autre découverte : LibreHardwareMonitor intègre désormais HAWK, un autre pilote matériel. Gemini recommande de vérifier que l'utilisation de LHM n'entraîne pas l'installation implicite d'un pilote que nous n'aurions pas autorisé. L'intégration de HAWK est effectivement documentée dans le dépôt upstream.
+@@ -259,6 +271,15 @@ Plutôt que de créer une structure spécialisée pour chaque combinaison d'opé
+ 
+ Exemple d'expression composée :
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/e48f9a375854-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/e48f9a375854-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TD
+     CPU["Capteurs CPU individuels"] --> N["TopN(4): sélection des quatre cœurs les plus chauds"]
+@@ -270,6 +291,9 @@ flowchart TD
+     MAX --> C["Capteur personnalisé: réutilisable dans Cooling, Monitoring et les règles"]
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ Cela nous donnerait potentiellement un moteur beaucoup plus expressif, sans avoir à introduire un véritable langage de programmation.
+ 
+ L'interface pourrait présenter des presets simples aux utilisateurs ordinaires, tout en permettant une composition plus poussée à ceux qui en ont besoin.
+diff --git a/docs/research/2026-12-14-cooling-fan-control-parity.md b/docs/research/2026-12-14-cooling-fan-control-parity.md
+index f1ad0c1..398235e 100644
+--- a/docs/research/2026-12-14-cooling-fan-control-parity.md
++++ b/docs/research/2026-12-14-cooling-fan-control-parity.md
+@@ -97,6 +97,15 @@ Cooling (`#119`) is an **optional, off-by-default P2 module** inside PowerTamer
+ - **Persistent Mutations & Recovery (ADR 0016 / `#78`, ADR 0015 §5):** Machine-wide gate, exact prior-state capture, serialized crash-safe journal, preflight verification, and ownership evidence before writing or restoring. Conflicts are fenced and yielded rather than fought.
+ - **Mock Isolation (ADR 0018, ADR 0022, ADR 0028):** Isolated mock process/pipe with zero hardware authority. Conformance mocks run shared contracts and the real `#121` pure engine; exploratory mocks permit temporary UI-local state only behind an explicit handshake and are excluded from stable builds.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/9cff349e095f-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/9cff349e095f-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart TB
+     subgraph USER_SESS["Interactive User Session (Medium IL)"]
+@@ -144,6 +153,9 @@ flowchart TB
+     end
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ ## 3. Exhaustive Functional Parity Matrix (Fan Control V289 Baseline)
+ 
+ Fan Control's verified release baseline is **V289** (`version.json` commit `ad6a689`), encompassing **V238** (PawnIO replacing WinRing0 after Windows Defender flagged `FanControl.sys` as `Trojan:Win32/Vigorf.A` on 2025-09-04), **V259** (PawnIO 2.1.0 signature update + progressive `Start %` ramp), **V267** (manual calibration avoid regions), **V268** (Windows Service + ADLX 1.5), **V282-V285** (LHM history/logging removal, Exclude USB Storage, manual calibration ignores offset, Mix Min/Max ignores nulls), **V286** (`Maximum %` control limit), **V287** (Time Average absorbs nulls, IPC unavailable states, hidden section counts), **V288** (standalone Fan Speeds section removed, `Ctrl` fine / `Shift` axis-lock graph editing, auto-hide empty sections), and **V289** (explicit `None`/`Default`/`Custom` paired sensor states with default highlighted). [2][3][4][5][6]
+@@ -721,6 +733,15 @@ PowerTamer therefore requires ADR 0016 crash-safe journaling, bidirectional core
+ 
+ ### 9.1 Logical Module Architecture (`#121` Zero-I/O Core)
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/0ec2129b1877-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/0ec2129b1877-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart LR
+     subgraph ENGINE_MODS["Pure Rust Domain Modules (Zero I/O, Virtual Clock — Internal Modules First)"]
+@@ -759,6 +780,9 @@ flowchart LR
+     CTRL -->|"Same Real Engine + Shared Fixtures"| MOCK
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ ### 9.2 Non-Frozen Rust Type Sketches (Updated for Revision 2.1)
+ 
+ > **Contract Stability Notice:** Types below are illustrative design sketches for `#121` preparation; IPC schemas remain unfrozen until `#239`, `#59`, and ADR 0006 Cooling sections are specified.
+@@ -841,6 +865,15 @@ pub struct ControlStatusView {
+ 
+ Cooling remains a **P2** workstream paused after consolidating PR `#276` and `#285` so P0/P1 reliability and shared infrastructure land first.
+ 
++<!-- mermaid-render:start -->
++<picture>
++  <source media="(prefers-color-scheme: dark)" srcset="../.mermaid/04e69652f1de-dark.svg">
++  <img alt="Mermaid diagram" src="../.mermaid/04e69652f1de-light.svg">
++</picture>
++
++<details>
++<summary>Mermaid source</summary>
++
+ ```mermaid
+ flowchart LR
+     P0["Pre-Pause Cleanup (Now)\nReconcile PR #276 & #285 UI Shells\n(Exploratory Only, No New Engine)\n-> PAUSE COOLING (P2)"]
+@@ -853,6 +886,9 @@ flowchart LR
+     P0 --> P1 --> M1 --> M2 --> M3 --> M4
+ ```
+ 
++</details>
++<!-- mermaid-render:end -->
++
+ ### 10.1 Execution Sequence Mapped to Existing & Candidate Issues
+ 
+ | Phase | Existing Issues | Concrete Exit Gate | Candidate New Tasks / RFCs (Only When Resuming) |

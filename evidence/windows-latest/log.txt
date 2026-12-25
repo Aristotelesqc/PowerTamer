@@ -1,0 +1,126 @@
+== npm ci --ignore-scripts --no-audit --no-fund --prefix tools/mermaid-render
+
+added 38 packages in 3s
+exit 0
+== npm ci took 4 s; 35244 KB; 39 folders
+== npm --prefix tools/mermaid-render test
+
+> powertamer-mermaid-render@0.1.0 test
+> node --test render.test.mjs
+
+▶ transformMarkdown
+  ✔ wraps bare mermaid fences with relative light/dark picture paths and details (3.1623ms)
+  ✔ computes correct relative paths for root, docs, and nested app files (0.3843ms)
+  ✔ updates managed blocks when the author edits Mermaid source inside details (0.2575ms)
+  ✔ does not touch mermaid fences quoted inside an outer markdown fence (0.2424ms)
+  ✔ respects single-block and whole-file ignore markers and HTML comments (0.1597ms)
+  ✔ extracts and escapes accTitle or front-matter title into img alt (0.2641ms)
+  ✔ preserves CRLF line endings while keeping identical content hashes (0.1969ms)
+  ✔ throws on an unclosed managed block marker (0.4202ms)
+✔ transformMarkdown (6.1912ms)
+▶ syncRepo with Mermaid v13
+  ✔ renders real light and dark SVGs, passes --check, and prunes orphans on edit (217.0256ms)
+✔ syncRepo with Mermaid v13 (217.2002ms)
+ℹ tests 9
+ℹ suites 2
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 295.3838
+exit 0
+== documented command, from the repository root, before any render (the real tree has 23 blocks)
+== npm --prefix tools/mermaid-render run check
+
+> powertamer-mermaid-render@0.1.0 check
+> node render.mjs --check
+
+Mermaid diagrams OK (0 unique diagram(s) across 1 Markdown files).
+exit 0
+== same check with the real root
+== node tools/mermaid-render/render.mjs --check
+Mermaid SVGs or Markdown wrappers are out of sync:
+  update md:     apps/ui/harness/VISION.md
+  update md:     docs/product-vision.md
+  update md:     docs/research/2026-12-04-windows-platform-behaviour.md
+  update md:     docs/research/2026-12-06-locked-session-display.md
+  update md:     docs/research/2026-12-14-cooling-fan-control-parity-review-rev1.md
+  update md:     docs/research/2026-12-14-cooling-fan-control-parity-review-rev2.md
+  update md:     docs/research/2026-12-14-cooling-fan-control-parity.md
+  write svg:     docs/.mermaid/a9ac1e8baba0-light.svg
+  write svg:     docs/.mermaid/a9ac1e8baba0-dark.svg
+  write svg:     docs/.mermaid/ca787fc7d6d3-light.svg
+  write svg:     docs/.mermaid/ca787fc7d6d3-dark.svg
+  write svg:     docs/.mermaid/e11dd6c45eb9-light.svg
+  write svg:     docs/.mermaid/e11dd6c45eb9-dark.svg
+  write svg:     docs/.mermaid/75c9d29f9334-light.svg
+  write svg:     docs/.mermaid/75c9d29f9334-dark.svg
+  write svg:     docs/.mermaid/994913f11e70-light.svg
+  write svg:     docs/.mermaid/994913f11e70-dark.svg
+  write svg:     docs/.mermaid/c0f8bc6a33b4-light.svg
+  write svg:     docs/.mermaid/c0f8bc6a33b4-dark.svg
+  write svg:     docs/.mermaid/846a438356c3-light.svg
+  write svg:     docs/.mermaid/846a438356c3-dark.svg
+  write svg:     docs/.mermaid/ab7deef55368-light.svg
+  write svg:     docs/.mermaid/ab7deef55368-dark.svg
+  write svg:     docs/.mermaid/a3a3ba47796a-light.svg
+  write svg:     docs/.mermaid/a3a3ba47796a-dark.svg
+  write svg:     docs/.mermaid/d30834ab0ac4-light.svg
+  write svg:     docs/.mermaid/d30834ab0ac4-dark.svg
+  write svg:     docs/.mermaid/eacd00816d38-light.svg
+  write svg:     docs/.mermaid/eacd00816d38-dark.svg
+  write svg:     docs/.mermaid/eda731babbc3-light.svg
+  write svg:     docs/.mermaid/eda731babbc3-dark.svg
+  write svg:     docs/.mermaid/5dd66779dbbc-light.svg
+  write svg:     docs/.mermaid/5dd66779dbbc-dark.svg
+  write svg:     docs/.mermaid/76082f8cdaba-light.svg
+  write svg:     docs/.mermaid/76082f8cdaba-dark.svg
+  write svg:     docs/.mermaid/ad45a34aa318-light.svg
+  write svg:     docs/.mermaid/ad45a34aa318-dark.svg
+  write svg:     docs/.mermaid/8b57b40b7765-light.svg
+  write svg:     docs/.mermaid/8b57b40b7765-dark.svg
+  write svg:     docs/.mermaid/69b6bc86e87b-light.svg
+  write svg:     docs/.mermaid/69b6bc86e87b-dark.svg
+  write svg:     docs/.mermaid/34528fc24952-light.svg
+  write svg:     docs/.mermaid/34528fc24952-dark.svg
+  write svg:     docs/.mermaid/4fb5c2333263-light.svg
+  write svg:     docs/.mermaid/4fb5c2333263-dark.svg
+  write svg:     docs/.mermaid/e48f9a375854-light.svg
+  write svg:     docs/.mermaid/e48f9a375854-dark.svg
+  write svg:     docs/.mermaid/9cff349e095f-light.svg
+  write svg:     docs/.mermaid/9cff349e095f-dark.svg
+  write svg:     docs/.mermaid/0ec2129b1877-light.svg
+  write svg:     docs/.mermaid/0ec2129b1877-dark.svg
+  write svg:     docs/.mermaid/04e69652f1de-light.svg
+  write svg:     docs/.mermaid/04e69652f1de-dark.svg
+Run: npm --prefix tools/mermaid-render run render
+exit 1
+== node tools/mermaid-render/render.mjs
+Rendered 23 unique diagram(s) across 124 Markdown files (md updated: 7, svgs written: 46, orphans removed: 0).
+exit 0
+== render took 1 s
+== node tools/mermaid-render/render.mjs --check
+Mermaid diagrams OK (23 unique diagram(s) across 124 Markdown files).
+exit 0
+== check took 1 s
+== repair: damage one SVG, run the advertised repair, check again
+== node tools/mermaid-render/render.mjs --check
+Mermaid SVGs or Markdown wrappers are out of sync:
+  write svg:     docs/.mermaid/04e69652f1de-light.svg
+Run: npm --prefix tools/mermaid-render run render
+exit 1
+== node tools/mermaid-render/render.mjs
+Rendered 23 unique diagram(s) across 124 Markdown files (md updated: 0, svgs written: 0, orphans removed: 0).
+exit 0
+== node tools/mermaid-render/render.mjs --check
+Mermaid SVGs or Markdown wrappers are out of sync:
+  write svg:     docs/.mermaid/04e69652f1de-light.svg
+Run: npm --prefix tools/mermaid-render run render
+exit 1
+== node tools/mermaid-render/render.mjs --force
+Rendered 23 unique diagram(s) across 124 Markdown files (md updated: 0, svgs written: 1, orphans removed: 0).
+exit 0
+== node tools/mermaid-render/render.mjs --check
+Mermaid diagrams OK (23 unique diagram(s) across 124 Markdown files).
+exit 0

@@ -1,0 +1,8 @@
+ apps/ui/harness/VISION.md                          | 72 ++++++++++++++++++++++
+ docs/product-vision.md                             | 36 +++++++++++
+ .../2026-12-04-windows-platform-behaviour.md       | 36 +++++++++++
+ docs/research/2026-12-06-locked-session-display.md | 60 ++++++++++++++++++
+ ...12-14-cooling-fan-control-parity-review-rev1.md | 12 ++++
+ ...12-14-cooling-fan-control-parity-review-rev2.md | 24 ++++++++
+ .../2026-12-14-cooling-fan-control-parity.md       | 36 +++++++++++
+ 7 files changed, 276 insertions(+)
