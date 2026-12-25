@@ -505,8 +505,11 @@ Stop-Core
 Write-Host '18. Without administrator rights, pwrtmr starts PowerTamer again. When it cannot, the installer does.'
 function Start-Basic([string]$Path, [string]$Arguments) {
     runas.exe /trustlevel:0x20000 /machine:amd64 "`"$Path`" $Arguments" | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "Could not start $Path without administrator rights." }
+    if ($LASTEXITCODE -ne 0) { throw "Could not start $Path without administrator rights ($LASTEXITCODE)." }
 }
+# Only administrators can read the folders of the runner.
+$copy = Join-Path $env:LOCALAPPDATA 'Temp\test-installer-setup.exe'
+Copy-Item -LiteralPath $Installer -Destination $copy
 Start-Basic $core '--background'
 Wait-Until 'the core answers' { Test-CoreAnswers }
 # The last answer is the one of an older pwrtmr, which does not know the command.
@@ -516,7 +519,7 @@ foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway', '2 statu
     Set-Answers 'real', $answer
     $held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
     try {
-        Start-Basic $Installer '/S'
+        Start-Basic $copy '/S'
         Wait-Until 'the installer starts PowerTamer again' { (Get-Log)[-1] -clike '*core started again*' -and @(Get-Log).Count -gt $lines }
     } finally {
         $held.Close()
