@@ -85,42 +85,105 @@ fn online(options: Options) -> Output {
         Some((tag, profile)) => PipeTarget::Mock(tag, profile),
         None => PipeTarget::Real,
     };
-    let quit = options.command == Command::Quit;
-    let is_version = options.command == Command::Version;
     let core = install.join("powertamer.exe");
-    let pipe = |timeout| {
-        transport::run(
-            &core,
-            &target,
-            quit.then(|| options.params.clone()),
-            options.no_wait,
-            is_version,
-            timeout,
+    let call = transport::Call {
+        request: options.request,
+        quit: options.command == Command::Quit,
+        no_wait: options.no_wait,
+    };
+    let pipe = |timeout| transport::run(&core, &target, &call, timeout);
+    let not_running = || Output(10, json!({"status":"not_running"}));
+    if options.command == Command::Version {
+        return match pipe(options.timeout) {
+            Ok((welcome, _)) => text(format!(
+                "{}\n{}",
+                version("pwrtmr"),
+                welcome["core_version"]
+                    .as_str()
+                    .unwrap()
+                    .split('@')
+                    .next()
+                    .unwrap()
+            )),
+            Err(Error::Offline) if matches!(target, PipeTarget::Mock(..)) => not_running(),
+            Err(Error::Offline) => text(version("pwrtmr")),
+            Err(error) => transport_error(error),
+        };
+    }
+    let mut launched = None;
+    let answer = if matches!(target, PipeTarget::Mock(..)) {
+        // A mock is alone: neither the real core nor the saved settings stand in for it.
+        pipe(options.timeout)
+            .map(|(_, frame)| frame)
+            .map_err(|error| match error {
+                Error::Offline => not_running(),
+                error => transport_error(error),
+            })
+    } else {
+        offline::dispatch(
+            options.timeout,
+            pipe,
+            |budget| {
+                let ask =
+                    |method: &str, params: &Value| offline::ask(&core, method, params, budget);
+                match (&options.command, &call.request) {
+                    (Command::Start, _) => match launch::start(&core) {
+                        Ok(process) => {
+                            launched = Some(process);
+                            options
+                                .no_wait
+                                .then(|| Output(0, json!({"status":"started"})))
+                        }
+                        Err(error) => Some(transport_error(error)),
+                    },
+                    (command @ Command::Get(_), Some((method, params))) => Some(
+                        ask(method, params)
+                            .map_or_else(|output| output, |result| output::answer(result, command)),
+                    ),
+                    (Command::Action(_), Some((method, params))) => match ask(method, params) {
+                        // It is starting or stopping, so ask it again.
+                        Err(output) if output.1["reason"] == "core_not_answering" => None,
+                        Err(output) => Some(output),
+                        Ok(_) => Some(failure("invalid_frame", &Value::Null)),
+                    },
+                    (command, _) => match offline::status(&core, budget) {
+                        Err(output) => Some(output),
+                        Ok(running) if *command == Command::Status => Some(Output(
+                            0,
+                            json!({"status":"ok","result":{"running":running,"source":"saved"}}),
+                        )),
+                        Ok(true) => None,
+                        Ok(false) => Some(Output(0, json!({"status":"not_running"}))),
+                    },
+                }
+            },
+            match options.command {
+                Command::Start => transport_error(Error::Timeout("starting")),
+                Command::Action(_) => failure("core_not_answering", &Value::Null),
+                _ => transport_error(Error::Timeout("connecting")),
+            },
         )
     };
-    if matches!(target, PipeTarget::Real) && !is_version {
-        return offline::dispatch(quit, options.timeout, pipe, |budget| {
-            offline::status(&core, budget)
-        });
-    }
-    match pipe(options.timeout) {
-        Ok((welcome, _)) if is_version => text(format!(
-            "{}\n{}",
-            version("pwrtmr"),
-            welcome["core_version"]
-                .as_str()
-                .unwrap()
-                .split('@')
-                .next()
-                .unwrap()
-        )),
-        Ok((_, frame)) => output::response(frame, quit),
-        Err(Error::Offline) if matches!(target, PipeTarget::Mock(..)) => {
-            Output(10, json!({"status":"not_running"}))
+    let mut output = match answer {
+        Err(output) => output,
+        Ok(_) if options.command == Command::Start => {
+            // The core that this command launched ends at once when another one came first.
+            if launched.as_ref().is_some_and(launch::running) {
+                Output(
+                    0,
+                    json!({"status":"started","result":{"core_version":env!("POWERTAMER_SEMVER")}}),
+                )
+            } else {
+                Output(0, json!({"status":"already_running"}))
+            }
         }
-        Err(Error::Offline) if is_version => text(version("pwrtmr")),
-        Err(error) => transport_error(error),
+        Ok(frame) => output::response(frame, &options.command),
+    };
+    // Both ways to answer checked that `powertamer.exe` and this program are the same build.
+    if options.command == Command::Status && output.0 == 0 {
+        output.1["result"]["commit"] = json!(option_env!("POWERTAMER_COMMIT_SHA"));
     }
+    output
 }
 
 #[cfg(windows)]
@@ -133,6 +196,8 @@ fn transport_error(error: transport::Error) -> Output {
             3,
             json!({"status":"stopped","result":{"restoration":"unknown"}}),
         ),
+        Error::Unanswered => failure("degraded", &json!({"write_outcome":"uncertain"})),
+        Error::JobNoBreakaway => failure("job_no_breakaway", &Value::Null),
         Error::Peer => failure("peer_check_failed", &Value::Null),
         Error::Version => failure("version_mismatch", &Value::Null),
         Error::Failed => failure("os_error", &Value::Null),
@@ -153,6 +218,7 @@ fn main() -> ExitCode {
     let fallback_json =
         raw.iter().any(|arg| arg == "--json") && !raw.iter().any(|arg| arg == "--kv");
     let decoded: Option<Vec<_>> = raw.into_iter().map(|arg| arg.into_string().ok()).collect();
+    let mut settings = false;
     let (json, result) = match decoded {
         None => (fallback_json, failure("invalid_arg", &Value::Null)),
         Some(args) => match args::parse(&args, env!("POWERTAMER_BUILD_CHANNEL") == "stable") {
@@ -167,11 +233,18 @@ fn main() -> ExitCode {
             }
             Ok(options) => {
                 let json = options.json;
+                settings = matches!(options.command, Command::Get(_));
                 (json, online(options))
             }
         },
     };
-    if writeln!(std::io::stdout().lock(), "{}", result.render(json)).is_err() {
+    if writeln!(
+        std::io::stdout().lock(),
+        "{}",
+        result.render(json, settings)
+    )
+    .is_err()
+    {
         return ExitCode::FAILURE;
     }
     ExitCode::from(result.0)
@@ -195,10 +268,16 @@ mod tests {
     }
 
     #[test]
-    fn every_catalog_explains_the_quit_controls() {
+    fn every_catalog_explains_the_commands() {
         for catalog in super::Catalog::all() {
             let help = super::help(catalog);
             for flag in [
+                "pwrtmr status",
+                "pwrtmr start",
+                "pwrtmr quit",
+                "pwrtmr get",
+                "pwrtmr action",
+                "--expect-revision",
                 "--timeout",
                 "--no-wait",
                 "--require-clean",

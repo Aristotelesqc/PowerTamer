@@ -1,11 +1,11 @@
-//! A missing session pipe is ambiguous. Only the matching core's read-only
-//! singleton query can distinguish an absent core from one that is starting.
+//! A missing session pipe is ambiguous. Only the matching `powertamer.exe` can tell an absent core
+//! from one that is starting, and read the saved settings.
 use crate::{
     launch,
     output::{self, Output},
-    transport::Error,
+    transport::{self, Error},
 };
-use powertamer_contracts::{ErrorCode, Request, RequestType, Response, windows_pipe};
+use powertamer_contracts::{ErrorCode, Response, windows_pipe};
 use serde_json::{Value, json};
 use std::{
     path::Path,
@@ -28,7 +28,7 @@ fn is_pre_parse_error(reply: &Response) -> bool {
         })
 }
 
-fn decode(id: &str, code: u32, bytes: &[u8]) -> Result<bool, Output> {
+fn decode(id: &str, code: u32, bytes: &[u8]) -> Result<Value, Output> {
     let invalid = || output::failure("invalid_frame", &Value::Null);
     let reply: Response = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     let matching_ids =
@@ -37,11 +37,10 @@ fn decode(id: &str, code: u32, bytes: &[u8]) -> Result<bool, Output> {
         return Err(invalid());
     }
     match reply.into_result() {
-        Ok(result) if code == 0 => result["running"].as_bool().ok_or_else(invalid),
+        Ok(result) if code == 0 => Ok(result),
         Ok(_) => Err(invalid()),
         Err(error) => {
-            let frame = json!({"ok":false,"error":error});
-            let out = output::response(frame, false);
+            let out = output::error(&json!(error));
             Err(if u32::from(out.0) == code {
                 out
             } else {
@@ -51,16 +50,22 @@ fn decode(id: &str, code: u32, bytes: &[u8]) -> Result<bool, Output> {
     }
 }
 
+/// Whether a core runs in this session.
 pub fn status(core: &Path, budget: Duration) -> Result<bool, Output> {
+    running(&ask(core, "core.status", &json!({}), budget)?)
+}
+
+fn running(result: &Value) -> Result<bool, Output> {
+    result["running"]
+        .as_bool()
+        .ok_or_else(|| output::failure("invalid_frame", &Value::Null))
+}
+
+/// Asks `powertamer.exe` once, without a running core (ADR 0035 §3).
+pub fn ask(core: &Path, method: &str, params: &Value, budget: Duration) -> Result<Value, Output> {
     let failed = || output::failure("os_error", &Value::Null);
     let id = windows_pipe::new_instance_id().map_err(|_| failed())?;
-    let request = Request {
-        envelope: RequestType::Request,
-        id: id.clone(),
-        correlation_id: id.clone(),
-        method: "core.status".into(),
-        params: json!({}),
-    };
+    let request = transport::request(id.clone(), method, params);
     let bytes = serde_json::to_vec(&request).map_err(|_| failed())?;
     let (code, reply) = launch::exchange(core, &bytes, budget).map_err(|e| match e {
         Error::Timeout(stage) => Output(12, json!({"status":"timeout","details":{"stage":stage}})),
@@ -69,51 +74,36 @@ pub fn status(core: &Path, budget: Duration) -> Result<bool, Output> {
     decode(&id, code, &reply)
 }
 
+/// Gives back the answer of the core. The first time that no core answers, `offline` gives the result
+/// of the command, or nothing when a core should answer soon. `expired` is the result when none does.
 pub fn dispatch(
-    quit: bool,
     timeout: Duration,
     mut pipe: impl FnMut(Duration) -> Result<(Value, Value), Error>,
-    probe: impl FnOnce(Duration) -> Result<bool, Output>,
-) -> Output {
+    offline: impl FnOnce(Duration) -> Option<Output>,
+    expired: Output,
+) -> Result<Value, Output> {
     let until = Instant::now() + timeout;
     let remaining = || until.saturating_duration_since(Instant::now());
-    let mut probe = Some(probe);
+    let mut offline = Some(offline);
     loop {
         if remaining().is_zero() {
-            return connect_timeout();
+            return Err(expired);
         }
         match pipe(remaining()) {
             Err(Error::Offline) => {}
-            Err(error) => return super::transport_error(error),
-            Ok((_, frame)) => return output::response(frame, quit),
+            Err(error) => return Err(super::transport_error(error)),
+            Ok((_, frame)) => return Ok(frame),
         }
-        if let Some(check) = probe.take() {
-            if remaining().is_zero() {
-                return connect_timeout();
-            }
-            let running = match check(remaining()) {
-                Ok(running) => running,
-                Err(out) => return out,
-            };
-            if !quit {
-                return Output(
-                    0,
-                    json!({"status":"ok","result":{"running":running,"source":"saved"}}),
-                );
-            }
-            if !running {
-                return Output(0, json!({"status":"not_running"}));
-            }
+        if remaining().is_zero() {
+            return Err(expired);
+        }
+        if let Some(offline) = offline.take()
+            && let Some(output) = offline(remaining())
+        {
+            return Err(output);
         }
         std::thread::sleep(remaining().min(Duration::from_millis(250)));
     }
-}
-
-fn connect_timeout() -> Output {
-    Output(
-        12,
-        json!({"status":"timeout","details":{"stage":"connecting"}}),
-    )
 }
 
 #[cfg(test)]
@@ -128,8 +118,23 @@ mod tests {
         assert!(core.is_absolute());
         let timeout = Duration::from_secs(5);
         if let Err(error) = status(&core, timeout) {
-            panic!("{}", error.render(true));
+            panic!("{}", error.render(true, false));
         }
+        // The core is not started here. The installer test does that, with the installed programs.
+        let saved = ask(
+            &core,
+            "section.get",
+            &json!({"section":"keepAwake"}),
+            timeout,
+        );
+        match saved {
+            Ok(result) => assert_eq!(result["source"], "saved"),
+            Err(error) => panic!("{}", error.render(true, false)),
+        }
+        let params = json!({"section":"general","action_id":"updates.check_now","params":{}});
+        let refused = ask(&core, "section.action", &params, timeout).unwrap_err();
+        assert_eq!(refused.0, 10);
+        assert_eq!(refused.1["reason"], "requires_core");
         let input=json!({"envelope":"request","method":"test.unsupported","id":"a","correlation_id":"a","params":{}}).to_string();
         let (code, bytes) = launch::exchange(&core, input.as_bytes(), timeout).unwrap();
         assert_eq!(code, 13);
@@ -144,16 +149,14 @@ mod tests {
     fn only_an_authenticated_matching_success_proves_absence() {
         let mut frame = json!({"envelope":"response","id":"a","correlation_id":"a","ok":true,"result":{"running":false}});
         let bytes = serde_json::to_vec(&frame).unwrap();
-        assert_eq!(decode("a", 0, &bytes).ok(), Some(false));
+        let answer = decode("a", 0, &bytes).ok().unwrap();
+        assert_eq!(running(&answer).ok(), Some(false));
         assert!(decode("a", 5, &bytes).is_err());
         assert!(decode("b", 0, &bytes).is_err());
         frame["result"] = json!({});
-        assert_eq!(
-            decode("a", 0, &serde_json::to_vec(&frame).unwrap())
-                .unwrap_err()
-                .0,
-            1
-        );
+        let bytes = serde_json::to_vec(&frame).unwrap();
+        let answer = decode("a", 0, &bytes).ok().unwrap();
+        assert_eq!(running(&answer).unwrap_err().0, 1);
     }
 
     #[test]
@@ -168,7 +171,10 @@ mod tests {
         let timeout_bytes = serde_json::to_vec(&timeout).unwrap();
         let decoded = decode("a", 12, &timeout_bytes).unwrap_err();
         assert_eq!(decoded.0, 12);
-        assert_eq!(decoded.render(false), "status=timeout reason=timeout");
+        assert_eq!(
+            decoded.render(false, false),
+            "status=timeout reason=timeout"
+        );
 
         // Mismatched exit code, non-pre-parse errors, and ok:true with null ids stay rejected.
         assert_eq!(decode("a", 1, &timeout_bytes).unwrap_err().0, 1);
@@ -200,29 +206,49 @@ mod tests {
         );
     }
     #[test]
-    fn absent_is_success_only_after_probe_and_a_sent_quit_is_never_retried() {
-        let offline = |_| Err(Error::Offline);
+    fn the_first_silence_decides_and_a_sent_request_is_never_repeated() {
         let budget = Duration::from_secs(2);
-        let absent = dispatch(true, budget, offline, |_| Ok(false));
-        assert_eq!(absent.render(false), "status=not_running");
-        assert_eq!(absent.0, 0);
-        let held = dispatch(false, budget, offline, |_| Ok(true));
-        assert_eq!(held.render(false), "status=ok running=true source=saved");
+        let expired = || output::failure("core_not_answering", &Value::Null);
+        let absent = dispatch(
+            budget,
+            |_| Err(Error::Offline),
+            |_| Some(Output(0, json!({"status":"not_running"}))),
+            expired(),
+        );
+        assert_eq!(
+            absent.unwrap_err().render(false, false),
+            "status=not_running"
+        );
+
         let mut calls = 0;
+        let mut questions = 0;
         let stopped = dispatch(
-            true,
             budget,
             |_| {
                 calls += 1;
-                if calls == 1 {
-                    Err(Error::Offline)
-                } else {
-                    Err(Error::Timeout("restoring"))
+                match calls {
+                    1 | 2 => Err(Error::Offline),
+                    _ => Err(Error::Timeout("restoring")),
                 }
             },
-            |_| Ok(true),
+            |_| {
+                questions += 1;
+                None
+            },
+            expired(),
         );
-        assert_eq!(calls, 2);
-        assert_eq!(stopped.render(false), "status=timeout stage=restoring");
+        assert_eq!((calls, questions), (3, 1));
+        assert_eq!(
+            stopped.unwrap_err().render(false, false),
+            "status=timeout stage=restoring"
+        );
+
+        let silent = dispatch(
+            Duration::from_millis(100),
+            |_| Err(Error::Offline),
+            |_| None,
+            expired(),
+        );
+        assert_eq!(silent.unwrap_err().0, 10);
     }
 }

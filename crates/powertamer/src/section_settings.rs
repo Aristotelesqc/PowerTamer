@@ -710,6 +710,18 @@ mod tests {
     }
 
     #[test]
+    fn every_action_names_its_section() {
+        for section in Section::ACTIVE.into_iter().chain(Section::RESERVED) {
+            for action in actions(section, None) {
+                assert_eq!(Section::of_action(&action.action_id), Some(section));
+            }
+        }
+        for unknown in ["", "general", "nothing.here"] {
+            assert_eq!(Section::of_action(unknown), None);
+        }
+    }
+
+    #[test]
     fn general_lists_every_update_action_as_unavailable() {
         let expected = updates_unavailable_reason(crate::build_info::channel());
         let general = actions(Section::General, None);

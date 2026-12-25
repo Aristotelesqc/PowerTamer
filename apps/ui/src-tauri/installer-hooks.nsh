@@ -321,14 +321,29 @@ Function ${UN}PtRestart
   ${EndIf}
   ${If} $PtCoreStopped = 1
     StrCpy $PtCoreStopped 0
-    ; As the signed-in user even when the installer is elevated, and without opening a window.
-    ; A build without pwrtmr may not know the option.
     ${If} ${FileExists} "${PT_CLIENT}"
-      nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
+      UserInfo::GetAccountType
+      Pop $PtStartResult
+      ${If} $PtStartResult == "Admin"
+        ; As the signed-in user even when the installer is elevated. This one cannot hide the console.
+        nsis_tauri_utils::RunAsUser "${PT_CLIENT}" "start --no-wait"
+      ${Else}
+        nsExec::Exec /TIMEOUT=30000 '"${PT_CLIENT}" start --no-wait'
+      ${EndIf}
+      Pop $PtStartResult
+      ${If} $PtStartResult != "0"
+        ; For example, the job of the installer does not let a core outlive it. This one starts the core
+        ; from the Windows shell, so PowerTamer never stays stopped (ADR 0025 section 4).
+        Push "pwrtmr did not start the core (result $PtStartResult)"
+        Call ${UN}PtLog
+        nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" "--background"
+        Pop $PtStartResult
+      ${EndIf}
     ${Else}
+      ; A build without pwrtmr may not know the option.
       nsis_tauri_utils::RunAsUser "$INSTDIR\powertamer.exe" ""
+      Pop $PtStartResult
     ${EndIf}
-    Pop $PtStartResult
     Push "core started again (result $PtStartResult)"
     Call ${UN}PtLog
   ${EndIf}

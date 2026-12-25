@@ -75,7 +75,7 @@ function Get-Core {
 
 function Test-CoreAnswers {
     # While no core answers, pwrtmr succeeds too, but adds source=saved.
-    (& $client status 2>$null | Out-String).Trim() -ceq 'status=ok running=true'
+    (& $client status 2>$null | Out-String).Trim() -cmatch '^status=ok running=true( commit=[0-9a-f]{40})?$'
 }
 
 function Set-Marks {
@@ -104,6 +104,24 @@ function Assert-Restarted($Previous) {
 function Stop-Core {
     & $client quit | Out-Host
     Wait-Until 'the core has ended' { -not (Get-Core) }
+}
+
+# Puts the built pwrtmr back in place of the stand-in, and gives back the calls that this one got.
+function Restore-Client {
+    Wait-Until 'the stand-in has ended' {
+        -not (Get-Process -Name pwrtmr -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $client })
+    }
+    Get-Calls
+    Copy-Item -LiteralPath (Join-Path $Built 'pwrtmr.exe') -Destination $client -Force
+}
+
+# Runs one command of the installed pwrtmr, and compares its exit code and its first line.
+function Assert-Answer([string[]]$Arguments, [int]$Code, [string]$Line) {
+    $answer = @(& $client @Arguments)
+    if ($LASTEXITCODE -ne $Code -or $answer[0] -cnotlike $Line) {
+        throw "pwrtmr $Arguments answered $LASTEXITCODE, not ${Code}: $($answer -join ' | ')"
+    }
+    $answer
 }
 
 function Get-Log { @(Get-Content -LiteralPath (Join-Path $app 'logs\installer.log')) }
@@ -198,6 +216,23 @@ if ($LASTEXITCODE -ne 0 -or -not $version.StartsWith('pwrtmr ')) { throw "Unexpe
 $answer = (& $client quit | Out-String).TrimEnd()
 if ($LASTEXITCODE -ne 0 -or $answer -cne 'status=not_running') { throw "Unexpected answer to quit: $answer" }
 
+# With no core, pwrtmr reads the saved settings and does not run an action. Then it starts one. The
+# core can raise the revision by itself, so only the answers of the same section say what it is.
+$ok = 'status=ok section=general revision='
+$null = Assert-Answer 'get', 'general', 'theme' 0 "${ok}1 source=saved"
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=dark' 10 'status=refused reason=requires_core'
+$null = Assert-Answer 'start' 0 "status=started core_version=$(($version -split ' ')[1])"
+$null = Assert-Answer 'start' 0 'status=already_running'
+if (@(Get-Core).Count -ne 1) { throw 'Expected exactly one core.' }
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=dark' 0 "${ok}*"
+$answer = Assert-Answer 'get', 'general', 'theme' 0 "${ok}*"
+if ($answer[1] -cne 'field=theme value=dark') { throw "The setting did not change: $($answer[1])" }
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=blue' 11 'status=rejected reason=out_of_bounds field=theme*'
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=system', '--expect-revision', '0' 5 `
+    'status=refused reason=revision_conflict*'
+$null = Assert-Answer 'action', 'general.set_theme', 'theme=system' 0 "${ok}*"
+Stop-Core
+
 Write-Host '2. An install waits for a short command to end by itself.'
 $running = Start-Core
 Set-Answers 'real'
@@ -257,7 +292,9 @@ if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' 
 Assert-Restarted $first
 $first = Get-Core
 
-Write-Host '6. An install that cannot replace the core changes nothing either.'
+Write-Host '6. An install that cannot replace the core changes nothing either, and has pwrtmr start it again.'
+Set-Answers 'real', 'real'
+$before = Get-Marks
 $held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
 try {
     Install 2
@@ -266,6 +303,9 @@ try {
 }
 Assert-Refused 'powertamer.exe is in use'
 if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
+Wait-Until 'the installer starts PowerTamer again' { Get-Core }
+$calls = @(Restore-Client)
+if ($calls.Count -ne 2 -or $calls[1] -cne 'start --no-wait') { throw "Unexpected calls: $($calls -join ' | ')" }
 Assert-Restarted $first
 $first = Get-Core
 
@@ -437,7 +477,37 @@ Assert-Installed
 Assert-Restarted $first
 Stop-Core
 
-Write-Host '18. With nothing running, the uninstaller also removes the folder of pwrtmr.'
+Write-Host '18. Without administrator rights, the same, and PowerTamer starts again even if pwrtmr refuses to.'
+function Start-Basic([string]$Path, [string]$Arguments) {
+    runas.exe /trustlevel:0x20000 /machine:amd64 "`"$Path`" $Arguments" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Could not start $Path without administrator rights." }
+}
+Start-Basic $core '--background'
+Wait-Until 'the core answers' { Test-CoreAnswers }
+foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway') {
+    $first = Get-Core
+    $lines = @(Get-Log).Count
+    Set-Answers 'real', $answer
+    $held = [IO.File]::Open($core, 'Open', 'Read', 'Read')
+    try {
+        Start-Basic $Installer '/S'
+        Wait-Until 'the installer starts PowerTamer again' { (Get-Log)[-1] -clike '*core started again*' -and @(Get-Log).Count -gt $lines }
+    } finally {
+        $held.Close()
+    }
+    $end = @(Get-Log)[-2..-1]
+    if ($end[1] -cnotlike '*core started again (result 0)') { throw "Unexpected end: $($end[1])" }
+    if ($answer -cne 'real' -and $end[0] -cnotlike '*pwrtmr did not start the core (result 5)') {
+        throw "The installer did not see the refusal: $($end[0])"
+    }
+    Wait-Until 'PowerTamer runs again' { Get-Core }
+    $calls = @(Restore-Client)
+    if ($calls.Count -ne 2 -or $calls[1] -cne 'start --no-wait') { throw "Unexpected calls: $($calls -join ' | ')" }
+    Assert-Restarted $first
+}
+Stop-Core
+
+Write-Host '19. With nothing running, the uninstaller also removes the folder of pwrtmr.'
 Uninstall
 if (Test-Path -LiteralPath (Split-Path $client)) { throw 'The uninstaller left the folder of pwrtmr.' }
 Get-Log
