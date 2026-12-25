@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Icon from '../../components/Icon.svelte';
   import InfoBar from '../../components/InfoBar.svelte';
   import Select from '../../components/Select.svelte';
   import SettingsCard from '../../components/SettingsCard.svelte';
@@ -25,7 +26,7 @@
 </script>
 
 <SettingsCard title={t('profile-preview-current')} description={t('exploration-profile-' + scenario.profile)}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE8FD;</span>{/snippet}
+  {#snippet icon()}<Icon name="bulleted-list" />{/snippet}
 </SettingsCard>
 <SettingsCard title={t('profile-preview-select')} description={t('profile-preview-select-description')}>
   {#snippet children(_titleId, descriptionId)}

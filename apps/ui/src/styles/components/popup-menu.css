@@ -10,10 +10,10 @@
   }
 }
 
-.pt-menu-glyph {
-  font-family: var(--font-symbol);
-  font-size: var(--text-size-body);
-  line-height: var(--leading-body);
+.pt-menu-icon {
+  flex: none;
+  inline-size: var(--text-size-body);
+  block-size: var(--text-size-body);
 }
 
 .pt-menu-trigger-content {

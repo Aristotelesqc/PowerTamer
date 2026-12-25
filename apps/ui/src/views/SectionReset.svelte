@@ -1,6 +1,7 @@
 <script lang="ts">
   import Button from '../components/Button.svelte';
   import Dialog from '../components/Dialog.svelte';
+  import Icon from '../components/Icon.svelte';
   import SettingsCard from '../components/SettingsCard.svelte';
   import { t } from '../i18n.svelte';
   import type { PatchSettings, SectionSnapshot } from '../section-client';
@@ -68,7 +69,7 @@
 <SettingsCard title={t('ui-section-reset-title')}
   description={t(restorable.length === 0 && snapshot.capability.write_role === 'authorized_writer'
     ? 'ui-section-reset-none' : 'ui-section-reset-description')}>
-  {#snippet icon()}<span class="pt-card-glyph">&#xE777;</span>{/snippet}
+  {#snippet icon()}<Icon name="restore" />{/snippet}
   {#snippet children()}
     <Button bind:element={button} aria-disabled={unavailable || undefined}
       onclick={open}>

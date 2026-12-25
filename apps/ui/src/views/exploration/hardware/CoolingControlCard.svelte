@@ -264,7 +264,7 @@
       </span>
       <details class="tuning-details">
         <summary class="tuning-summary">
-          <span class="tuning-chevron" aria-hidden="true">&#xE70D;</span>
+          <span class="tuning-chevron"><Icon name="chevron-down" /></span>
           <span>{t('cooling-tuning-summary')}</span>
         </summary>
         <div class="tuning-grid">
@@ -526,10 +526,9 @@
   }
 
   .tuning-chevron {
-    display: inline-grid;
-    place-items: center;
-    font-family: var(--font-symbol);
-    font-size: var(--text-size-caption);
+    flex: none;
+    inline-size: var(--space-3);
+    block-size: var(--space-3);
     rotate: -90deg;
   }
 

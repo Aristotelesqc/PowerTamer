@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import Icon from './Icon.svelte';
 
   type Issue = 'number' | 'bounds' | 'step';
 
@@ -179,7 +180,7 @@
         {disabled}
         onmousedown={(event) => event.preventDefault()}
         onclick={() => stepBy(element, 1)}
-      >&#xE70E;</button>
+      ><span class="pt-number-chevron"><Icon name="chevron-up" /></span></button>
       <button
         class="pt-number-step"
         type="button"
@@ -188,7 +189,7 @@
         {disabled}
         onmousedown={(event) => event.preventDefault()}
         onclick={() => stepBy(element, -1)}
-      >&#xE70D;</button>
+      ><span class="pt-number-chevron"><Icon name="chevron-down" /></span></button>
     </div>
   </div>
   {#if inlineErrors}

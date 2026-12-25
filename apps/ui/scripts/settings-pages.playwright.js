@@ -344,7 +344,7 @@ async (page) => {
   const awayCard = main.getByRole('region', { name: 'Switch to Away after', exact: true });
   const overview = main.getByRole('region', { name: 'How the three tiers work', exact: true });
   for (const [card, codepoint] of [[automatic, 0xE7E8], [awayCard, 0xE917], [overview, 0xE946], [expander, 0xE713]]) {
-    const glyph = card.locator('[aria-hidden="true"] > .pt-card-glyph');
+    const glyph = card.locator('[aria-hidden="true"] > .pt-symbol');
     await glyph.waitFor();
     equal((await glyph.textContent()).codePointAt(0), codepoint, 'The decorative glyph matches the Windows reference');
     equal(await glyph.evaluate((node) => getComputedStyle(node).fontFamily.includes('Segoe Fluent Icons')), true,

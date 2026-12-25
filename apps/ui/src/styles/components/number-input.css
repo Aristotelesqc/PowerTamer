@@ -94,9 +94,6 @@
   border-radius: var(--radius-control);
   background-color: transparent;
   color: var(--text-secondary);
-  font-family: var(--font-symbol);
-  font-size: var(--text-size-caption);
-  line-height: var(--leading-caption);
 
   &:disabled {
     color: var(--text-disabled);
@@ -110,6 +107,11 @@
     background-color: var(--control-subtle-active);
     color: var(--text-tertiary);
   }
+}
+
+.pt-number-chevron {
+  inline-size: var(--space-3);
+  block-size: var(--space-3);
 }
 
 .pt-number-error {

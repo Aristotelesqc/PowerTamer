@@ -25,7 +25,8 @@
   import Slider from '../src/components/Slider.svelte';
   import ToggleSwitch from '../src/components/ToggleSwitch.svelte';
   import { untrack } from 'svelte';
-  import { EXPLORATORY_ICONS, ICONS, type IconName } from '../src/icons';
+  import type { IconName } from '../src/icons';
+  import { ICON_NAMES } from './icon-names';
   import { message } from './languages';
   import { MONITOR_ARRANGEMENTS } from './monitor-layout-samples';
 
@@ -65,9 +66,9 @@
     { value: 'efficient', title: text('preview-option-efficient'), description: props.description === true ? text('preview-radio-efficient') : undefined },
   ]);
   const navItems = $derived([
-    { id: 'first', label: text('preview-nav-first'), icon: monitor, group: props.groups === true ? text('preview-navigation') : undefined },
+    { id: 'first', label: text('preview-nav-first'), icon: 'monitor', group: props.groups === true ? text('preview-navigation') : undefined },
     { id: 'disabled', label: text('preview-nav-disabled'), disabled: true, group: props.groups === true ? text('preview-navigation') : undefined },
-    { id: 'second', label: text('preview-nav-second'), icon: monitor, group: props.groups === true ? text('preview-menus') : undefined },
+    { id: 'second', label: text('preview-nav-second'), icon: 'monitor', group: props.groups === true ? text('preview-menus') : undefined },
     { id: 'third', label: text('preview-nav-third'), group: props.groups === true ? text('preview-menus') : undefined },
   ]);
   let includeDisplays = $state(true);
@@ -83,7 +84,7 @@
   ] as const;
   const arrangement = $derived(MONITOR_ARRANGEMENTS[String(props.arrangement)] ?? MONITOR_ARRANGEMENTS['portrait-left']);
   const tiles = $derived(arrangement.tiles.map(({ labelKey, ...tile }) => ({ ...tile, label: text(labelKey) })));
-  const icons = $derived(props.name === 'all' ? [...ICONS, ...EXPLORATORY_ICONS] : [props.name as IconName]);
+  const icons = $derived(props.name === 'all' ? ICON_NAMES : [props.name as IconName]);
   const tone = $derived((props.tone as 'info' | 'success' | 'caution' | 'critical') ?? 'info');
 </script>
 
