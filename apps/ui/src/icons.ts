@@ -56,5 +56,6 @@ export const EXPLORATORY_DRAWINGS = ['fan', 'curve-graph', 'curve-mix', 'sensor-
 export type IconName = keyof typeof SYMBOLS | keyof typeof EXPLORATORY_SYMBOLS | (typeof EXPLORATORY_DRAWINGS)[number];
 
 /** The icons that show an inline direction: a right-to-left page mirrors them (ADR 0043 §4).
+ *  The font also has a mirrored notification bubble and question mark; neither shows a direction.
  *  All are exploratory, so `Icon` leaves the mirroring out of stable builds: a check fails if one joins SYMBOLS. */
 export const DIRECTIONAL_ICONS: readonly IconName[] = ['chevron-right', 'bulleted-list', 'curve-mix'];

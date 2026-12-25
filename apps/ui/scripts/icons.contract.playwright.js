@@ -223,7 +223,8 @@ async (page, { artifactDir } = {}) => {
       await checked.hover();
       await judge('.pt-menu', `open menu, ${theme}, pointer on the checked item`);
       if (artifactDir) await page.screenshot({ path: `${artifactDir}/icons-open-menu-${colorScheme}-${forcedColors}.png` });
-      await page.keyboard.press('Home');
+      // The arrow goes from the button into the open menu.
+      await page.keyboard.press('ArrowDown');
       await page.keyboard.press((await checked.locator('.pt-menu-label').textContent()).trim()[0]);
       expect(await checked.evaluate((node) => node === document.activeElement), `open menu, ${theme}: the first letter of the checked item reaches it`);
       await page.keyboard.press('Escape');
