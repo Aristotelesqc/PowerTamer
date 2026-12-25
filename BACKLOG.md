@@ -13,8 +13,8 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 2 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 49 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 3 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 48 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 2 |
 | [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 186 |
@@ -192,7 +192,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#206](https://github.com/Aristotelesqc/PowerTamer/issues/206) Tray menu: composition rendering with the XAML menu look · backlog · p2
 
 - [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) Isolated mock core and tray instance for parallel UI debugging · in-progress · p1 · 0/6 sub-issues closed
-  - [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297) Build Manager: standalone pt-build CLI, \[profile.preview\], and sealed multi-key cache · in-progress · no priority
+  - [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297) Build Manager: standalone pt-build CLI, \[profile.preview\], and sealed multi-key cache · review · no priority
   - [#449](https://github.com/Aristotelesqc/PowerTamer/issues/449) Installed mock cores take no update.lock and mocks can launch during an install · in-progress · no priority
   - [#528](https://github.com/Aristotelesqc/PowerTamer/issues/528) Mock core: keep-awake from the tray does nothing, and the paused icon is wrong · backlog · p3
   - [#298](https://github.com/Aristotelesqc/PowerTamer/issues/298) Developer Preview Manager: multi-source discovery catalog and isolated preview launcher · backlog · no priority
@@ -276,6 +276,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
+| [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297) Build Manager: standalone pt-build CLI, \[profile.preview\], and sealed multi-key cache | review | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | [#555](https://github.com/Aristotelesqc/PowerTamer/pull/555) | — |
 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) Core process | in-progress | p0 | — | — | — |
 | [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14) Tray icon and native menu | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -291,7 +292,6 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#190](https://github.com/Aristotelesqc/PowerTamer/issues/190) Use the isolated Svelte mock as the product UX development platform | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | enhancement |
 | [#226](https://github.com/Aristotelesqc/PowerTamer/issues/226) Implement the exploratory mock profile and the information architecture shell | in-progress | p1 | — | — | — |
 | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) | in-progress | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
-| [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297) Build Manager: standalone pt-build CLI, \[profile.preview\], and sealed multi-key cache | in-progress | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | [#555](https://github.com/Aristotelesqc/PowerTamer/pull/555) | — |
 | [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset, release and action commands with a generated reference | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | [#556](https://github.com/Aristotelesqc/PowerTamer/pull/556) (draft) | enhancement |
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
@@ -623,12 +623,12 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | --- | --- | --- | --- | --- | --- |
 | [#10](https://github.com/Aristotelesqc/PowerTamer/issues/10) Dependabot and security updates | blocked | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) Installer packaging, code signing and updates | review | p0 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | — | — |
+| [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297) Build Manager: standalone pt-build CLI, \[profile.preview\], and sealed multi-key cache | review | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | [#555](https://github.com/Aristotelesqc/PowerTamer/pull/555) | — |
 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) Repository and delivery foundation | in-progress | p0 | — | — | — |
 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) Installation, autostart, uninstall and release lifecycle | in-progress | p0 | — | — | — |
 | [#56](https://github.com/Aristotelesqc/PowerTamer/issues/56) User-session autostart and clean uninstall with restoration | in-progress | p0 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | — | — |
 | [#191](https://github.com/Aristotelesqc/PowerTamer/issues/191) Activate dev before the first public release and decouple development from release numbering | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) | in-progress | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
-| [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297) Build Manager: standalone pt-build CLI, \[profile.preview\], and sealed multi-key cache | in-progress | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | [#555](https://github.com/Aristotelesqc/PowerTamer/pull/555) | — |
 | [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353) Updater: install, swap and rollback | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
