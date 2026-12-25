@@ -47,17 +47,31 @@ function Wait-Main {
     }
     throw 'essai.ps1 did not start'
 }
+# The X of the window. Windows Terminal is the default terminal of the runner, so its window is the
+# one that a person closes; the older console has a window of its own.
 function Close-Window($main) {
-    foreach ($way in 'x', 'close') {
-        $said = & $con $way $main.ParentProcessId
-        Write-Host "  [$way] $said, answer $LASTEXITCODE"
-        for ($i = 0; $i -lt 16; $i++) {
-            if (-not (Get-Process -Id $main.ParentProcessId -ErrorAction SilentlyContinue)) { return $true }
-            Start-Sleep -Milliseconds 500
-        }
+    $new = @(& $con terminals | Where-Object { $script:terminals -notcontains $_ })
+    if ($new.Count -gt 0) {
+        foreach ($handle in $new) { & $con x-terminal $handle; Write-Host "  [X of Windows Terminal $handle] answer $LASTEXITCODE" }
+    } else {
+        $said = & $con x $main.ParentProcessId
+        Write-Host "  [X] $said, answer $LASTEXITCODE"
+    }
+    for ($i = 0; $i -lt 40; $i++) {
+        if (-not (Get-Process -Id $main.ParentProcessId, $main.ProcessId -ErrorAction SilentlyContinue)) { return $true }
+        Start-Sleep -Milliseconds 500
     }
     return $false
 }
+function Clear-Runs {
+    foreach ($run in Get-Runs) { Stop-Process -Id $run.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-Process cmd, WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt $script:begin } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    Remove-Item $D\resultat*.txt -ErrorAction SilentlyContinue
+    $script:terminals = @(& $con terminals)
+}
+$script:begin = Get-Date
+$script:terminals = @(& $con terminals)
 function Show([string]$name) {
     $path = "$D\$name"
     if (Test-Path $path) { "---- $name"; [IO.File]::ReadAllText($path); '----' } else { "---- $name : absent" }
@@ -79,6 +93,7 @@ Check 'says that nothing was done' $screen.Contains("rien n'a été fait")
 Check 'no result file' (-not (Test-Path $D\resultat*.txt))
 Check 'the window closes' (Close-Window $main)
 
+Clear-Runs
 '=== B. Administrator: it must stop'
 Start-Outside "cmd.exe /c $cmdFile"
 $main = Wait-Main
@@ -90,8 +105,12 @@ Check 'stops for an administrator' (Get-Text resultat.txt).Contains('ARRÊT')
 Check 'nothing after the stop' (-not (Get-Text resultat.txt).Contains('1. '))
 $null = Close-Window $main
 
-'=== C. Without administrator rights, tools as the runner has them'
-Start-Outside $basic
+$round = 0
+foreach ($line in $basic, "runas.exe /trustlevel:0x20000 /machine:amd64 `"conhost.exe cmd.exe /c $cmdFile`"") {
+$round++
+Clear-Runs
+"=== C$round. Without administrator rights: $line"
+Start-Outside $line
 $main = Wait-Main
 $null = Wait-Text $main.ProcessId 'pour commencer' 30
 & $con type $main.ProcessId oui
@@ -103,12 +122,13 @@ Check 'probe files deleted' (@(Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Fi
 Check 'accents in the result' $text.Contains('Fenêtre ouverte par')
 Check 'ends with the line of question 3' $text.TrimEnd().EndsWith('une minute après la fermeture')
 Check 'witness runs' (@(Get-Runs | Where-Object { $_.CommandLine -like '*-Witness*' }).Count -eq 1)
-Check 'the window closes with WM_CLOSE' (Close-Window $main)
+Check 'the window closes with its X' (Close-Window $main)
 Start-Sleep -Seconds 3
 Check 'essai.ps1 is gone' (-not (Get-Main))
 
-'=== D. A second start too soon'
-Start-Outside $basic
+"=== D$round. A second start too soon"
+$script:terminals = @(& $con terminals)
+Start-Outside $line
 $second = Wait-Main
 $null = Wait-Text $second.ProcessId 'pour commencer' 30
 & $con type $second.ProcessId oui
@@ -119,6 +139,8 @@ Start-Sleep -Seconds 35
 Show resultat-fenetre.txt
 Check '3. OUI, after the window closed' (Get-Text resultat-fenetre.txt).Contains('3. OUI')
 Check 'witness ended by itself' (@(Get-Runs).Count -eq 0)
+}
+Clear-Runs
 
 '=== E. Inside a job that forbids it (the runner''s own job), and tools of the repository present'
 cmd /c "rustup toolchain install 1.100.0 --profile minimal --no-self-update 2>&1" | Select-Object -Last 2
@@ -135,6 +157,7 @@ Check 'cargo and rustc 1.100.0' ($text.Contains('cargo 1.100.0') -and $text.Cont
 Check 'pnpm 10.28.0' $text.Contains('pnpm : OUI, 10.28.0')
 $null = Close-Window $main
 
+Clear-Runs
 '=== F. AppData moved to private storage (stand-in for a packaged app)'
 $private = "$env:LOCALAPPDATA\Packages\Essai300\LocalCache\Roaming"
 $null = New-Item -ItemType Directory $private -Force
@@ -152,7 +175,7 @@ Check 'probe deleted' (@(Get-ChildItem $private).Count -eq 0)
 $null = Close-Window $main
 
 '=== G. A file marked as downloaded: PowerShell refuses it and the window stays'
-Start-Sleep -Seconds 40
+Clear-Runs
 Set-Content $D\essai.ps1 -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
 $started = Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine = "cmd.exe /c $cmdFile" }
 $screen = Wait-Text $started.ProcessId "avant la fin" 30

@@ -34,8 +34,24 @@ public static class Con
 
     static IntPtr Open(string name) { return CreateFileW(name, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); }
 
+    delegate bool Each(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+
     public static int Main(string[] a)
     {
+        if (a[0] == "terminals")
+        {
+            EnumWindows(delegate(IntPtr h, IntPtr l)
+            {
+                var name = new StringBuilder(100);
+                GetClassNameW(h, name, 100);
+                if (name.ToString() == "CASCADIA_HOSTING_WINDOW_CLASS") Console.WriteLine(h);
+                return true;
+            }, IntPtr.Zero);
+            return 0;
+        }
+        if (a[0] == "x-terminal")
+            return PostMessageW((IntPtr)long.Parse(a[1]), 0x112, (IntPtr)0xF060, IntPtr.Zero) ? 0 : 200 + Marshal.GetLastWin32Error();
         FreeConsole();
         if (!AttachConsole(int.Parse(a[1]))) return 100 + Marshal.GetLastWin32Error();
         if (a[0] == "read")
