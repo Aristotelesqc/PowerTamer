@@ -18,6 +18,7 @@ jobs:
     outputs:
       ui: ${{ steps.filter.outputs.ui }}
       icons: ${{ steps.filter.outputs.icons }}
+      diagrams: ${{ steps.filter.outputs.diagrams }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,6 +37,7 @@ jobs:
           run_all() {
             echo "ui=true" >> "$GITHUB_OUTPUT"
             echo "icons=true" >> "$GITHUB_OUTPUT"
+            echo "diagrams=true" >> "$GITHUB_OUTPUT"
             exit 0
           }
 
@@ -56,6 +58,8 @@ jobs:
           ui_regex='^(apps/ui/|locales/|scripts/add-third-language\.py$|crates/powertamer-contracts/|Cargo\.toml$|DESIGN\.md$|\.github/workflows/ci\.yml$|\.node-version$|rust-toolchain\.toml$|assets/icons/generated/app/app-32\.png$|assets/icons/generated/app/powertamer\.ico$|assets/icons/generated/app-mock/)'
           icons_regex='^(assets/brand/|assets/icons/|\.github/workflows/ci\.yml$|rust-toolchain\.toml$)'
 
+          diagrams_regex='(\.[Mm][Dd]$|^docs/\.mermaid/|^tools/mermaid-render/|^\.github/workflows/ci\.yml$|^\.node-version$)'
+
           if grep -Eq "$ui_regex" <<< "$changed"; then
             echo "ui=true" >> "$GITHUB_OUTPUT"
           else
@@ -66,6 +70,12 @@ jobs:
             echo "icons=true" >> "$GITHUB_OUTPUT"
           else
             echo "icons=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if grep -Eq "$diagrams_regex" <<< "$changed"; then
+            echo "diagrams=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "diagrams=false" >> "$GITHUB_OUTPUT"
           fi
 
   machine-data:
@@ -231,6 +241,30 @@ jobs:
       - name: Verify generated icons
         run: cargo run --release --locked --manifest-path assets/icons/build/Cargo.toml -- --check
 
+  diagrams:
+    name: Diagrams
+    needs: changes
+    if: ${{ needs.changes.outputs.diagrams == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: tools/mermaid-render/package-lock.json
+      - name: Install the renderer
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/mermaid-render
+      - name: Test the renderer
+        run: npm --prefix tools/mermaid-render test
+      - name: Check that the pictures match the diagrams
+        run: npm --prefix tools/mermaid-render run check
+
   adr-digest:
     name: ADR digest
     runs-on: ubuntu-latest
@@ -290,7 +324,7 @@ jobs:
 
   gate:
     name: CI Gate
-    needs: [changes, machine-data, rust, ui, icons, adr-digest, backlog-index]
+    needs: [changes, machine-data, rust, ui, icons, diagrams, adr-digest, backlog-index]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
@@ -301,6 +335,8 @@ jobs:
       UI_RESULT: ${{ needs.ui.result }}
       ICONS_TRIGGERED: ${{ needs.changes.outputs.icons }}
       ICONS_RESULT: ${{ needs.icons.result }}
+      DIAGRAMS_TRIGGERED: ${{ needs.changes.outputs.diagrams }}
+      DIAGRAMS_RESULT: ${{ needs.diagrams.result }}
       ADR_DIGEST_RESULT: ${{ needs.adr-digest.result }}
       BACKLOG_INDEX_RESULT: ${{ needs.backlog-index.result }}
     steps:
@@ -308,7 +344,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "changes=${CHANGES_RESULT} machine-data=${MACHINE_DATA_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED}) adr-digest=${ADR_DIGEST_RESULT} backlog-index=${BACKLOG_INDEX_RESULT}"
+          echo "changes=${CHANGES_RESULT} machine-data=${MACHINE_DATA_RESULT} rust=${RUST_RESULT} ui=${UI_RESULT}(triggered=${UI_TRIGGERED}) icons=${ICONS_RESULT}(triggered=${ICONS_TRIGGERED}) diagrams=${DIAGRAMS_RESULT}(triggered=${DIAGRAMS_TRIGGERED}) adr-digest=${ADR_DIGEST_RESULT} backlog-index=${BACKLOG_INDEX_RESULT}"
 
           [ "$CHANGES_RESULT" = "success" ] || exit 1
           [ "$MACHINE_DATA_RESULT" = "success" ] || exit 1
@@ -326,4 +362,10 @@ jobs:
             [ "$ICONS_RESULT" = "success" ] || exit 1
           else
             [ "$ICONS_RESULT" = "skipped" ] || exit 1
+          fi
+
+          if [ "$DIAGRAMS_TRIGGERED" = "true" ]; then
+            [ "$DIAGRAMS_RESULT" = "success" ] || exit 1
+          else
+            [ "$DIAGRAMS_RESULT" = "skipped" ] || exit 1
           fi

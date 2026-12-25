@@ -1,51 +1,42 @@
 #!/usr/bin/env node
 /**
- * Auto-scan Markdown files in the repository, render Mermaid v13 light/dark SVGs
- * without a browser, and wrap each diagram in an idempotent <picture> + <details> block
- * so diagrams render cleanly on both GitHub Web and GitHub Mobile while keeping the
- * Mermaid source editable in place.
+ * Draw the Mermaid diagrams of the repository's Markdown files as light and dark SVG pictures,
+ * without a browser, and wrap each diagram in a <picture> + <details> block. GitHub Mobile shows
+ * the picture; the Mermaid source stays editable in place, below it.
  *
  * Usage:
- *   node tools/mermaid-render/render.mjs [--check] [--force] [--root DIR] [--out REL_DIR] [FILES...]
+ *   node tools/mermaid-render/render.mjs [--check] [--root DIR]
  */
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const START_MARKER = '<!-- mermaid-render:start -->';
 export const END_MARKER = '<!-- mermaid-render:end -->';
 export const IGNORE_NEXT_MARKER = '<!-- mermaid-render:ignore -->';
 export const IGNORE_FILE_MARKER = '<!-- mermaid-render:ignore-file -->';
+/** The tool's own repository: npm starts its scripts in the folder of package.json, not here. */
+export const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const DEFAULT_OUTPUT_DIR = 'docs/.mermaid';
 export const RENDER_KEY = 'mermaid-13-default-dark-v1';
 
-const IGNORED_DIRS = new Set([
-  '.git',
-  '.agy-runs',
-  '.playwright-cli',
-  'node_modules',
-  'target',
-  'dist',
-  'build',
-]);
-
-const IGNORED_PREFIXES = ['docs/references/'];
+// AGENTS.md: a research report stays as the model wrote it. References are third-party copies.
+const IGNORED_PREFIXES = ['docs/references/', 'docs/research/'];
 
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\n]*)$/;
-
-export function toPosix(filePath) {
-  return filePath.split(path.sep).join('/');
-}
+// A mermaid fence that is indented, quoted or in a list item. Wrapped, it would leave its list.
+const NESTED_MERMAID_RE = /^(?=[ \t>*+\-\d])[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?:`{3,}|~{3,})[ \t]*mermaid\b/i;
 
 export function normalizeLineEndings(text) {
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -248,6 +239,13 @@ export function transformMarkdown(
       continue;
     }
 
+    if (NESTED_MERMAID_RE.test(line) && !ignoreNext) {
+      throw new Error(
+        `${filePosixPath}:${i + 1}: a mermaid fence must be at the start of a line, outside lists and ` +
+          `quotes. Move it, or put ${IGNORE_NEXT_MARKER} before it.`,
+      );
+    }
+
     const fenceOpen = parseFenceOpen(line);
     if (fenceOpen) {
       let closeIdx = -1;
@@ -287,22 +285,31 @@ export function transformMarkdown(
   return { content: result, diagrams };
 }
 
-export function collectMarkdownFiles(rootDir, currentDir = rootDir, acc = []) {
-  const entries = readdirSync(currentDir, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name),
+/** The Markdown files that Git tracks or would add, so that ignored folders are never rewritten. */
+export function collectMarkdownFiles(rootDir) {
+  const listed = execFileSync(
+    'git',
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ':(icase)*.md'],
+    { cwd: rootDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
-  for (const entry of entries) {
-    const absPath = path.join(currentDir, entry.name);
-    const relPosix = toPosix(path.relative(rootDir, absPath));
-    if (entry.isDirectory()) {
-      if (IGNORED_DIRS.has(entry.name)) continue;
-      if (IGNORED_PREFIXES.some((prefix) => `${relPosix}/`.startsWith(prefix))) continue;
-      collectMarkdownFiles(rootDir, absPath, acc);
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
-      acc.push(relPosix);
-    }
-  }
-  return acc;
+  return [...new Set(listed.split('\0'))]
+    .filter((file) => file && !IGNORED_PREFIXES.some((prefix) => file.startsWith(prefix)))
+    .filter((file) => lstatSync(path.join(rootDir, file), { throwIfNoEntry: false })?.isFile())
+    .sort();
+}
+
+/**
+ * Mermaid writes `width="100%"`, which stretches a small diagram to the width of the page.
+ * Give the picture the size of its drawing instead; the page still shrinks one that is too wide.
+ */
+export function withOwnSize(svg) {
+  return svg.replace(/<svg\b[^>]*>/, (root) => {
+    const box = /\bviewBox="\S+ \S+ ([\d.]+) ([\d.]+)"/.exec(root);
+    if (!box) throw new Error('Mermaid returned an SVG without a viewBox');
+    return root
+      .replace(/ (?:width|height|style)="[^"]*"/g, '')
+      .replace(box[0], `${box[0]} width="${box[1]}" height="${box[2]}"`);
+  });
 }
 
 export async function renderSvgPair(source, hash) {
@@ -318,7 +325,7 @@ export async function renderSvgPair(source, hash) {
     if (!svg || !svg.includes('<svg')) {
       throw new Error(`Mermaid returned invalid SVG for ${hash}-${variant}`);
     }
-    return svg.endsWith('\n') ? svg : `${svg}\n`;
+    return `${withOwnSize(svg).trimEnd()}\n`;
   };
 
   // Render sequentially to avoid any shared lazy-loader contention on first diagram type load.
@@ -328,23 +335,12 @@ export async function renderSvgPair(source, hash) {
 }
 
 /**
- * Scan Markdown files, render SVGs, update Markdown files, and prune orphan SVGs.
+ * Scan the Markdown files, draw every diagram, and update the files, the pictures and the folder
+ * of pictures. With `check`, write nothing and only report what would change.
  */
-export async function syncRepo({
-  rootDir,
-  outputDirPosix = DEFAULT_OUTPUT_DIR,
-  check = false,
-  force = false,
-  files = [],
-  renderPair = renderSvgPair,
-}) {
-  const fullScan = files.length === 0;
-  const targetFiles = fullScan
-    ? collectMarkdownFiles(rootDir)
-    : files.map((file) => {
-        const abs = path.isAbsolute(file) ? file : path.resolve(rootDir, file);
-        return toPosix(path.relative(rootDir, abs));
-      });
+export async function syncRepo({ rootDir, check = false }) {
+  const outputDirPosix = DEFAULT_OUTPUT_DIR;
+  const targetFiles = collectMarkdownFiles(rootDir);
 
   const mdUpdates = [];
   const diagramsByHash = new Map();
@@ -353,10 +349,7 @@ export async function syncRepo({
   for (const relPosix of targetFiles) {
     const absPath = path.join(rootDir, ...relPosix.split('/'));
     const original = readFileSync(absPath, 'utf8');
-    const { content, diagrams } = transformMarkdown(original, {
-      filePosixPath: relPosix,
-      outputDirPosix,
-    });
+    const { content, diagrams } = transformMarkdown(original, { filePosixPath: relPosix });
 
     if (content !== original) {
       mdUpdates.push({ relPosix, absPath, content });
@@ -385,37 +378,33 @@ export async function syncRepo({
     const existingDark = existsSync(darkAbs) ? readFileSync(darkAbs, 'utf8') : null;
 
     let rendered;
-    if (force || existingLight === null || existingDark === null || check) {
-      try {
-        rendered = await renderPair(diagram.source, hash);
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        throw new Error(
-          `Failed to render Mermaid diagram at ${diagram.originFile}:${diagram.lineNumber}: ${msg}`,
-        );
-      }
+    try {
+      rendered = await renderSvgPair(diagram.source, hash);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Failed to render Mermaid diagram at ${diagram.originFile}:${diagram.lineNumber}: ${msg}`,
+      );
     }
 
-    if (rendered) {
-      if (rendered.light !== existingLight) {
-        svgWrites.push({
-          relPosix: diagram.lightSvgPosix,
-          absPath: lightAbs,
-          content: rendered.light,
-        });
-      }
-      if (rendered.dark !== existingDark) {
-        svgWrites.push({
-          relPosix: diagram.darkSvgPosix,
-          absPath: darkAbs,
-          content: rendered.dark,
-        });
-      }
+    if (rendered.light !== existingLight) {
+      svgWrites.push({
+        relPosix: diagram.lightSvgPosix,
+        absPath: lightAbs,
+        content: rendered.light,
+      });
+    }
+    if (rendered.dark !== existingDark) {
+      svgWrites.push({
+        relPosix: diagram.darkSvgPosix,
+        absPath: darkAbs,
+        content: rendered.dark,
+      });
     }
   }
 
   const orphanSvgs = [];
-  if (fullScan && existsSync(outAbsDir) && statSync(outAbsDir).isDirectory()) {
+  if (existsSync(outAbsDir)) {
     for (const entry of readdirSync(outAbsDir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.svg')) continue;
       if (!referencedSvgNames.has(entry.name)) {
@@ -453,35 +442,15 @@ export async function syncRepo({
 }
 
 function parseCliArgs(argv) {
-  const options = {
-    check: false,
-    force: false,
-    rootDir: process.cwd(),
-    outputDirPosix: DEFAULT_OUTPUT_DIR,
-    files: [],
-    help: false,
-  };
-
+  const options = { check: false, rootDir: REPO_ROOT };
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === '--check') {
+    if (argv[i] === '--check') {
       options.check = true;
-    } else if (arg === '--force') {
-      options.force = true;
-    } else if (arg === '--help' || arg === '-h') {
-      options.help = true;
-    } else if (arg === '--root') {
+    } else if (argv[i] === '--root' && i + 1 < argv.length) {
       i += 1;
-      if (i >= argv.length) throw new Error('--root requires a directory path');
       options.rootDir = path.resolve(argv[i]);
-    } else if (arg === '--out') {
-      i += 1;
-      if (i >= argv.length) throw new Error('--out requires a relative directory path');
-      options.outputDirPosix = toPosix(argv[i]).replace(/^\/+|\/+$/g, '');
-    } else if (arg.startsWith('-')) {
-      throw new Error(`Unknown option: ${arg}`);
     } else {
-      options.files.push(arg);
+      throw new Error('Usage: node tools/mermaid-render/render.mjs [--check] [--root DIR]');
     }
   }
   return options;
@@ -489,32 +458,27 @@ function parseCliArgs(argv) {
 
 async function main(argv = process.argv.slice(2)) {
   const options = parseCliArgs(argv);
-  if (options.help) {
-    console.log(
-      'Usage: node tools/mermaid-render/render.mjs [--check] [--force] [--root DIR] [--out REL_DIR] [FILES...]',
-    );
-    return 0;
-  }
-
   const summary = await syncRepo(options);
+  const scanned = `(${summary.diagramCount} diagram(s) in ${summary.scannedFiles} Markdown files)`;
+
   if (options.check) {
     if (summary.changed) {
-      console.error('Mermaid SVGs or Markdown wrappers are out of sync:');
+      console.error(`Mermaid pictures are out of date ${scanned}:`);
       for (const f of summary.mdUpdates) console.error(`  update md:     ${f}`);
       for (const f of summary.svgWrites) console.error(`  write svg:     ${f}`);
       for (const f of summary.orphanSvgs) console.error(`  remove orphan: ${f}`);
-      console.error('Run: npm --prefix tools/mermaid-render run render');
+      console.error('Run these from the repository root, then commit the result:');
+      console.error('  npm ci --ignore-scripts --prefix tools/mermaid-render');
+      console.error('  npm --prefix tools/mermaid-render run render');
       return 1;
     }
-    console.log(
-      `Mermaid diagrams OK (${summary.diagramCount} unique diagram(s) across ${summary.scannedFiles} Markdown files).`,
-    );
+    console.log(`Mermaid pictures are up to date ${scanned}.`);
     return 0;
   }
 
   console.log(
-    `Rendered ${summary.diagramCount} unique diagram(s) across ${summary.scannedFiles} Markdown files ` +
-      `(md updated: ${summary.mdUpdates.length}, svgs written: ${summary.svgWrites.length}, orphans removed: ${summary.orphanSvgs.length}).`,
+    `Mermaid pictures rendered ${scanned}: ${summary.mdUpdates.length} Markdown file(s) updated, ` +
+      `${summary.svgWrites.length} picture(s) written, ${summary.orphanSvgs.length} removed.`,
   );
   return 0;
 }

@@ -76,8 +76,18 @@ Many established design workflows start with an independent design document and 
 
 The idea emerged from concrete PowerTamer work: controls shifting during state changes motivated geometry contracts; repeated CSS corrections motivated shared components; design alternatives motivated versioned implementations; reproduction difficulties motivated named scenarios; agent review and coordination motivated structured diagnostics; communicating visual intent motivated interactive inspection, the sandbox, annotations and named explorations. Some of those capabilities are already being built and others remain proposed. Let actual usage determine their next boundaries.
 
+<!-- mermaid-render:start -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/d021fd191b99-dark.svg">
+  <img alt="Conventional separate-environment workflow compared with the design layer inside the host repository" src="../../../docs/.mermaid/d021fd191b99-light.svg">
+</picture>
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TD
+    accTitle: Conventional separate-environment workflow compared with the design layer inside the host repository
     subgraph External["Conventional separate-environment workflow (illustrative)"]
         D["Design document / prototype"] <-->|"mapping, handoff, synchronization"| I["Application implementation"]
         X["Agent integration"] --> D
@@ -94,6 +104,9 @@ flowchart TD
         Q --> R
     end
 ```
+
+</details>
+<!-- mermaid-render:end -->
 
 The design layer is analogous to test infrastructure in the sense that it belongs to the project, executes against its implementation, and grows with it. It does not replace design judgment with assertions, and a sandbox render does not become production code or acceptance evidence by itself.
 
@@ -151,8 +164,18 @@ Host repository/
     tests/
 ```
 
+<!-- mermaid-render:start -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/7b5451bf6806-dark.svg">
+  <img alt="RenderRail core, host adapters, workbench and the two separate DESIGN.md files" src="../../../docs/.mermaid/7b5451bf6806-light.svg">
+</picture>
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TD
+    accTitle: RenderRail core, host adapters, workbench and the two separate DESIGN.md files
     O["Shared RenderRail operations"] --> K["Framework-independent core"]
     K --> A["Host/render adapters"]
     K --> W["RenderRail workbench: host-compatible stack"]
@@ -163,6 +186,9 @@ flowchart TD
     V --> W
     W -. "self-inspection and tooling contracts" .-> V
 ```
+
+</details>
+<!-- mermaid-render:end -->
 
 #### Technical reuse and visual isolation
 
@@ -274,8 +300,18 @@ The objective is reversible visual iteration. A page asks for a component by a s
 - Verify the manifest and catalogue agree, a version change does not require editing its consumers or hard-coded test expectations, and unselected alternatives (including their styles) and development overrides are excluded from stable artifacts. Native comparisons of materially different compositions still matter.
 - Evaluate the SettingsCard experiment (draft PR #253 at the recorded baseline; not part of `dev`) through the existing review process. At the recorded head `e0920cd`, the manifest-driven Vite aliases and multiple version-specific stylesheets change ADR 0002's one-file-per-primitive ownership and stylesheet entry-point rules. If retaining that design, settle the scoped change in a separate accepted ADR extending or partially superseding the affected rules before dependent code merges; otherwise demonstrate a conforming design. Verify version-independent public semantic anchors, actual manifest selection, both implementations' applicable host contracts and stable bundle exclusion. Then grow the mechanism as real components need it. Avoid a wholesale migration or a generic registry framework before the first few real uses justify it.
 
+<!-- mermaid-render:start -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/69d0ec5d4ee4-dark.svg">
+  <img alt="Reviewed versions of a component behind one stable identity" src="../../../docs/.mermaid/69d0ec5d4ee4-light.svg">
+</picture>
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TD
+    accTitle: Reviewed versions of a component behind one stable identity
     P["Application page: stable component identity and typed props"] --> M["Reviewed version manifest"]
     M --> F["Selected implementation"]
     V1["v1: accepted reference"] --> F
@@ -287,6 +323,9 @@ flowchart TD
     L["Gallery / exploratory inspector"] -. "temporary selection and comparison" .-> F
     F --> R["Actual application render"]
 ```
+
+</details>
+<!-- mermaid-render:end -->
 
 Widgets are a useful dogfooding case: separate graphical primitives and versioned widget implementations, the semantic widget catalogue (identity, required data, availability and supported sizes), and the user's dashboard layout (instances, visibility, order and size). A new visual implementation must not erase the user's layout or change the authority or acquisition of its observations. The bento grid and responsive container behavior are PowerTamer host concerns; generic instrumentation can inspect the cells, spans, constraints, overflow and order. Do not make the dashboard depend on a completed workbench.
 
@@ -356,8 +395,18 @@ Potential operations, progressively:
 - Allow an experiment to violate a visual or geometric contract while brainstorming; report the violation rather than imposing every production rule as an editing restriction. Security, isolation and authorization rules are never optional.
 - Keep snapshots/exported edits declarative and bounded, with validated operations and selectors. No arbitrary executable scripts, HTML injection, production source patches, real IPC calls or persistent application configuration changes. An unsupported manipulation can remain a note or screenshot annotation instead of triggering speculative complexity.
 
+<!-- mermaid-render:start -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/d0c785fd1ac8-dark.svg">
+  <img alt="Loop from the rendered baseline through sandbox, intent, implementation and review to a new baseline" src="../../../docs/.mermaid/d0c785fd1ac8-light.svg">
+</picture>
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
-flowchart LR
+flowchart TB
+    accTitle: Loop from the rendered baseline through sandbox, intent, implementation and review to a new baseline
     B["Current rendered baseline"] --> S["Temporary sandbox overrides"]
     S --> R["Actual experimental render"]
     R --> I["Inspect, measure and compare"]
@@ -369,6 +418,9 @@ flowchart LR
     Q --> D["Reviewed new baseline"]
     D --> B
 ```
+
+</details>
+<!-- mermaid-render:end -->
 
 The final implementation may differ mechanically from the sandbox operation while preserving its visual intent. A displacement override is not a mandate to introduce absolute positioning into production. The implementing agent must respect the shared components, tokens, responsive and accessibility constraints, and explain meaningful deviations. A successful experiment is evidence about an idea, not evidence that the clean implementation works; rebuild and verify the actual implementation with the sandbox disabled.
 
@@ -384,8 +436,18 @@ Each snapshot should eventually record:
 - Free-form comments on the exploration and annotations attached to particular rendered elements or component instances; tags such as keep, change, explore, alternative, alignment, density and owner decision. Preserve positive feedback and explicitly protected design elements as well as defects.
 - A human-readable summary of intent and constraints, including why the changes were made, open questions and any accepted deviations.
 
+<!-- mermaid-render:start -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/201cc5f8cb39-dark.svg">
+  <img alt="Tree of explorations, from one baseline to a preferred intent and its implementation" src="../../../docs/.mermaid/201cc5f8cb39-light.svg">
+</picture>
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TD
+    accTitle: Tree of explorations, from one baseline to a preferred intent and its implementation
     B["Baseline: source revision + component selections"] --> E1["Exploration A: compact navigation"]
     B --> E2["Exploration B: denser dashboard"]
     E1 --> E3["Agent alternative: wider CPU map"]
@@ -396,6 +458,9 @@ flowchart TD
     K --> P["Implementation PR"]
     P --> R["New verified baseline"]
 ```
+
+</details>
+<!-- mermaid-render:end -->
 
 The visual history should display thumbnails and names, not just opaque IDs. Restore or branch a saved exploration without overwriting the original or requiring a commit. Support comparing several alternatives and handing them off together. Comments and overlay tags attach to stable semantic identity plus instance/route context, not only coordinates or fragile generated selectors; coordinates and a screenshot are useful fallback evidence. Repeated component instances must be disambiguated. When a later revision makes a target missing or ambiguous, mark the override/annotation unresolved, preserve the original artifact and never silently retarget to the wrong element.
 
@@ -439,8 +504,18 @@ Illustrative operation surface (names and transport not mandated):
 | compare / list | Discover history and compare changes, measurements, thumbnails and full-resolution evidence |
 | export / import | Package or open a bounded, validated design-intent artifact for handoff and reproduction |
 
+<!-- mermaid-render:start -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../../docs/.mermaid/6f1a83bc0d9a-dark.svg">
+  <img alt="One set of typed operations shared by the human workbench, agents and CI" src="../../../docs/.mermaid/6f1a83bc0d9a-light.svg">
+</picture>
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TD
+    accTitle: One set of typed operations shared by the human workbench, agents and CI
     H["Human: WYSIWYG chrome"] --> O["Shared typed operations and structured results"]
     L["Agent: CLI / optional MCP"] --> O
     CI["CI: deterministic commands"] --> O
@@ -453,6 +528,9 @@ flowchart TD
     AD --> PT["PowerTamer shared renderer"]
     AD -. "future proven adapters" .-> NH["Other project renderers"]
 ```
+
+</details>
+<!-- mermaid-render:end -->
 
 Use the existing inspection and automation paths first. Keep the operation model independent of GUI widgets and vendor-specific agent APIs. A thin MCP transport is worth considering only after demonstrating the same commands via a local structured interface. Expose discovery, capabilities, errors and results explicitly. An agent should be able to query the state, execute a scoped batch, inspect the result and reproduce it without guessing UI details. Concurrent human/agent edits should not silently overwrite each other: start with separate sessions or explicit snapshots and add coordination only when needed. Keep local tools restricted to the admitted isolated target and avoid expanding privileges to satisfy automation convenience.
 

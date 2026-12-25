@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "DOM-free Mermaid v13 auto-scanner and light/dark SVG renderer for Markdown documentation",
+  "description": "Draws the Mermaid diagrams of the Markdown files as light and dark SVG pictures",
   "scripts": {
     "render": "node render.mjs",
     "check": "node render.mjs --check",

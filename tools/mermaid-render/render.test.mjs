@@ -1,19 +1,43 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
+  collectMarkdownFiles,
   diagramHash,
   END_MARKER,
   extractAltText,
   IGNORE_FILE_MARKER,
   IGNORE_NEXT_MARKER,
+  REPO_ROOT,
   START_MARKER,
-  syncRepo,
   transformMarkdown,
+  withOwnSize,
 } from './render.mjs';
+
+const TOOL = fileURLToPath(new URL('./render.mjs', import.meta.url));
+
+/** A Git repository in a temporary folder, removed when `run` ends. */
+async function inRepo(files, run) {
+  const root = mkdtempSync(path.join(tmpdir(), 'pt-mermaid-test-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    for (const [name, text] of Object.entries(files)) {
+      const abs = path.join(root, ...name.split('/'));
+      mkdirSync(path.dirname(abs), { recursive: true });
+      writeFileSync(abs, text, 'utf8');
+    }
+    await run(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const cli = (args, cwd) => spawnSync(process.execPath, [TOOL, ...args], { cwd, encoding: 'utf8' });
 
 const SAMPLE_FLOW = [
   'flowchart LR',
@@ -129,6 +153,28 @@ describe('transformMarkdown', () => {
     assert.equal(outCrlf.content.replace(/\r\n/g, '\n'), outLf.content);
   });
 
+  it('refuses a mermaid fence that it cannot wrap, instead of skipping it', () => {
+    const fence = ['```mermaid', 'flowchart LR', '  A --> B', '```'];
+    const at = (prefix, first = prefix) =>
+      ['text', '', ...fence.map((line, i) => (i === 0 ? first : prefix) + line), ''].join('\n');
+    for (const input of [at('  '), at('    '), at('\t'), at('> '), at('  ', '- '), at('   ', '1. ')]) {
+      assert.throws(
+        () => transformMarkdown(input, { filePosixPath: 'docs/a.md' }),
+        /docs\/a\.md:3: .*start of a line/,
+        input,
+      );
+      const ignored = input.replace('text', IGNORE_FILE_MARKER);
+      assert.equal(transformMarkdown(ignored, { filePosixPath: 'docs/a.md' }).content, ignored);
+    }
+    const ignoredNext = at('> ').replace('text', IGNORE_NEXT_MARKER);
+    assert.equal(
+      transformMarkdown(ignoredNext, { filePosixPath: 'docs/a.md' }).content,
+      ignoredNext,
+    );
+    const inline = 'Write ```mermaid at the start of a line, or > in a quote.\n';
+    assert.equal(transformMarkdown(inline, { filePosixPath: 'docs/a.md' }).content, inline);
+  });
+
   it('throws on an unclosed managed block marker', () => {
     assert.throws(
       () =>
@@ -140,67 +186,107 @@ describe('transformMarkdown', () => {
   });
 });
 
-describe('syncRepo with Mermaid v13', () => {
-  it('renders real light and dark SVGs, passes --check, and prunes orphans on edit', async () => {
-    const tmp = mkdtempSync(path.join(tmpdir(), 'pt-mermaid-test-'));
-    try {
-      mkdirSync(path.join(tmp, 'docs'), { recursive: true });
-      const docPath = path.join(tmp, 'docs', 'VISION.md');
-      const sourceV1 = [
-        'flowchart LR',
-        '    subgraph Foundation["Rust Core"]',
-        '        Own["Ownership &<br/>Recovery"]',
-        '    end',
-        '    Own -.->|"fault"| Recover["Fail Safe"]',
-      ].join('\n');
-      writeFileSync(docPath, `# Vision\n\n\`\`\`mermaid\n${sourceV1}\n\`\`\`\n`, 'utf8');
-
-      // 1. Initial check must fail (needs rendering)
-      const checkBefore = await syncRepo({ rootDir: tmp, check: true });
-      assert.equal(checkBefore.changed, true);
-      assert.equal(checkBefore.mdUpdates.length, 1);
-      assert.equal(checkBefore.svgWrites.length, 2);
-
-      // 2. Render
-      const firstRun = await syncRepo({ rootDir: tmp });
-      assert.equal(firstRun.changed, true);
-      assert.equal(firstRun.diagramCount, 1);
-      assert.equal(firstRun.svgWrites.length, 2);
-
-      const hashV1 = diagramHash(sourceV1);
-      const lightPathV1 = path.join(tmp, 'docs', '.mermaid', `${hashV1}-light.svg`);
-      const darkPathV1 = path.join(tmp, 'docs', '.mermaid', `${hashV1}-dark.svg`);
-      assert.ok(existsSync(lightPathV1));
-      assert.ok(existsSync(darkPathV1));
-
-      const lightSvg = readFileSync(lightPathV1, 'utf8');
-      const darkSvg = readFileSync(darkPathV1, 'utf8');
-      assert.ok(lightSvg.includes('<svg'));
-      assert.ok(darkSvg.includes('<svg'));
-      assert.notEqual(lightSvg, darkSvg, 'light and dark SVGs must use distinct themes');
-      assert.ok(!lightSvg.includes('var(--'), 'light SVG should use literal colors (cssVariables: false)');
-      assert.ok(!darkSvg.includes('var(--'), 'dark SVG should use literal colors (cssVariables: false)');
-
-      // 3. Check must now pass cleanly
-      const checkAfter = await syncRepo({ rootDir: tmp, check: true });
-      assert.equal(checkAfter.changed, false);
-
-      // 4. Edit Mermaid source directly inside <details> and re-run
-      const updatedDoc = readFileSync(docPath, 'utf8').replace('Fail Safe', 'Safe Fallback');
-      writeFileSync(docPath, updatedDoc, 'utf8');
-
-      const secondRun = await syncRepo({ rootDir: tmp });
-      assert.equal(secondRun.changed, true);
-      assert.equal(secondRun.svgWrites.length, 2);
-      assert.equal(secondRun.orphanSvgs.length, 2);
-      assert.equal(existsSync(lightPathV1), false, 'old light SVG should be pruned');
-      assert.equal(existsSync(darkPathV1), false, 'old dark SVG should be pruned');
-
-      // 5. Final check passes
-      const finalCheck = await syncRepo({ rootDir: tmp, check: true });
-      assert.equal(finalCheck.changed, false);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+describe('withOwnSize', () => {
+  it('gives the picture the size of its drawing and rejects one without a viewBox', () => {
+    assert.equal(
+      withOwnSize('<svg id="a" viewBox="0 0 442 1945.5" width="100%" style="max-width:442px"><g/></svg>'),
+      '<svg id="a" viewBox="0 0 442 1945.5" width="442" height="1945.5"><g/></svg>',
+    );
+    assert.throws(() => withOwnSize('<svg width="100%"></svg>'), /viewBox/);
   });
+});
+
+describe('collectMarkdownFiles', () => {
+  it('takes what Git tracks or would add, without research reports and vendored references', () =>
+    inRepo(
+      {
+        '.gitignore': '/.claude-runs/\n',
+        '.claude-runs/report.md': 'x',
+        'README.md': 'x',
+        'docs/é vision.md': 'x',
+        'docs/gone.md': 'x',
+        'docs/research/2026-01-01-topic.md': 'x',
+        'docs/references/winui3/a.md': 'x',
+        'docs/notes.txt': 'x',
+      },
+      (root) => {
+        execFileSync('git', ['-C', root, 'add', 'README.md', 'docs/gone.md']);
+        rmSync(path.join(root, 'docs', 'gone.md'));
+        assert.deepEqual(collectMarkdownFiles(root), ['README.md', 'docs/é vision.md']);
+      },
+    ));
+});
+
+describe('the command, with Mermaid v13', () => {
+  const doc = (label) =>
+    [
+      '# Vision',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '    accTitle: Recovery',
+      '    Own["Ownership &<br/>Recovery"] -.->|"fault"| Recover["' + label + '"]',
+      '```',
+      '',
+    ].join('\n');
+  const report = doc('As the model wrote it');
+
+  it('looks at this repository whatever folder it is started from', () => {
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: path.dirname(TOOL), encoding: 'utf8' });
+    assert.equal(path.resolve(REPO_ROOT), path.resolve(top.trim()));
+    // npm runs the scripts of package.json from the folder of the tool.
+    const run = cli(['--check'], path.dirname(TOOL));
+    const count = /\((\d+) diagram/.exec(run.stdout + run.stderr);
+    assert.ok(count && Number(count[1]) > 0, run.stdout + run.stderr);
+  });
+
+  it('renders, then the check passes; every kind of drift fails it and the same command repairs it', () =>
+    inRepo({ 'docs/vision.md': doc('Fail safe'), 'docs/research/2026-01-01-topic.md': report }, (root) => {
+      const md = path.join(root, 'docs', 'vision.md');
+      const out = path.join(root, 'docs', '.mermaid');
+      const pictures = () => readdirSync(out).sort();
+      const check = () => cli(['--root', root, '--check']);
+      const render = () => assert.equal(cli(['--root', root]).status, 0);
+      const drift = (what, change) => {
+        change();
+        const failed = check();
+        assert.equal(failed.status, 1, what);
+        assert.match(failed.stderr, /npm ci --ignore-scripts --prefix tools\/mermaid-render/);
+        assert.match(failed.stderr, /npm --prefix tools\/mermaid-render run render/);
+        render();
+        assert.equal(check().status, 0, what);
+        assert.equal(pictures().length, 2, what);
+      };
+
+      drift('never rendered', () => {});
+      const [dark, light] = pictures().map((name) => readFileSync(path.join(out, name), 'utf8'));
+      assert.notEqual(light, dark);
+      for (const svg of [light, dark]) {
+        assert.match(svg, /^<svg [^>]*width="\d+(\.\d+)?" height="\d+(\.\d+)?"/);
+        assert.ok(!svg.includes('var(--'), 'literal colors, since the picture is on its own');
+        assert.ok(!/<(script|foreignObject)|@import/.test(svg));
+      }
+      assert.ok(readFileSync(md, 'utf8').includes('alt="Recovery"'));
+
+      const first = () => path.join(out, pictures()[0]);
+      drift('damaged picture', () => writeFileSync(first(), '<svg/>\n', 'utf8'));
+      drift('missing picture', () => rmSync(first()));
+      drift('orphan picture', () => writeFileSync(path.join(out, 'old-light.svg'), light, 'utf8'));
+      const before = pictures();
+      drift('edited source', () =>
+        writeFileSync(md, readFileSync(md, 'utf8').replace('Fail safe', 'Safe fallback'), 'utf8'));
+      assert.ok(!pictures().some((name) => before.includes(name)), 'the old pictures are gone');
+
+      assert.equal(
+        readFileSync(path.join(root, 'docs', 'research', '2026-01-01-topic.md'), 'utf8'),
+        report,
+      );
+    }));
+
+  it('names the file and the line of a diagram that Mermaid refuses', () =>
+    inRepo({ 'a.md': '\n```mermaid\nflowchart LR\n  A -->\n```\n' }, (root) => {
+      const run = cli(['--root', root]);
+      assert.equal(run.status, 1);
+      assert.match(run.stderr, /a\.md:2/);
+    }));
 });

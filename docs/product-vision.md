@@ -117,8 +117,18 @@ These scenarios describe the intended experience on supported hardware with the 
 2. **Mandatory cross-cutting foundation (`In place` / `Decided` / `Planned`):** Every module shares a lightweight Rust runtime, ownership awareness, domain-appropriate recovery, event-driven and demand-driven telemetry, strict privilege boundaries, and a common approach to explainability (*"Who controls what / Why?"*). Disabled modules should add no continuous sampling or new policy writes; discovery, shared data requested by other features, and authorized recovery may still be needed.
 3. **Optional top-down orchestration (`Decided / Planned`):** Contextual tiers (`Active` / `Away` / `Drowsy`), schedules, profiles, power-source states, and remote-streaming leases can coordinate multiple domains, but they can also serve independent needs. Someone who wants scheduled keep-awake or contextual monitor management should not need to adopt unrelated modules. When several domains are combined, profiles let users compose and reuse settings: unspecified values inherit rather than reset, precedence is consistent, and previews explain conflicts and skipped settings before changes are authorized ([ADR 0014](adr/0014-profiles.md), [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59)).
 
+<!-- mermaid-render:start -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".mermaid/a332d22098f2-dark.svg">
+  <img alt="PowerTamer layers: surfaces, mandatory foundation, optional orchestration and opt-in modules" src=".mermaid/a332d22098f2-light.svg">
+</picture>
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TB
+    accTitle: PowerTamer layers: surfaces, mandatory foundation, optional orchestration and opt-in modules
     subgraph Surfaces["Surfaces — thin clients of the same typed contracts"]
         direction LR
         Tray["Tray icon & menu<br/>(owned by the core)"]
@@ -158,6 +168,9 @@ flowchart TB
     Modules -.->|"privileged writes"| Helper
 ```
 
+</details>
+<!-- mermaid-render:end -->
+
 **Anchors:** [`spec.md`](spec.md) (Principles 1–9) · [`adr/DECISIONS.md`](adr/DECISIONS.md) · [ADR 0014](adr/0014-profiles.md) · Epic [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59)
 
 ---
@@ -194,8 +207,18 @@ flowchart TB
   Whenever signals are stale, missing, or contradictory, PowerTamer fails safe toward normal performance, display availability, and safe cooling.
 * **Portable Config-as-Code (`Planned`):** Configuration cleanly separates **shareable logical recipes** (tiers, rules, profiles) from **local machine hardware bindings** (monitor identities, fan headers, device paths), making backups, diffs, and machine-to-machine portability painless ([#421](https://github.com/Aristotelesqc/PowerTamer/issues/421)).
 
+<!-- mermaid-render:start -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".mermaid/2590d8e3baf5-dark.svg">
+  <img alt="How a request is resolved, checked, observed or applied, and recorded" src=".mermaid/2590d8e3baf5-light.svg">
+</picture>
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart TB
+    accTitle: How a request is resolved, checked, observed or applied, and recorded
     In["Module settings, context<br/>or an explicit request"]
     Res["Module policy, or the optional<br/>profile resolver (inherit, preview)"]
     Gate{"Ownership, safety<br/>& eligibility?"}
@@ -216,6 +239,9 @@ flowchart TB
     Log -.-> TL
     Apply -.-> TL
 ```
+
+</details>
+<!-- mermaid-render:end -->
 
 **Anchors:** [`adr/DECISIONS.md`](adr/DECISIONS.md) (ADR 0005, 0012, 0016, 0019, 0030, 0031, 0032) · [`adr/0008-process-rules.md`](adr/0008-process-rules.md) · Issues [#135](https://github.com/Aristotelesqc/PowerTamer/issues/135), [#136](https://github.com/Aristotelesqc/PowerTamer/issues/136), [#418](https://github.com/Aristotelesqc/PowerTamer/issues/418), [#419](https://github.com/Aristotelesqc/PowerTamer/issues/419), [#420](https://github.com/Aristotelesqc/PowerTamer/issues/420), [#421](https://github.com/Aristotelesqc/PowerTamer/issues/421)
 
@@ -404,8 +430,18 @@ Both tracks should accommodate different ways of experimenting: **manual measure
 
 Meaningful comparison depends on preserving the exact configuration, workload, test conditions, repetitions, interruptions, and uncertainty behind the results. A measured optimum is only meaningful within that context.
 
+<!-- mermaid-render:start -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".mermaid/d37c30e938e9-dark.svg">
+  <img alt="Efficiency lab, and how a result reaches the daily runtime" src=".mermaid/d37c30e938e9-light.svg">
+</picture>
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
-flowchart LR
+flowchart TB
+    accTitle: Efficiency lab, and how a result reaches the daily runtime
     subgraph Lab["Efficiency lab — exploratory, opt-in, bounded"]
         direction TB
         Assist["Optional statistical / AI<br/>proposal of the next test"]
@@ -436,6 +472,9 @@ flowchart LR
 
     Pick -.->|"separately qualified and authorized"| Base
 ```
+
+</details>
+<!-- mermaid-render:end -->
 
 **Anchors:** Issues [#43](https://github.com/Aristotelesqc/PowerTamer/issues/43), [#37](https://github.com/Aristotelesqc/PowerTamer/issues/37), [#41](https://github.com/Aristotelesqc/PowerTamer/issues/41), [#42](https://github.com/Aristotelesqc/PowerTamer/issues/42), [#152](https://github.com/Aristotelesqc/PowerTamer/issues/152), [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408), [#422](https://github.com/Aristotelesqc/PowerTamer/issues/422) · Origin: [PR #390](https://github.com/Aristotelesqc/PowerTamer/pull/390)
 

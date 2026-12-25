@@ -1,50 +1,44 @@
-# Mermaid SVG renderer
+# Mermaid pictures
 
-Automatically renders every fenced `mermaid` diagram in Markdown files across the repository into
-deterministic light and dark SVG assets using **Mermaid v13** (DOM-free in Node.js — no browser or
-Puppeteer required).
+GitHub draws Mermaid diagrams in a browser, but GitHub Mobile shows their source. This tool draws
+each diagram of the Markdown files as two SVG pictures (light and dark) with Mermaid 13, without a
+browser, and puts them above the source, which stays in a folded section and is still what you edit.
 
-GitHub Mobile does not natively render fenced `mermaid` code blocks. Wrapping each diagram in a
-`<picture>` element backed by light/dark SVGs makes every diagram render cleanly on GitHub Web and
-GitHub Mobile while keeping the original Mermaid source editable inside a collapsed `<details>`
-section right beneath the image.
+## After editing a diagram
 
-## How it works
-
-1. Author normal fenced ```` ```mermaid ```` blocks in any Markdown file.
-2. When a pull request touches `.md` files, `.github/workflows/mermaid-render.yml` runs
-   `tools/mermaid-render/render.mjs`, writes content-addressed SVGs (`<hash>-light.svg` and
-   `<hash>-dark.svg`) into `docs/.mermaid/`, wraps each block in `<!-- mermaid-render:start -->`
-   … `<!-- mermaid-render:end -->` markers, removes orphaned SVGs, and commits the update back to
-   the pull request branch.
-3. To edit a diagram later, edit the Mermaid code directly inside the `<details>` block. The next
-   run detects the change, generates a new hashed SVG pair (avoiding stale CDN/mobile caches), and
-   deletes the previous SVGs.
-
-## Local usage
-
-From the repository root (using Node from `.node-version`):
+Run these from the repository root, with Node from `.node-version`, and commit the result:
 
 ```sh
-npm install --prefix tools/mermaid-render
-npm --prefix tools/mermaid-render test
+npm ci --ignore-scripts --prefix tools/mermaid-render
 npm --prefix tools/mermaid-render run render
-npm --prefix tools/mermaid-render run check
 ```
 
-## Opt-out markers
+To add a diagram, write an ordinary `mermaid` fence; the second command wraps it. To change one,
+edit the source in its "Mermaid source" section, never the pictures or the lines around it. The
+`Diagrams` job of the CI gate fails when a picture is missing, out of date or no longer used, and
+prints the same commands. Nothing commits on your behalf.
 
-- Add `<!-- mermaid-render:ignore -->` immediately before a fenced `mermaid` block to leave that
-  single block untouched (for example, an illustrative or intentionally invalid snippet).
-- Add `<!-- mermaid-render:ignore-file -->` anywhere in a Markdown file to skip the entire file.
-- Mermaid fences quoted inside an outer fence (such as a ```` ````markdown ```` example) and inside
-  HTML comments are skipped automatically.
-- Pinned third-party reference documentation under `docs/references/` is excluded.
+## Diagrams that can be read on a phone
 
-## Branch protection note
+- Prefer `flowchart TB` to `LR`. A phone shows about 360 px across: a diagram 440 px wide keeps its
+  text readable, one of 1000 px has to be zoomed. The width is in the first line of its SVG file.
+- Start with `accTitle: <what it shows>`. It becomes the picture's text for screen readers, and what
+  is shown when the picture does not load.
 
-Commits pushed by the default `GITHUB_TOKEN` do not trigger new workflow runs (by GitHub Actions
-design to prevent infinite loops). If a protected base branch requires status checks on the latest
-commit SHA, either configure a repository secret named `MERMAID_BOT_TOKEN` (a fine-grained PAT with
-`Contents: Read and write` on this repository) or run `npm --prefix tools/mermaid-render run render`
-locally before pushing.
+## What is left out
+
+- `docs/research/`: a report stays as the model wrote it (AGENTS.md). `docs/references/`: third-party.
+- A fence after the line `<!-- mermaid-render:ignore -->`, a file that contains
+  `<!-- mermaid-render:ignore-file -->`, HTML comments, and examples inside a longer fence.
+- Files that Git ignores.
+
+A `mermaid` fence that is indented, quoted or in a list is an error, because the picture could not
+stay in place.
+
+## Changing the Mermaid version
+
+A new version can redraw every diagram, so Dependabot does not follow this folder. Change the version
+in `package.json` and the lockfile, change `RENDER_KEY` in `render.mjs` so that the pictures get new
+names, render, look at them, and commit everything together.
+
+The pictures are the same bytes on Windows and Linux, which the check relies on.
