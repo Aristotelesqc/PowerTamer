@@ -19,16 +19,3 @@ jobs:
       - name: Rendering again on Windows changes nothing
         shell: bash
         run: git status --porcelain && test -z "$(git status --porcelain)"
-  pictures:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions: { contents: write }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: ci/mermaid-svg-render, path: final, persist-credentials: false }
-      - run: bash evidence-src/final.sh
-      - run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f evidence/final && git commit -qm "chore: final pictures" && git push origin HEAD:mermaid-phone-test
