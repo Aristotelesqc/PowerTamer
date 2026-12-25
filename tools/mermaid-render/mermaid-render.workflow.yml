@@ -1,0 +1,107 @@
+name: Render Mermaid diagrams
+
+# Move this file to `.github/workflows/mermaid-render.yml` to activate automatic PR rendering.
+# Auto-scans Markdown files and renders Mermaid v13 light/dark SVGs into `docs/.mermaid/`,
+# wrapping each block in `<picture>` + `<details>` so diagrams render on GitHub Mobile as well
+# as GitHub Web. Uses `pull_request` (not `pull_request_target`, which GitHub blocks on public
+# repositories by default): same-repo pull requests auto-commit rendered assets back to the PR
+# branch; fork pull requests and protected branches run in `--check` mode.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '**.md'
+      - 'tools/mermaid-render/**'
+      - '.github/workflows/mermaid-render.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mermaid-render-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    name: Render Mermaid SVGs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Decide mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          can_push="false"
+          target_branch=""
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ "$PR_HEAD_REPO" = "$REPO" ] && [ "$PR_HEAD_REF" != "dev" ] && [ "$PR_HEAD_REF" != "main" ]; then
+              can_push="true"
+              target_branch="$PR_HEAD_REF"
+            fi
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$REF_NAME" != "dev" ] && [ "$REF_NAME" != "main" ]; then
+              can_push="true"
+              target_branch="$REF_NAME"
+            fi
+          fi
+
+          echo "can_push=${can_push}" >> "$GITHUB_OUTPUT"
+          echo "target_branch=${target_branch}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.mode.outputs.target_branch }}
+          token: ${{ secrets.MERMAID_BOT_TOKEN || github.token }}
+          persist-credentials: ${{ steps.mode.outputs.can_push == 'true' }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - name: Install Mermaid v13 renderer dependencies
+        run: npm install --no-audit --no-fund --prefix tools/mermaid-render
+
+      - name: Test Mermaid renderer
+        run: node --test tools/mermaid-render/render.test.mjs
+
+      - name: Render Mermaid diagrams and commit changes
+        if: steps.mode.outputs.can_push == 'true'
+        env:
+          TARGET_BRANCH: ${{ steps.mode.outputs.target_branch }}
+        run: |
+          set -euo pipefail
+          node tools/mermaid-render/render.mjs
+
+          if [ -d docs/.mermaid ]; then
+            git add -A -- docs/.mermaid
+          fi
+          git add -u -- '*.md'
+
+          if git diff --cached --quiet; then
+            echo "No Mermaid diagram changes to commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs(mermaid): render SVG diagrams"
+          git push origin "HEAD:refs/heads/${TARGET_BRANCH}"
+
+          {
+            echo "### Mermaid SVG render"
+            echo ""
+            echo "Committed updated light/dark SVGs and Markdown wrappers to \`${TARGET_BRANCH}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify Mermaid diagrams are up to date
+        if: steps.mode.outputs.can_push != 'true'
+        run: node tools/mermaid-render/render.mjs --check
