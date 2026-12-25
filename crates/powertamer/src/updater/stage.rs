@@ -103,7 +103,7 @@ pub(crate) fn staged_signature_path(build_dir: &Path) -> PathBuf {
     build_dir.join("manifest.json.minisig")
 }
 
-fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+pub(super) fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }
@@ -149,8 +149,8 @@ pub(crate) struct VerifyStagedInputs<'a> {
     /// The channel's persisted high-water marks.
     pub(crate) state: &'a State,
     pub(crate) stable_base_floor: &'a SemVer,
-    /// The config and journal schema versions supported by the target / on-disk data.
-    pub(crate) supported_ceilings: (u32, u32),
+    /// The config and journal schema versions of the data on disk ([`super::schemas::on_disk`]).
+    pub(crate) on_disk_schemas: (u32, u32),
     /// Explicit, user-confirmed `Dev -> Stable` channel switch (ADR 0009 §3, ADR 0025 §3).
     pub(crate) confirmed_channel_switch: bool,
     /// Explicit, user-confirmed downgrade to an older build (ADR 0025 §3).
@@ -190,7 +190,7 @@ pub(crate) fn verify_staged(
             &manifest,
             inputs.running,
             inputs.stable_base_floor,
-            inputs.supported_ceilings,
+            inputs.on_disk_schemas,
             true,
         )?;
     } else if manifest::decide(
@@ -198,7 +198,7 @@ pub(crate) fn verify_staged(
         inputs.running,
         inputs.state,
         inputs.stable_base_floor,
-        inputs.supported_ceilings,
+        inputs.on_disk_schemas,
         inputs.confirmed_channel_switch,
     )? != manifest::Decision::Available
     {
@@ -580,7 +580,7 @@ pub(crate) fn discard_other_channel(
     data_dir: &Path,
     selected: super::manifest::Channel,
 ) -> Result<(), UpdateError> {
-    let _lease = lock.acquire_shared().map_err(|err| err.update_error())?;
+    let _lease = lock.begin_mutation(data_dir)?;
     if updater
         .pending_channel()
         .is_some_and(|old| old != super::check::channel_name(selected))
@@ -605,8 +605,12 @@ pub(crate) fn run_stage(
     publish: &mut dyn FnMut(&UpdaterState),
 ) -> Result<PathBuf, UpdateError> {
     let manifest = &verified.manifest;
-    let _lease = lock.acquire_shared().map_err(|err| err.update_error())?;
-    if updater.target() != Some(&super::check::build_ref(manifest)) {
+    let _lease = lock.begin_mutation(data_dir)?;
+    // The offer was checked against a snapshot. Another session may have raised
+    // the replay floor or recorded a failed automatic install in the meantime.
+    if store::load(&store::state_path(data_dir)).map_err(|_| UpdateError::FileError)? != *persisted
+        || updater.target() != Some(&super::check::build_ref(manifest))
+    {
         return Err(UpdateError::InProgress);
     }
     updater
@@ -1437,6 +1441,64 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn another_session_cannot_stage_or_discard_during_a_write() {
+        use super::super::lock::UpdateLock;
+        let dir = TempDir::new("session-contention");
+        let first = UpdateLock::open(&dir.0);
+        let second = UpdateLock::open(&dir.0);
+        let bytes = good_zip();
+        let manifest = manifest_for(&bytes);
+        let mut state = UpdaterState::default();
+        let mut persisted = PersistedState::default();
+        let old = replace(&dir, &mut state, &mut persisted, &manifest, &bytes).unwrap();
+        let writing = first.begin_mutation(&dir.0).unwrap();
+        assert!(second.acquire_shared().is_ok());
+        assert!(second.acquire_exclusive().is_err());
+        assert_eq!(
+            discard_other_channel(&second, &mut state, &dir.0, Channel::Dev),
+            Err(UpdateError::InProgress)
+        );
+        assert!(old.exists());
+        assert_eq!(state.phase(), Phase::Staged);
+        let mut other = UpdaterState::default();
+        assert_eq!(
+            replace(&dir, &mut other, &mut persisted, &manifest, &bytes),
+            Err(UpdateError::InProgress)
+        );
+        assert_eq!(other.phase(), Phase::Available);
+        drop(writing);
+        discard_other_channel(&second, &mut state, &dir.0, Channel::Dev).unwrap();
+        assert!(!old.exists());
+        assert!(second.acquire_exclusive().is_ok());
+    }
+
+    #[test]
+    fn stale_offer_cannot_overwrite_another_sessions_marks() {
+        let dir = TempDir::new("stale-offer");
+        let bytes = good_zip();
+        let mut manifest = manifest_for(&bytes);
+        let mut current = PersistedState::default();
+        current.accept(&manifest);
+        store::save(&store::state_path(&dir.0), &current).unwrap();
+        manifest.version = "0.2.0".into();
+        let mut state = UpdaterState::default();
+        assert_eq!(
+            replace(
+                &dir,
+                &mut state,
+                &mut PersistedState::default(),
+                &manifest,
+                &bytes
+            ),
+            Err(UpdateError::InProgress)
+        );
+        assert_eq!(state.phase(), Phase::Available);
+        assert_eq!(store::load(&store::state_path(&dir.0)).unwrap(), current);
+        assert!(!staged_dir(&dir.0).exists());
+    }
+
     #[test]
     fn run_stage_moves_the_updater_to_staged() {
         let dir = TempDir::new("machine");
@@ -1526,7 +1588,7 @@ trusted comment: timestamp:1766016000\tfile:stable.json\tprehashed
             running: &running,
             state,
             stable_base_floor: &floor,
-            supported_ceilings: (1, 1),
+            on_disk_schemas: (1, 1),
             confirmed_channel_switch: false,
             confirmed_downgrade: false,
             trusted_keys: keys,
@@ -1593,7 +1655,7 @@ trusted comment: timestamp:1766016000\tfile:stable.json\tprehashed
                     running: &same_running,
                     state: &empty,
                     stable_base_floor: &floor,
-                    supported_ceilings: (1, 1),
+                    on_disk_schemas: (1, 1),
                     confirmed_channel_switch: false,
                     confirmed_downgrade: false,
                     trusted_keys: &[KEY],

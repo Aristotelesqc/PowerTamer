@@ -61,7 +61,7 @@
 {#snippet choice(id: string, label: string, rotation: Rotation = 0)}
   <input class="u-sr-only" type="radio" {name} value={id} checked={selected === id} onchange={() => onSelect(id)} />
   <span class="pt-monitor-layout-screen" data-ui-slot="screen" data-rotation={rotation}>
-    <span class="pt-monitor-layout-panel" data-ui-slot="panel">{label}</span>
+    <span class="pt-monitor-layout-panel" data-ui-slot="panel"><bdi>{label}</bdi></span>
     <span class="pt-monitor-layout-buttons" aria-hidden="true"><span></span><span></span><span></span></span>
   </span>
 {/snippet}

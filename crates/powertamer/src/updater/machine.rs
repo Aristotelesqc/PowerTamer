@@ -224,12 +224,26 @@ impl UpdaterState {
         }
     }
 
+    /// Restores a re-verified staged build waiting on disk across restart (ADR 0009 §3, ADR 0036 §1).
+    pub(crate) fn restored_staged(target: BuildRef, last_checked_at_utc: Option<String>) -> Self {
+        Self {
+            phase: Phase::Staged,
+            target: Some(target),
+            last_checked_at_utc,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn phase(&self) -> Phase {
         self.phase
     }
 
     pub(crate) fn target(&self) -> Option<&BuildRef> {
         self.target.as_ref()
+    }
+
+    pub(crate) fn has_retained(&self) -> bool {
+        self.retained.is_some()
     }
 
     pub(super) fn pending_channel(&self) -> Option<&str> {
@@ -356,6 +370,20 @@ impl UpdaterState {
         Ok(())
     }
 
+    /// Records an error that prevented a check or download from entering a busy phase (such as
+    /// concurrent `state.json` drift or transport setup failure). A staged build is never replaced
+    /// by an error; any retained build stays available to `clear()` or the next check.
+    pub(crate) fn record_error(&mut self, error: UpdateError) {
+        if self.phase == Phase::Staged {
+            return;
+        }
+        if self.phase == Phase::Checking && self.retained.is_some() {
+            self.restore_or(Phase::Staged);
+        } else {
+            self.enter_error(error);
+        }
+    }
+
     fn restore_or(&mut self, otherwise: Phase) {
         if let Some(staged) = self.retained.take() {
             self.enter(Phase::Staged);
@@ -402,7 +430,8 @@ impl UpdaterState {
     }
 
     /// `observed_context.updates` for this state (`docs/core-pipe-mock.md`). `can_leave_dev` and
-    /// `leave_dev_reason` stay `null` until the ADR 0027 slice.
+    /// `leave_dev_reason` stay `null` until the ADR 0027 slice, and the service sets
+    /// `refusal_code`.
     pub(crate) fn context(
         &self,
         unavailable_reason: Option<&str>,
@@ -421,6 +450,7 @@ impl UpdaterState {
                 "total_bytes": progress.total_bytes,
             })),
             "error_code": self.error.map(UpdateError::code),
+            "refusal_code": null,
             "last_checked_at_utc": self.last_checked_at_utc,
             "blocked_by": blocked_by.iter().map(|gate| gate.as_str()).collect::<Vec<_>>(),
             "can_leave_dev": null,
@@ -808,6 +838,7 @@ mod tests {
                 "target": null,
                 "progress": null,
                 "error_code": null,
+                "refusal_code": null,
                 "last_checked_at_utc": null,
                 "blocked_by": ["lease", "journal"],
                 "can_leave_dev": null,

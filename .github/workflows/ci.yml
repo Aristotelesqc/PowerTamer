@@ -53,7 +53,7 @@ jobs:
             run_all
           fi
 
-          ui_regex='^(apps/ui/|locales/|crates/powertamer-contracts/|Cargo\.toml$|DESIGN\.md$|\.github/workflows/ci\.yml$|\.node-version$|rust-toolchain\.toml$|assets/icons/generated/app/app-32\.png$|assets/icons/generated/app/powertamer\.ico$|assets/icons/generated/app-mock/)'
+          ui_regex='^(apps/ui/|locales/|scripts/add-third-language\.py$|crates/powertamer-contracts/|Cargo\.toml$|DESIGN\.md$|\.github/workflows/ci\.yml$|\.node-version$|rust-toolchain\.toml$|assets/icons/generated/app/app-32\.png$|assets/icons/generated/app/powertamer\.ico$|assets/icons/generated/app-mock/)'
           icons_regex='^(assets/brand/|assets/icons/|\.github/workflows/ci\.yml$|rust-toolchain\.toml$)'
 
           if grep -Eq "$ui_regex" <<< "$changed"; then
@@ -108,6 +108,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test the Claude Code launcher on Windows
+        run: python .agents/skills/claude-cli-worker/scripts/test_run_claude.py
       - name: Install Rust toolchain
         run: rustup show
       - name: Check formatting
@@ -121,10 +123,17 @@ jobs:
         run: cargo test --locked --workspace
       - name: Build release
         run: cargo build --locked --release
+      - name: Show the size of the executables
+        run: Get-ChildItem target/release/*.exe | Format-Table Name, Length
       - name: Check the standalone CLI against the optimized core
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: cargo test --locked --release -p pwrtmr offline::tests::standalone_release_round_trip -- --ignored --exact
+      - name: Repeat the tests with a third language
+        run: |
+          python scripts/add-third-language.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --workspace
 
   ui:
     needs: changes
@@ -172,6 +181,10 @@ jobs:
         run: pnpm --dir apps/ui run test:frontend
       - name: Run geometry contracts
         run: pnpm --dir apps/ui run test:geometry
+      - name: Build the RenderRail browser preview
+        run: pnpm --dir apps/ui run build:renderrail
+      - name: Run the workbench contracts on the browser preview
+        run: pnpm --dir apps/ui run test:geometry -- --site ../../target/renderrail --out-dir ../../target/geometry/site --only harness-workbench --only harness-inspection
       - name: Upload geometry report
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -188,6 +201,14 @@ jobs:
         run: cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked
       - name: Build Windows executable
         run: pnpm --dir apps/ui exec tauri build --no-bundle '--' --locked
+      - name: Repeat the tests with a third language
+        run: |
+          python scripts/add-third-language.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --dir apps/ui run test:frontend
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The installer takes the NSIS name of a language, which no catalog holds.
+          cargo test --manifest-path apps/ui/src-tauri/Cargo.toml --locked -- --skip installer_has_every_shipped_language
 
   icons:
     needs: changes
@@ -261,6 +282,11 @@ jobs:
           persist-credentials: false
       - name: Test the backlog index generator
         run: python3 scripts/test_backlog_index.py
+      - name: Test the agent launchers
+        run: |
+          set -euo pipefail
+          python3 .agents/skills/agy/scripts/test_run_agy.py
+          python3 .agents/skills/claude-cli-worker/scripts/test_run_claude.py
 
   gate:
     name: CI Gate

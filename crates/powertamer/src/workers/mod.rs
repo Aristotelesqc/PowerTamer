@@ -8,9 +8,9 @@ pub use self::pool::MonitorWorkerPool;
 use crate::clock::Clock;
 use crate::events::DisplayState;
 use crate::journal::store::JournalWriter;
-use crate::log::Logger;
+use crate::log::{FieldValue, Logger};
 use crate::monitors::ddc::DdcBackend;
-use crate::monitors::discovery::MonitorDiscovery;
+use crate::monitors::discovery::{DetailsSink, MonitorDiscovery, WmiGap};
 use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails, extract_edid_model_id};
 use crate::monitors::policy::{
     ControlMode, MonitorInstanceSettings, OffTrigger, SessionAuth, YieldCause,
@@ -198,7 +198,9 @@ struct MonitorSlot {
     worker_running: bool,
     in_flight: bool,
     degraded: bool,
-    relinquished: bool,
+    /// Why this session gave up this monitor. A `relinquished` journal record blocks it on its
+    /// own: see [`PoolShared::is_relinquished`].
+    yielded: Option<YieldCause>,
     followups: Option<RestoreFollowups>,
     lost_records: HashMap<String, u64>,
     unknown_records: HashSet<String>,
@@ -381,6 +383,13 @@ struct PresentationState {
     closed: bool,
 }
 
+impl PresentationState {
+    /// Whether the observation `sequence` is still the latest one.
+    fn is_current(&self, sequence: u64) -> bool {
+        !self.closed && self.sequence == sequence
+    }
+}
+
 impl Presentation {
     fn lock(&self) -> std::sync::MutexGuard<'_, PresentationState> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
@@ -392,7 +401,7 @@ impl Presentation {
         self.wake.notify_all();
     }
 
-    fn run(&self, discovery: &dyn MonitorDiscovery, notify: &DiscoveryCallback) {
+    fn run(&self, discovery: &dyn MonitorDiscovery, notify: &DiscoveryCallback, logger: &Logger) {
         loop {
             let (sequence, snapshot) = {
                 let mut state = self.lock();
@@ -406,17 +415,53 @@ impl Presentation {
                     state = self.wake.wait(state).unwrap_or_else(|p| p.into_inner());
                 }
             };
-            // No lock is held during the native calls.
-            let details = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                discovery.describe(&snapshot)
+            let mut sink = ObservedDetails {
+                presentation: self,
+                sequence,
+                snapshot: &snapshot,
+                notify,
+                logger,
+            };
+            // No lock is held during the native calls. What was published before a panic stays.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                discovery.describe(&snapshot, &mut sink);
             }));
-            let Ok(details) = details else { continue };
-            // The check and the publication are atomic with respect to newer observations.
-            let state = self.lock();
-            if !state.closed && state.sequence == sequence {
-                notify(Ok((&snapshot, &details)));
-            }
         }
+    }
+}
+
+/// The details of one observation, published while it is the latest.
+struct ObservedDetails<'a> {
+    presentation: &'a Presentation,
+    sequence: u64,
+    snapshot: &'a DiscoverySnapshot,
+    notify: &'a DiscoveryCallback,
+    logger: &'a Logger,
+}
+
+impl DetailsSink for ObservedDetails<'_> {
+    fn publish(&mut self, details: Vec<MonitorDetails>) {
+        // The check and the publication are atomic with respect to newer observations.
+        let state = self.presentation.lock();
+        if state.is_current(self.sequence) {
+            (self.notify)(Ok((self.snapshot, &details)));
+        }
+    }
+
+    fn is_current(&self) -> bool {
+        self.presentation.lock().is_current(self.sequence)
+    }
+
+    fn wmi_incomplete(&self, gap: WmiGap) {
+        self.logger.info(
+            "monitor_wmi_facts_incomplete",
+            &[
+                ("expected", FieldValue::U64(gap.expected as u64)),
+                ("matched", FieldValue::U64(gap.matched as u64)),
+                ("rows", FieldValue::U64(gap.rows as u64)),
+                ("os_error", FieldValue::I64(gap.error.map_or(0, i64::from))),
+            ],
+        );
     }
 }
 
@@ -466,12 +511,63 @@ impl PoolShared {
         }
         let presentation = Arc::clone(&self.presentation);
         let discovery = Arc::clone(&self.discovery);
+        let logger = Arc::clone(&self.logger);
         let spawned = std::thread::Builder::new()
             .name("monitor-presentation".to_owned())
-            .spawn(move || presentation.run(discovery.as_ref(), &notify));
+            .spawn(move || presentation.run(discovery.as_ref(), &notify, &logger));
         if spawned.is_err() {
             self.logger.warn("monitor_presentation_spawn_failed", &[]);
         }
+    }
+}
+
+impl PoolShared {
+    /// Whether automatic writes to this monitor are blocked, by a yield of this session or by a
+    /// `relinquished` record (ADR 0005 §1). Only reads the journal, so it may run under the pool
+    /// lock.
+    fn is_relinquished(&self, key: &str, slot: Option<&MonitorSlot>) -> bool {
+        slot.is_some_and(|slot| slot.yielded.is_some()) || self.journal.has_relinquished_record(key)
+    }
+
+    /// Lifts the block set when this session lost the console, for each monitor with nothing left
+    /// to resolve, once the session is verified to hold the console again (ADR 0004 §2). Returns
+    /// how many were lifted; the caller reports them with [`Self::console_yield_lifted`] once the
+    /// pool lock is released.
+    ///
+    /// A `restore_unverified` record does not keep this block: it refuses a new Off by itself
+    /// (ADR 0019 §2), and this block would refuse the check that resolves it.
+    fn lift_console_yield(&self, state: &mut PoolState) -> usize {
+        if !state.auth.holds_physical_console()
+            || !self.journal.holds_gate()
+            || self.journal.is_degraded()
+        {
+            return 0;
+        }
+        let mut lifted = 0;
+        for (key, slot) in &mut state.slots {
+            if slot.yielded == Some(YieldCause::OtherSessionActive)
+                && !slot.worker_running
+                && slot.pending.is_none()
+                && !slot.degraded
+                && !self.journal.has_relinquished_record(key)
+            {
+                slot.yielded = None;
+                lifted += 1;
+            }
+        }
+        lifted
+    }
+
+    fn console_yield_lifted(&self, lifted: usize) {
+        if lifted == 0 {
+            return;
+        }
+        self.logger.info(
+            "console_yield_lifted",
+            &[("monitors", FieldValue::U64(lifted as u64))],
+        );
+        #[cfg(windows)]
+        self.notify_tray_status_changed();
     }
 }
 

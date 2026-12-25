@@ -155,6 +155,14 @@ jobs:
             8  Recovery incomplete and logon task removal failed.
             9  Data or installation path unavailable.
 
+          If the output has a journal_set_aside line, a recovery journal could
+          not be read, so a monitor may still be off. Check that every monitor
+          is on, and use its power button if it is not. Then discard that
+          journal and run the uninstall command again.
+            & $exe --forget all | Out-Host
+          If that prints set_aside_kept with a number above 0, sign out the
+          other open Windows sessions and run it again.
+
           After exit 0, remove only powertamer.exe, LICENSE and README.txt
           from the location where you extracted this ZIP. Use the printed
           config, logs and journal paths to find any PowerTamer data you

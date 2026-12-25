@@ -1,7 +1,6 @@
 import { registerCatalogs } from '../i18n.svelte';
 import type { ExplorationModule, TreeEntry } from '../routes';
-import enExploration from '../../../../locales/en/exploration.ftl?raw';
-import frExploration from '../../../../locales/fr/exploration.ftl?raw';
+import { catalogSources } from '../languages';
 import { admitted } from './admission';
 import ExplorationScope from './ExplorationScope.svelte';
 import SettingsNavigation from '../views/exploration/SettingsNavigation.svelte';
@@ -17,7 +16,9 @@ const automation = 'ui-nav-group-automation';
 const hardware = 'ui-nav-group-hardware';
 const insight = 'exploration-group-insight';
 
-registerCatalogs({ en: enExploration, fr: frExploration });
+registerCatalogs(catalogSources(import.meta.glob<string>('../../../../locales/*/exploration.ftl', {
+  eager: true, query: '?raw', import: 'default',
+})));
 
 const tree = [
   { kind: 'integrated', id: 'status' },

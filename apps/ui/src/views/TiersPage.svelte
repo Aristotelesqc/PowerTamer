@@ -8,7 +8,7 @@
   import SettingsCard from '../components/SettingsCard.svelte';
   import SettingsExpander from '../components/SettingsExpander.svelte';
   import ToggleSwitch from '../components/ToggleSwitch.svelte';
-  import { formatDuration, formatNumber, t } from '../i18n.svelte';
+  import { amount, formatDuration, formatNumber, t } from '../i18n.svelte';
   import { canRebaseFields, type Patch, type PatchNotice, type PatchSetting, type PatchSettings,
     type SectionSnapshot } from '../section-client';
   import { readOnlyReason, reasonKey } from './section-presentation';
@@ -219,7 +219,7 @@
     if (error === 'gap') return t('tiers-patch-gap');
     const pair = DROWSY_PAIRS.find(({ enter, exit }) => enter.field === error.field || exit.field === error.field);
     if (!pair) return t('ui-patch-rejected-message');
-    if (error.kind === 'gap') return t(pair.gapMessage, { metric: t(pair.metric), gap: formatNumber(pair.gap) });
+    if (error.kind === 'gap') return t(pair.gapMessage, { metric: t(pair.metric), gap: amount(pair.gap) });
     const field = error.field === pair.enter.field ? pair.enter : pair.exit;
     return t('tiers-number-range-error', {
       setting: t(field.label), min: formatNumber(field.min), max: formatNumber(field.max),

@@ -1,59 +1,59 @@
 import { FluentBundle, FluentResource } from '@fluent/bundle';
-import enUi from '../../../locales/en/ui.ftl?raw';
-import frUi from '../../../locales/fr/ui.ftl?raw';
-import enMockUi from '../../../locales/en/ui-mock.ftl?raw';
-import frMockUi from '../../../locales/fr/ui-mock.ftl?raw';
-import enStatus from '../../../locales/en/status.ftl?raw';
-import frStatus from '../../../locales/fr/status.ftl?raw';
-import enGeneral from '../../../locales/en/general.ftl?raw';
-import frGeneral from '../../../locales/fr/general.ftl?raw';
-import enKeepAwake from '../../../locales/en/keep-awake-settings.ftl?raw';
-import frKeepAwake from '../../../locales/fr/keep-awake-settings.ftl?raw';
-import enTiers from '../../../locales/en/tiers.ftl?raw';
-import frTiers from '../../../locales/fr/tiers.ftl?raw';
-import enMonitors from '../../../locales/en/monitors.ftl?raw';
-import frMonitors from '../../../locales/fr/monitors.ftl?raw';
-import enLighting from '../../../locales/en/lighting.ftl?raw';
-import frLighting from '../../../locales/fr/lighting.ftl?raw';
+import { Amount, canonicalTag, catalogSources, directionOf, EXACT, isolated, matchLanguage, orderLanguages } from './languages';
 
-type Locale = 'en' | 'fr';
-type MessageArgs = Record<string, string | number>;
+type MessageArgs = Record<string, string | number | Amount>;
 
-export function createBundle(locale: Locale, source: string): FluentBundle {
-  const bundle = new FluentBundle(locale);
+const files = import.meta.glob<string>(
+  '../../../locales/*/{ui,status,general,keep-awake-settings,tiers,monitors,lighting}.ftl',
+  { eager: true, query: '?raw', import: 'default' },
+);
+// The mock identity strings are bundled statically in mock-capable builds only.
+const mockFiles = __PT_EXPLORATION__
+  ? import.meta.glob<string>('../../../locales/*/ui-mock.ftl', { eager: true, query: '?raw', import: 'default' })
+  : {};
+
+interface PseudoLanguage { tag: string; direction: 'ltr' | 'rtl'; transform: (text: string) => string }
+let pseudo: PseudoLanguage | undefined;
+// The pseudo-language on screen: none while a catalog other than English is shown.
+let shown: PseudoLanguage | undefined;
+
+/** Shows the English messages through a pseudo-language: the development pages only (#483). */
+export function setPseudoLanguage(language: PseudoLanguage | undefined): void {
+  pseudo = language;
+}
+
+export function createBundle(locale: string, source: string): FluentBundle {
+  const bundle = new FluentBundle(locale, {
+    transform: (text) => (locale === 'en' && shown ? shown.transform(text) : text),
+  });
   const errors = bundle.addResource(new FluentResource(source));
   if (errors.length) console.warn('UI_CATALOG_INVALID', locale, errors);
   return bundle;
 }
 
-const bundles = {
-  en: createBundle('en', [enUi, __PT_EXPLORATION__ ? enMockUi : '', enStatus, enGeneral, enKeepAwake, enTiers, enMonitors, enLighting].join('\n')),
-  fr: createBundle('fr', [frUi, __PT_EXPLORATION__ ? frMockUi : '', frStatus, frGeneral, frKeepAwake, frTiers, frMonitors, frLighting].join('\n')),
-};
+const bundles = new Map(Object.entries(catalogSources({ ...files, ...mockFiles }))
+  .map(([code, source]) => [code, createBundle(code, source)]));
 
-/**
- * Registers catalogs from lazily loaded modules such as exploration before mounting (ADR 0022 §3).
- * The mock identity strings are bundled statically in mock-capable builds.
- */
-export function registerCatalogs(sources: Record<Locale, string>): void {
-  for (const code of ['en', 'fr'] as const) {
-    const errors = bundles[code].addResource(new FluentResource(sources[code]));
-    if (errors.length) console.warn('UI_CATALOG_INVALID', code, errors);
+/** The languages with a catalog, English first. */
+export const catalogLanguages: readonly string[] = orderLanguages(bundles.keys());
+
+/** Registers catalogs from lazily loaded modules such as exploration before mounting (ADR 0022 §3). */
+export function registerCatalogs(sources: Record<string, string>): void {
+  for (const [code, source] of Object.entries(sources)) {
+    const errors = bundles.get(code)?.addResource(new FluentResource(source));
+    if (errors?.length) console.warn('UI_CATALOG_INVALID', code, errors);
   }
 }
 
-let locale = $state<Locale>('en');
+let locale = $state('en');
 let formattingLocale = $state('en');
 
 export function setLocale(language: string): void {
-  try {
-    formattingLocale = Intl.getCanonicalLocales(language)[0] ?? 'en';
-  } catch {
-    formattingLocale = 'en';
-  }
-  locale = formattingLocale.split('-')[0] === 'fr' ? 'fr' : 'en';
-  document.documentElement.lang = locale;
-  document.documentElement.dir = 'ltr';
+  formattingLocale = canonicalTag(language) ?? 'en';
+  locale = matchLanguage(formattingLocale, catalogLanguages) ?? 'en';
+  shown = locale === 'en' ? pseudo : undefined;
+  document.documentElement.lang = shown?.tag ?? locale;
+  document.documentElement.dir = shown?.direction ?? directionOf(locale);
 }
 
 export function resolve(bundle: FluentBundle, key: string, args?: MessageArgs): string | undefined {
@@ -68,8 +68,12 @@ export function resolve(bundle: FluentBundle, key: string, args?: MessageArgs): 
 }
 
 export function t(key: string, args?: MessageArgs): string {
-  return resolve(bundles[locale], key, args) ??
-    (locale === 'fr' ? resolve(bundles.en, key, args) : undefined) ?? key;
+  for (const code of new Set([locale, 'en'])) {
+    const bundle = bundles.get(code);
+    const text = bundle && resolve(bundle, key, args);
+    if (text !== undefined) return text;
+  }
+  return key;
 }
 
 export function formatUtcDate(timestamp: string, includeTime = false): string {
@@ -83,8 +87,23 @@ export function formatUtcDate(timestamp: string, includeTime = false): string {
 export function formatNumber(value: number, unit?: 'second' | 'minute' | 'hour' | 'percent'): string {
   return new Intl.NumberFormat(formattingLocale, {
     ...(unit ? { style: 'unit', unit } : {}),
-    maximumSignificantDigits: 21,
+    ...EXACT,
   }).format(value);
+}
+
+/** A number that a sentence counts with, as a message argument. */
+export function amount(value: number): Amount {
+  return new Amount(value, formatNumber(value), EXACT);
+}
+
+/** A size in pixels, a position or a rate: no thousands separator. */
+export function formatPlainNumber(value: number): string {
+  return new Intl.NumberFormat(formattingLocale, { useGrouping: false, ...EXACT }).format(value);
+}
+
+/** Names one after the other, with the separators of the language of the text. */
+export function formatList(items: readonly string[]): string {
+  return new Intl.ListFormat(locale, { type: 'conjunction', style: 'narrow' }).format(items.map(isolated));
 }
 
 export function formatDuration(seconds: number): string {

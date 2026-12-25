@@ -5,6 +5,9 @@
 // Tags are for `pnpm test:geometry -- --only <name|tag>`: a component (toggle-switch,
 // select, radio, expander, number-input, dialog, navigation), a page (general,
 // keep-awake, tiers, status) or a concern (layout, focus, overlay, harness).
+// `windows-fonts` marks a contract that gave another verdict with another font than Windows' own
+// (harness/LINUX-GAP.md), and `windows-only` one that checks what only Windows has: on another
+// system their results only advise (harness/hosts.mjs).
 // `anchors` lists the `data-ui-component` anchors a contract's host locates
 // (contracts.test.mjs checks it): RenderRail's inspector names the contracts that
 // measure a component from it, and `--only` accepts an anchor as well.
@@ -18,7 +21,7 @@ export const CONTRACTS = [
   },
   {
     name: 'profiles-monitors', host: 'profiles-monitors.contract.playwright.js',
-    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'scenarios'], anchors: ['disclosure-panel', 'settings-card'],
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'scenarios', 'windows-fonts'], anchors: ['disclosure-panel', 'settings-card'],
   },
   {
     name: 'exploratory-observation', host: 'exploratory-observation.contract.playwright.js',
@@ -43,15 +46,15 @@ export const CONTRACTS = [
   },
   {
     name: 'exploration-scenarios', host: 'exploration-scenarios.contract.playwright.js',
-    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'scenarios'],
+    url: `${SETTINGS}&profile=exploratory`, options: { fixtureHooks: true }, tags: ['exploration', 'layout', 'scenarios', 'windows-fonts'],
   },
   {
     name: 'hardware-spaces', host: 'hardware-spaces.contract.playwright.js',
-    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware'],
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware', 'windows-fonts'],
   },
   {
     name: 'cooling-v2', host: 'cooling-v2.contract.playwright.js',
-    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware', 'cooling'],
+    url: `${SETTINGS}&profile=exploratory`, tags: ['exploration', 'layout', 'hardware', 'cooling', 'windows-fonts'],
   },
   {
     name: 'toggle-switch', host: 'toggle-switch.contract.playwright.js', url: SETTINGS,
@@ -65,10 +68,19 @@ export const CONTRACTS = [
     name: 'select-card-fr', host: 'select-card.contract.playwright.js', url: `${SETTINGS}&system=fr`,
     options: { locales: ['fr'], variant: 'system-fr' }, tags: ['select', 'general', 'tiers'], anchors: ['settings-card'],
   },
+  {
+    name: 'window-language', host: 'window-language.contract.playwright.js', url: `${SETTINGS}&system=fr_CA`,
+    tags: ['languages', 'general'],
+  },
   { name: 'radio-expander', host: 'radio-expander.contract.playwright.js', url: SETTINGS, tags: ['radio', 'expander', 'tiers'] },
   { name: 'number-input', host: 'number-input.contract.playwright.js', url: SETTINGS, tags: ['number-input', 'expander', 'tiers'] },
   { name: 'tab-order', host: 'tab-order.contract.playwright.js', url: SETTINGS, tags: ['focus', 'general', 'keep-awake', 'tiers', 'status'] },
   { name: 'dialog-nav', host: 'dialog-nav.contract.playwright.js', url: SETTINGS, tags: ['dialog', 'navigation'], anchors: ['settings-card'] },
+  { name: 'navigation-fold', host: 'navigation-fold.contract.playwright.js', url: SETTINGS, tags: ['navigation', 'layout', 'focus'] },
+  {
+    name: 'navigation-fold-rtl', host: 'navigation-fold.contract.playwright.js', url: `${SETTINGS}&system=ar-XB`,
+    options: { locales: ['ar-XB'] }, tags: ['navigation', 'layout', 'focus', 'languages'],
+  },
   { name: 'motion', host: 'motion.contract.playwright.js', url: SETTINGS, tags: ['navigation', 'motion'] },
   {
     name: 'scenario-layout', host: 'scenario-layout.contract.playwright.js', url: SETTINGS,
@@ -84,6 +96,10 @@ export const CONTRACTS = [
     tags: ['harness'], anchors: ['settings-card'],
   },
   {
+    name: 'harness-showcase', host: 'harness-showcase.contract.playwright.js', url: 'harness/index.html?lang=en',
+    tags: ['harness', 'showcase'], anchors: ['calibration-dialog'],
+  },
+  {
     name: 'overlay-csp', host: 'overlay.contract.playwright.js', url: 'scripts/fixtures/overlay-csp.html',
     options: { csp: true }, tags: ['overlay', 'harness'], anchors: ['settings-card'],
   },
@@ -91,6 +107,27 @@ export const CONTRACTS = [
     name: 'geometry-fixture', host: 'geometry-fixture.playwright.js', url: 'scripts/fixtures/geometry.html',
     // Deliberately broken fixtures: its reports fail on purpose, so they stay out of the consolidated report.
     selfTest: true, tags: ['harness'],
+  },
+  {
+    name: 'right-to-left-pages', host: 'right-to-left-pages.contract.playwright.js',
+    url: `${SETTINGS}&profile=exploratory&system=ar-XB`, tags: ['languages', 'exploration', 'layout', 'cooling'],
+  },
+  {
+    name: 'component-languages', host: 'component-languages.contract.playwright.js', url: 'harness/lab.html?lang=en-XA',
+    anchors: ['curve-preview'],
+    options: { known: [] }, tags: ['languages', 'layout', 'harness', 'windows-fonts'],
+  },
+  {
+    name: 'icons', host: 'icons.contract.playwright.js', url: 'harness/lab.html?lang=en',
+    tags: ['harness', 'icon'], anchors: ['icon'],
+  },
+  {
+    name: 'script-fonts', host: 'script-fonts.contract.playwright.js', url: 'harness/primitives.html?lang=en',
+    tags: ['languages', 'windows-only'],
+  },
+  {
+    name: 'language-fixture', host: 'language-fixture.playwright.js', url: 'scripts/fixtures/languages.html',
+    selfTest: true, tags: ['languages', 'harness'],
   },
 ];
 

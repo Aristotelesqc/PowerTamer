@@ -13,11 +13,21 @@ const localLayers = {
   'icons.css': 'base',
   'utilities.css': 'utilities',
 };
+// Charts and gauges draw their own data. Every icon comes from the shared list (#537).
+const drawings = {
+  'src/components/curve-preview/v1.svelte': 1,
+  'src/views/exploration/hardware/CoolingCurveCard.svelte': 1,
+  'src/views/exploration/hardware/CoolingCurveEditor.svelte': 1,
+  'src/views/exploration/hardware/CoolingSensorCard.svelte': 1,
+};
+const iconLists = new Set(['src/styles/icons.css', 'src/styles/exploratory-icons.css']);
+const aliasLayers = { 'pt-exploratory-icons-style': 'base' };
 
 function inspectMarkup(node, requireRule) {
   if (!node || typeof node !== 'object') return;
   if (node.type === 'StyleDirective') {
     requireRule(/^--[a-z][\w-]*$/.test(node.name), 'style directives must set custom properties');
+    requireRule(!/\burl\(/i.test(JSON.stringify(node.value)), 'images belong in the icon lists of src/styles');
   }
   if (node.type === 'Attribute' && node.name === 'style') {
     const value = Array.isArray(node.value) && node.value.every(({ type }) => type === 'Text')
@@ -27,8 +37,15 @@ function inspectMarkup(node, requireRule) {
       /^\s*--[a-z][\w-]*\s*:[^;]+(?:;\s*--[a-z][\w-]*\s*:[^;]+)*;?\s*$/.test(value),
       'inline style must contain only custom property declarations',
     );
+    requireRule(!/\burl\(/i.test(value), 'images belong in the icon lists of src/styles');
   }
   for (const child of Object.values(node)) inspectMarkup(child, requireRule);
+}
+
+function countDrawings(node) {
+  if (!node || typeof node !== 'object') return 0;
+  return Object.values(node).reduce((sum, child) => sum + countDrawings(child),
+    node.type === 'RegularElement' && ['svg', 'img'].includes(node.name) ? 1 : 0);
 }
 
 function inspectEntry(css, requireRule) {
@@ -40,7 +57,7 @@ function inspectEntry(css, requireRule) {
     (_, path, layer = '') => {
       const expected = path.startsWith('./') && !path.startsWith('./components/')
         ? localLayers[path.slice(2)]
-        : 'components';
+        : aliasLayers[path] ?? 'components';
       requireRule(layer === expected, `incorrect layer for ${path}`);
       requireRule(!imported.has(path), `import ${path} once`);
       imported.add(path);
@@ -80,6 +97,7 @@ function inspectCss(nodes, source, file, requireRule) {
       } else if (node.type === 'Declaration') {
         const property = node.property.toLowerCase();
         requireRule(!context.root || !/^font(?:-size)?$/.test(property), 'keep the root font size at the browser default');
+        requireRule(iconLists.has(file) || !/\burl\(/i.test(node.value), 'images belong in the icon lists of src/styles');
         if (utilityFile) {
           const hiddenBorder = context.srOnly && property === 'border' && /^0(?:\s*!important)?\s*$/i.test(node.value);
           requireRule(hiddenBorder || utilityProperties.test(property), `utility property ${property} must serve layout, access, or typography`);
@@ -122,12 +140,13 @@ export function checkFile(file, source) {
     requireRule(!css || file.startsWith('src/views/'), 'Svelte style blocks belong in views/');
     if (css) inspectCss(css.children, source, file, requireRule);
     inspectMarkup(fragment, requireRule);
+    requireRule(countDrawings(fragment) <= (drawings[file] ?? 0), 'show an icon with <Icon>, from the shared list');
   }
   return errors;
 }
 
 if (import.meta.main) {
-  for (const file of ['index.html', ...globSync('src/**/*.{css,svelte}').map((path) => path.replaceAll('\\', '/'))]) {
+  for (const file of ['index.html', 'harness/LabItem.svelte', ...globSync('src/**/*.{css,svelte}').map((path) => path.replaceAll('\\', '/'))]) {
     for (const error of checkFile(file, readFileSync(file, 'utf8'))) {
       console.error(`${file}: ${error}`);
       process.exitCode = 1;

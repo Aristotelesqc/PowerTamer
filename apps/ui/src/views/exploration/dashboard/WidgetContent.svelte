@@ -1,6 +1,6 @@
 <script lang="ts">
   import LoadMeter from '../../../components/LoadMeter.svelte';
-  import { formatNumber, t } from '../../../i18n.svelte';
+  import { amount, formatNumber, t } from '../../../i18n.svelte';
   import type { ModulePreference } from '../../../exploration/module-preferences';
   import { readingText as reading, percent, celsius, rpm, watts } from '../measurements';
   import type { Scenario } from '../../../exploration/scenarios';
@@ -31,7 +31,7 @@
   {:else}
     <p>{reading(scenario.processor.state, percent)}</p>
   {/if}
-  <p>{t('exploration-cpu-topology', { cores: cpuCores, threads: cpuThreads })}</p>
+  <p>{t('exploration-cpu-topology', { cores: amount(cpuCores), threads: amount(cpuThreads) })}</p>
   {#if size !== 'compact' && cpuGroups.length > 1}
     <dl class="detail">
       {#each cpuGroups as group (group.kind)}

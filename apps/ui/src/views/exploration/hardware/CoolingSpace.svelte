@@ -24,12 +24,12 @@
     scenarios,
     type ScenarioId,
   } from '../../../exploration/scenarios';
-  import { formatNumber, t } from '../../../i18n.svelte';
+  import { formatList, formatNumber, t } from '../../../i18n.svelte';
   import { celsius, rpm as formatRpm } from '../measurements';
   import CoolingControlCard from './CoolingControlCard.svelte';
   import CoolingCurveCard from './CoolingCurveCard.svelte';
   import CoolingCurveEditor from './CoolingCurveEditor.svelte';
-  import CoolingIcons from './CoolingIcons.svelte';
+  import Icon from '../../../components/Icon.svelte';
   import CoolingSensorCard from './CoolingSensorCard.svelte';
   import {
     applySensorPatch,
@@ -133,7 +133,7 @@
     const name = sensorName(id);
     const reading = evaluation.sensorReadings.get(id);
     if (reading && 'value' in reading) {
-      return `${name} · ${celsius(Math.round(reading.value * 10) / 10)}`;
+      return t('cooling-sensor-option', { name, reading: celsius(Math.round(reading.value * 10) / 10) });
     }
     return name;
   }
@@ -240,7 +240,7 @@
   }
 
   function refuseDelete(name: string, userIds: string[]): void {
-    refusal = { name, users: userIds.map(userName).join(', ') };
+    refusal = { name, users: formatList(userIds.map(userName)) };
   }
 
   function scenarioStatusMessage(state: (typeof scenarioStatuses)[number]): string {
@@ -509,9 +509,7 @@
 
   <section class="exploration-strip" aria-label={t('exploration-label')}>
     <div class="strip-banner">
-      <svg class="strip-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-        <path fill-rule="evenodd" d="M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14Zm.75-9.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM8 7a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-1 0v-4A.5.5 0 0 1 8 7Z" />
-      </svg>
+      <span class="strip-icon"><Icon name="info" /></span>
       <p class="strip-copy">
         <strong>{t('exploration-label')}</strong>{' '}
         <span>{t('exploration-page-message')}</span>
@@ -664,7 +662,7 @@
                 popovertarget="{baseId}-help-controls"
                 aria-label={t('cooling-help-controls-label')}
               >
-                <CoolingIcons name="help" />
+                <Icon name="help" />
               </button>
               <div id="{baseId}-help-controls" class="help-popover" popover="auto">
                 <p>{t('cooling-help-controls-body')}</p>
@@ -729,7 +727,7 @@
                 popovertarget="{baseId}-help-curves"
                 aria-label={t('cooling-help-curves-label')}
               >
-                <CoolingIcons name="help" />
+                <Icon name="help" />
               </button>
               <div id="{baseId}-help-curves" class="help-popover" popover="auto">
                 <p>{t('cooling-help-curves-body')}</p>
@@ -820,7 +818,7 @@
                 popovertarget="{baseId}-help-sensors"
                 aria-label={t('cooling-help-sensors-label')}
               >
-                <CoolingIcons name="help" />
+                <Icon name="help" />
               </button>
               <div id="{baseId}-help-sensors" class="help-popover" popover="auto">
                 <p>{t('cooling-help-sensors-body')}</p>
@@ -957,7 +955,7 @@
   accept={t('cooling-calibration-accept')}
   onFinish={finishCalibration}
 >
-  <p><strong>{calibrationControl ? controlName(calibrationControl) : ''}</strong></p>
+  <p><strong><bdi>{calibrationControl ? controlName(calibrationControl) : ''}</bdi></strong></p>
   <p>{t('cooling-calibration-info')}</p>
   {#each [25, 50, 75, 100] as level (level)}
     <MetricBar
@@ -1022,7 +1020,7 @@
     flex: none;
     inline-size: var(--infobar-icon-size);
     block-size: var(--infobar-icon-size);
-    fill: var(--status-info-fg);
+    color: var(--status-info-fg);
     align-self: center;
   }
 
@@ -1066,6 +1064,10 @@
     font-size: var(--text-size-caption);
     color: var(--text-secondary);
     rotate: -90deg;
+  }
+
+  .summary-chevron:dir(rtl) {
+    rotate: 90deg;
   }
 
   .simulation-drawer[open] .summary-chevron {

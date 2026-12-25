@@ -153,24 +153,32 @@ local correctness, green checks and cross-model agreement do not establish produ
 - No user-facing text in code ([ADR 0003](docs/adr/0003-interface-language.md)), including
   accessibility attributes, window titles, the tray menu, notifications and the keep-awake reason:
   message keys namespaced by section, plurals inside one key, an English source catalog and a
-  French catalog with the same keys and placeholders, both changed in the same pull request. The
-  core sends codes and data to the window, never sentences.
+  French catalog with the same keys and placeholders, both changed in the same pull request. Any
+  other catalog may lack messages: when an English message is removed, or its arguments or meaning
+  change, delete it there instead of waiting for a translation. No code, layout or check
+  assumes left to right, the Latin alphabet, spaces between words or two plural forms
+  ([ADR 0043](docs/adr/0043-any-script-and-lagging-translations.md)).
+  The core sends codes and data to the window, never sentences.
 - No new dependency without a demonstrated need, named in the pull request.
 - Event-driven by default; bounded adaptive sampling only where Windows emits no notification ([ADR 0004](docs/adr/0004-tier-state-machine.md), spec principle 6).
 - Read settings from Windows at the moment they matter; never hardcode a timeout or a device.
 - The core runs without admin rights. Anything that needs elevation lives in the optional
   elevated helper.
 - Keep machine-specific data out of the repository: no user names, local paths, serial numbers,
-  monitor instance IDs or raw machine logs. Model hardware IDs are fine in the v0.1 quirks table
-  and for discovery and redacted evidence. Diagnostic exports for a public issue follow the
+  monitor instance IDs or raw machine logs. Model hardware IDs are fine for discovery and redacted
+  evidence, and in the v0.1 quirks table until #464 removes it
+  ([ADR 0039](docs/adr/0039-per-instance-monitor-management.md)); no setting, default or setup
+  step may target a particular machine or monitor. Diagnostic exports for a public issue follow the
   redaction in [ADR 0011](docs/adr/0011-monitor-capabilities.md#storage-and-privacy).
   `scripts/check-machine-data.py` checks this in CI and in the `.githooks/pre-push` hook (setup in
   its header); a deliberate match carries `machine-data: allow` and a reason.
 - The owner's reference PC (its CPU, GPU, monitors and tools such as Process Lasso or Afterburner)
   appears only as an example or as measured evidence, labelled as such. It is never a default, a
   constant or an assumption in code, mockups or acceptance criteria: detect topology, devices,
-  vendors and capabilities at runtime. In v0.1, model quirks help determine eligibility for
-  protective Off on opted-in instances. When the exact instance is missing, owned recovery follows
+  vendors and capabilities at runtime. Until #464 ships, model quirks help determine eligibility
+  for protective Off on opted-in instances; after it, no model list does
+  ([ADR 0039](docs/adr/0039-per-instance-monitor-management.md)), and the owner's own protection
+  lives only in local settings, never in the repository or a build. When the exact instance is missing, owned recovery follows
   [ADR 0012](docs/adr/0012-connector-scoped-monitor-recovery.md) (restore only, scoped to the
   original connector). Once the replacement of [ADR 0011](docs/adr/0011-monitor-capabilities.md)
   ships, its instance-scoped rules apply to new management writes and a model ID alone cannot
@@ -276,6 +284,9 @@ The whole open backlog is on one generated page, described in
   Antigravity (Antigravity IDE or `agy` CLI, including orchestrator models) use Antigravity's
   native subagent capabilities instead of invoking `agy` recursively, unless the owner
   explicitly asks for the CLI harness.
+- External hosts (Codex, Antigravity, etc.) delegating to Claude through the Claude Code CLI
+  follow [the claude-cli-worker skill](.agents/skills/claude-cli-worker/SKILL.md). Sessions already
+  running inside Claude Code use its native subagents, with the same exception.
 
 ## Build and test
 

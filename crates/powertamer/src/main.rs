@@ -18,7 +18,15 @@ mod log;
 #[cfg(all(windows, any(powertamer_mock, test)))]
 mod mock;
 #[cfg(all(windows, powertamer_mock))]
+mod mock_gate;
+#[cfg(all(windows, powertamer_mock))]
 mod mock_launcher;
+#[cfg(any(powertamer_mock, test))]
+#[allow(
+    dead_code,
+    reason = "isolated test scenarios until the real core serves telemetry (#397)"
+)]
+mod mock_telemetry;
 #[cfg(all(windows, powertamer_mock))]
 mod mock_tray;
 mod monitors;
@@ -719,6 +727,24 @@ fn run_mock(
         });
     let Some(scenarios) = scenarios else {
         return mock_cli_error("invalid_mock_state");
+    };
+    // An installed mock runs from the files an update replaces, so it holds the shared lock for
+    // its whole life, taken before anything answers on its pipe (ADR 0028 §4, ADR 0038 §2).
+    let _install_lease = match updater::startup::acquire_installed_shared() {
+        Ok(lease) => lease,
+        Err(updater::lock::LockError::Held) => {
+            cli::write_stderr_line(r#"{"origin":"mock","error_code":"update_in_progress"}"#);
+            return ExitCode::FAILURE;
+        }
+        Err(updater::lock::LockError::Io { code }) => {
+            cli::write_stderr_line(
+                &serde_json::json!({
+                    "origin": "mock", "error_code": "update_lock_failed", "os_code": code,
+                })
+                .to_string(),
+            );
+            return ExitCode::FAILURE;
+        }
     };
     let result = if tray {
         mock_tray::run(scenarios, tag, profile)

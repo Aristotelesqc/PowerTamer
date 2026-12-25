@@ -108,8 +108,18 @@ export function createPlaywrightAdapter(core) {
       theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
       locale: root.lang || null,
       runtime: globalThis.chrome?.webview ? 'webview2' : 'browser',
+      navigator: { userAgentData: { platform: navigator.userAgentData?.platform }, platform: navigator.platform },
       userAgent: navigator.userAgent,
     };
+  }
+
+  // The operating system behind a browser's `navigator` or Node's `process`, by one name (#457).
+  function platformName(source) {
+    const name = String(source?.userAgentData?.platform || source?.platform || '').toLowerCase();
+    if (name.startsWith('win')) return 'windows';
+    if (name.includes('linux')) return 'linux';
+    if (name.startsWith('mac') || name === 'darwin') return 'macos';
+    return name || null;
   }
 
   async function prepare(page) {
@@ -117,7 +127,8 @@ export function createPlaywrightAdapter(core) {
   }
 
   async function environment(page, extra = {}) {
-    return { ...(await page.evaluate(environmentInPage)), ...extra };
+    const { navigator, ...measured } = await page.evaluate(environmentInPage);
+    return { ...measured, platform: platformName(navigator), ...extra };
   }
 
   async function count(locator) {
@@ -324,5 +335,5 @@ export function createPlaywrightAdapter(core) {
     throw error;
   }
 
-  return { prepare, environment, all, viewport, tabSequence, snapshot, run, assertPass, settleInPage, measureInPage, environmentInPage, describeFocusInPage };
+  return { prepare, environment, platformName, all, viewport, tabSequence, snapshot, run, assertPass, settleInPage, measureInPage, environmentInPage, describeFocusInPage };
 }

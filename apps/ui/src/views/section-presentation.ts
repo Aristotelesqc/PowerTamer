@@ -14,6 +14,14 @@ export function reasonKey(reason: string | null | undefined, fallback = 'ui-reas
     case 'unsupported_hardware':
     case 'unsupported_capability':
       return 'ui-reason-unsupported';
+    case 'update_in_progress':
+      return 'general-updates-update-in-progress';
+    case 'update_other_session_active':
+      return 'general-updates-update-other-session-active';
+    case 'update_unconfigured':
+      return 'general-updates-unavailable-update_unconfigured-detail';
+    case 'update_not_staged':
+      return 'general-updates-not-staged';
     case 'module_unimplemented':
       return 'ui-reason-unimplemented';
     case 'subsystem_degraded':
@@ -190,12 +198,6 @@ export function readOnlyReason(snapshot: SectionSnapshot, setting: ResolvedSetti
     setting.conflict_or_skip_reason || (action && action.unavailable_reason) ||
     capability.unavailable_reason || capability.owner_hint,
   );
-}
-
-export const languages = ['system', 'en', 'fr'] as const;
-
-export function languageKey(value: string): string | undefined {
-  return languages.find((language) => language === value) && `general-language-${value}`;
 }
 
 export const themes = ['system', 'light', 'dark'] as const;

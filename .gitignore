@@ -3,6 +3,7 @@
 *.pdb
 *.log
 /.agy-runs/
+/.claude-runs/
 /assets/icons/build/target/
 /apps/ui/dist/
 /apps/ui/node_modules/

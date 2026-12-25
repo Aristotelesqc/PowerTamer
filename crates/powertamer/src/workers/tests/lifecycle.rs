@@ -1043,6 +1043,34 @@ fn issue36_loser_failing_gate_performs_zero_mutations_across_reconcile_yield_qui
 }
 
 #[test]
+fn a_journal_that_was_set_aside_does_not_stop_protection() {
+    let unreadable: [&[u8]; 2] = [b"{broken", b"{\xff\xfe"];
+    for (index, contents) in unreadable.into_iter().enumerate() {
+        let fs = FakeJournalFs::new();
+        fs.seed_bytes(&PathBuf::from("journal").join("session-1.json"), contents);
+        let h = make_harness_with_fs(
+            &format!("set_aside_{index}"),
+            &[(r"\\.\DISPLAY1", MON_A)],
+            QUIRKS_TABLE,
+            fs,
+        );
+        assert!(!h.journal.is_degraded());
+        opt_in(&h.pool, MON_A);
+        h.pool.request_off_managed(OffTrigger::LockDeadline);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+        assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+        assert!(
+            h.fs.all_paths()
+                .iter()
+                .any(|path| { path.ends_with("session-1.json.corrupt-20240229T123456Z") })
+        );
+    }
+}
+
+#[test]
 fn issue36_loser_failing_gate_leaves_corrupt_journal_and_tmp_untouched() {
     let log_dir = std::env::temp_dir().join(format!(
         "powertamer-workers-test-issue36_loser_corrupt-{}",
@@ -1332,6 +1360,19 @@ struct BlockedDescribe {
     published: Arc<Mutex<Vec<(String, usize)>>>,
 }
 
+fn details_named_after_interface(
+    snapshot: &DiscoverySnapshot,
+) -> Vec<crate::monitors::identity::MonitorDetails> {
+    snapshot
+        .monitors
+        .iter()
+        .map(|monitor| crate::monitors::identity::MonitorDetails {
+            monitor_name: Some(monitor.resource_id.clone()),
+            ..Default::default()
+        })
+        .collect()
+}
+
 impl BlockedDescribe {
     fn install(h: &Harness) -> Self {
         let this = Self {
@@ -1341,7 +1382,7 @@ impl BlockedDescribe {
         };
         let (calls, open) = (this.calls.clone(), this.open.clone());
         h.discovery
-            .set_describe_hook(Some(Arc::new(move |snapshot| {
+            .set_describe_hook(Some(Arc::new(move |snapshot, sink| {
                 // Only the first call blocks; later ones answer at once.
                 if calls.fetch_add(1, Ordering::SeqCst) == 0 {
                     let (lock, cv) = &*open;
@@ -1350,14 +1391,7 @@ impl BlockedDescribe {
                         released = cv.wait(released).unwrap();
                     }
                 }
-                snapshot
-                    .monitors
-                    .iter()
-                    .map(|monitor| crate::monitors::identity::MonitorDetails {
-                        monitor_name: Some(monitor.resource_id.clone()),
-                        ..Default::default()
-                    })
-                    .collect()
+                sink.publish(details_named_after_interface(snapshot));
             })));
         let sink = this.published.clone();
         h.pool.set_on_discovery(Arc::new(move |result| {
@@ -1427,6 +1461,56 @@ fn late_details_of_an_older_generation_never_overwrite_a_newer_one() {
             .iter()
             .any(|(name, _)| name == MON_A)
     );
+    let log_dir = h.log_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn a_slow_source_adds_details_later_and_gives_way_to_a_new_observation() {
+    let h = make_harness("stepped-details", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
+    let published = Arc::new(Mutex::new(Vec::new()));
+    let names = published.clone();
+    h.pool.set_on_discovery(Arc::new(move |result| {
+        if let Ok((_, details)) = result
+            && let Some(detail) = details.first()
+        {
+            names
+                .lock()
+                .unwrap()
+                .push(detail.monitor_name.clone().unwrap_or_default());
+        }
+    }));
+    let (reached, slow_source) = std::sync::mpsc::channel();
+    let (gave_way, end_of_wait) = std::sync::mpsc::channel();
+    let reads = AtomicUsize::new(0);
+    h.discovery
+        .set_describe_hook(Some(Arc::new(move |snapshot, sink| {
+            let read = reads.fetch_add(1, Ordering::SeqCst);
+            let named = |step: &str| {
+                let mut details = details_named_after_interface(snapshot);
+                details[0].monitor_name = Some(format!("{read} {step}"));
+                details
+            };
+            sink.publish(named("fast"));
+            if read == 0 {
+                // A source that never answers: only a newer observation ends the wait.
+                reached.send(()).unwrap();
+                gave_way.send(wait_until(|| !sink.is_current())).unwrap();
+            }
+            sink.publish(named("slow"));
+        })));
+    assert!(h.pool.refresh_discovery_only().is_ok());
+    slow_source.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(h.pool.refresh_discovery_only().is_ok());
+    assert!(end_of_wait.recv_timeout(Duration::from_secs(10)).unwrap());
+    let seen = || published.lock().unwrap().clone();
+    assert!(wait_until(|| seen().contains(&"1 slow".to_owned())));
+    let seen = seen();
+    assert!(seen.contains(&"0 fast".to_owned()));
+    assert_eq!(seen[seen.len() - 2..], ["1 fast", "1 slow"]);
+    // What the stale read found too late is never published.
+    assert!(!seen.contains(&"0 slow".to_owned()));
     let log_dir = h.log_dir.clone();
     drop(h);
     let _ = std::fs::remove_dir_all(&log_dir);

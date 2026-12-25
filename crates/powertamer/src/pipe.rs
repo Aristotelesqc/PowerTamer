@@ -427,6 +427,10 @@ trait Sections: Send + Sized + 'static {
     fn quitting(&self) -> bool {
         false
     }
+    /// An install is draining (ADR 0038 §3 Phase 1 step 5).
+    fn updating_draining(&self) -> bool {
+        false
+    }
     fn get(&self, params: GetParams) -> Result<SectionSnapshot, RpcError>;
     fn list(&self, params: ListParams) -> Result<SectionList, RpcError>;
     fn patch(&mut self, params: PatchParams) -> Result<Mutation<Self>, RpcError>;
@@ -652,32 +656,8 @@ async fn link<B: Sections>(
             LinkExit::Drop
         };
     }
-    let welcome = Welcome {
-        kind: WelcomeType::Welcome,
-        protocol_version: VERSION,
-        supported_versions: vec![VERSION],
-        core_version: if hello.client_name == "pwrtmr" {
-            crate::request::identity()
-        } else {
-            env!("CARGO_PKG_VERSION").into()
-        },
-        mode: B::MODE,
-        session_id: session,
-        capabilities: WelcomeCapabilities {
-            max_frame_bytes: MAX_FRAME_BYTES,
-            sections: Section::ACTIVE.into(),
-            supports_leases: false,
-            supports_telemetry: false,
-            simulated: matches!(B::MODE, Mode::Mock),
-        },
-        mock_profile,
-    };
-    if !matches!(
-        timeout(CONTROL_TIMEOUT, send(pipe, &welcome)).await,
-        Ok(Ok(()))
-    ) {
-        return LinkExit::Drop;
-    }
+    // Register a UI before reading the drain fence: the window sets the fence before it lists the
+    // UIs to close, so a UI is either refused here or closed by the install (ADR 0038 §3).
     let _ui_registration = if hello.client_name == "powertamer-ui"
         && let Some(clients) = ui_clients
         && let Ok(pid) = windows_pipe::peer_process_id(pipe, Peer::Client)
@@ -694,6 +674,53 @@ async fn link<B: Sections>(
     } else {
         None
     };
+    // A `powertamer-ui.exe` started directly while an install drains would hold its shared
+    // `update.lock`: refuse it before any request so it exits (ADR 0038 §3).
+    if hello.client_name == "powertamer-ui" && server.lock().unwrap().backend.updating_draining() {
+        let response = Response::new(
+            None,
+            None,
+            Err(RpcError::with_details(
+                ErrorCode::ActionUnavailable,
+                json!({"unavailable_reason": "update_in_progress"}),
+            )),
+        );
+        return if matches!(
+            timeout(CONTROL_TIMEOUT, send(pipe, &response)).await,
+            Ok(Ok(()))
+        ) {
+            LinkExit::Drain(CONTROL_TIMEOUT, None)
+        } else {
+            LinkExit::Drop
+        };
+    }
+    let welcome = Welcome {
+        kind: WelcomeType::Welcome,
+        protocol_version: VERSION,
+        supported_versions: vec![VERSION],
+        core_version: if hello.client_name == "pwrtmr" {
+            crate::request::identity()
+        } else {
+            env!("CARGO_PKG_VERSION").into()
+        },
+        mode: B::MODE,
+        session_id: session,
+        capabilities: WelcomeCapabilities {
+            max_frame_bytes: MAX_FRAME_BYTES,
+            sections: Section::ACTIVE.into(),
+            supports_leases: false,
+            supports_telemetry: false,
+            telemetry_signals: Vec::new(),
+            simulated: matches!(B::MODE, Mode::Mock),
+        },
+        mock_profile,
+    };
+    if !matches!(
+        timeout(CONTROL_TIMEOUT, send(pipe, &welcome)).await,
+        Ok(Ok(()))
+    ) {
+        return LinkExit::Drop;
+    }
     let state = Arc::new(Link::new());
     {
         let mut server = server.lock().unwrap();
@@ -974,6 +1001,13 @@ impl<B: Sections> Server<B> {
                 )
             }
             "events.subscribe" => {
+                // Telemetry signals are served from the real-core slice of #397 under ADR 0040;
+                // until then a request that names them is refused, as before this field existed.
+                // The raw key is checked so that `"signals": null` is refused too, before any
+                // change to the connection's subscription.
+                if params.get("signals").is_some() {
+                    return Err(RpcError::new(ErrorCode::InvalidParams));
+                }
                 let params: SubscribeParams = parse(params)?;
                 if params.topics.len() > 4
                     || params
@@ -988,6 +1022,8 @@ impl<B: Sections> Server<B> {
                 let subscription = Subscription {
                     subscription_id: self.next_subscription.to_string(),
                     topics: params.topics,
+                    accepted_interval_ms: None,
+                    signals: Vec::new(),
                 };
                 let result = to_value(&subscription)?;
                 let mut output = link.output.lock().unwrap();

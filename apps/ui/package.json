@@ -7,11 +7,12 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:renderrail": "vite build --mode renderrail",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "lint": "stylelint \"src/**/*.{css,svelte}\"",
     "check:architecture": "node scripts/check-css-architecture.mjs && node --test scripts/check-css-architecture.test.mjs",
     "check:tokens": "node scripts/check-tokens-sync.mjs && node --test scripts/check-tokens-sync.test.mjs",
-    "test:frontend": "node --test --test-concurrency=1 scripts/dashboard-layout.test.mjs scripts/accent-refresh.test.mjs scripts/css-time.test.mjs scripts/build-identity.test.mjs scripts/section-client.test.mjs scripts/monitors-layout.test.mjs scripts/page-catalogs.test.mjs scripts/exploration.test.mjs scripts/cooling-prototype.test.mjs scripts/component-selection.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs scripts/geometry/run-contracts.test.mjs",
+    "test:frontend": "node --test --test-concurrency=1 scripts/dashboard-layout.test.mjs scripts/accent-refresh.test.mjs scripts/css-time.test.mjs scripts/build-identity.test.mjs scripts/section-client.test.mjs scripts/monitors-layout.test.mjs scripts/monitor-facts.test.mjs scripts/languages.test.mjs scripts/page-catalogs.test.mjs scripts/exploration.test.mjs scripts/cooling-prototype.test.mjs scripts/component-selection.test.mjs scripts/icons.test.mjs scripts/geometry/geometry.test.mjs scripts/geometry/languages.test.mjs scripts/geometry/digest.test.mjs scripts/geometry/contracts.test.mjs scripts/geometry/inspector.test.mjs scripts/geometry/run-contracts.test.mjs scripts/geometry/hosts.test.mjs scripts/component-catalogue.test.mjs",
     "test:geometry": "node scripts/geometry/run-contracts.mjs",
     "lint:design": "designmd lint ../../DESIGN.md"
   },

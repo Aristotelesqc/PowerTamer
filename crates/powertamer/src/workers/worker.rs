@@ -42,6 +42,10 @@ pub(super) fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
             else {
                 slot.worker_running = false;
                 slot.in_flight = false;
+                // The console may have come back while this worker ran.
+                let lifted = shared.lift_console_yield(&mut state);
+                drop(state);
+                shared.console_yield_lifted(lifted);
                 return;
             };
             cmd
@@ -91,7 +95,7 @@ fn check_off_preconditions(
     if slot.is_some_and(|s| s.degraded) {
         return Err("slot_degraded");
     }
-    if slot.is_some_and(|s| s.relinquished) {
+    if shared.is_relinquished(key, slot) {
         return Err("relinquished");
     }
     if !slot.is_some_and(|s| s.generation == generation) {
@@ -309,14 +313,10 @@ fn execute_off_command(
                     ],
                 );
                 if attempt == 1 {
-                    let _ = shared.journal.mutate_batch(
-                        |entries| {
-                            let before = entries.len();
-                            entries.retain(|entry| entry != &intent_entry);
-                            before != entries.len()
-                        },
-                        &shared.logger,
-                    );
+                    // No command left, so this attempt cannot have turned the monitor off. Its
+                    // record goes, even if losing the console just marked it `relinquished`:
+                    // ADR 0005 §1 keeps such a record only while the monitor may still be off.
+                    let _ = shared.journal.remove_record(&record_id, &shared.logger);
                     return;
                 }
                 break;
@@ -390,6 +390,12 @@ fn execute_off_command(
     };
 
     if matches!(latest_intent, Some(DesiredIntent::YieldLoss { .. })) {
+        if write_err.is_some() && post_read == Some(VCP_POWER_ON) {
+            // Every command failed and the monitor reads On: nothing is left to give up
+            // (ADR 0005 §1).
+            let _ = shared.journal.remove_record(&record_id, &shared.logger);
+            return;
+        }
         let mut rel = intent_entry;
         rel.phase = EntryPhase::Relinquished;
         rel.observed_state = post_read;
@@ -491,7 +497,10 @@ fn reconcile_late_off_completion(
         let Some(slot) = state.slots.get_mut(key) else {
             return;
         };
-        if completed_gen >= slot.generation || slot.degraded || slot.relinquished {
+        if completed_gen >= slot.generation
+            || slot.degraded
+            || shared.is_relinquished(key, Some(slot))
+        {
             return;
         }
         if matches!(slot.latest_intent, Some(DesiredIntent::On))
@@ -529,7 +538,7 @@ pub(super) fn check_restore_preconditions(
     if slot.is_some_and(|s| s.degraded) {
         return Err("slot_degraded");
     }
-    if slot.is_some_and(|s| s.relinquished) || shared.journal.has_relinquished_record(key) {
+    if shared.is_relinquished(key, slot) {
         return Err("relinquished");
     }
     if !slot.is_some_and(|s| s.generation == cmd.generation) {
@@ -1455,18 +1464,29 @@ fn execute_restore_command(
                     ..prior.clone()
                 })
                 .collect();
-            if shared
+            // The console may have been lost since the check above. A record already marked
+            // `relinquished` must not authorize a write again (ADR 0005 §1).
+            let saved = shared
                 .journal
-                .persist_intents(&intents, &shared.logger)
-                .is_err()
-            {
+                .persist_intents_if(&intents, &shared.logger, |current| {
+                    !current.iter().any(|entry| {
+                        entry.phase == EntryPhase::Relinquished
+                            && intents.iter().any(|i| i.record_id == entry.record_id)
+                    })
+                });
+            if saved != Ok(true) {
+                let reason = if saved.is_err() {
+                    "intent_persist_failed"
+                } else {
+                    "relinquished"
+                };
                 for entry in &prior_entries {
                     shared.logger.warn(
                         "ddc_restore_skipped",
                         &[
                             ("record_id", FieldValue::Str(&entry.record_id)),
                             ("resource_hash", FieldValue::Str(&rhash)),
-                            ("reason", FieldValue::Str("intent_persist_failed")),
+                            ("reason", FieldValue::Str(reason)),
                         ],
                     );
                 }
@@ -1947,7 +1967,7 @@ fn finish_restore_command(
                 cb = state.on_restore_succeeded.clone();
             } else if cmd.generation < slot.generation
                 && !slot.degraded
-                && !slot.relinquished
+                && !shared.is_relinquished(key, Some(slot))
                 && auth_ok
                 && settings.opted_in
                 && let Some(DesiredIntent::Off { trigger, quirk }) = slot.latest_intent.clone()

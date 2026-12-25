@@ -11,15 +11,22 @@ use crate::keep_awake::{Evidence, Freshness, ObservedContext, PowerFailure, Save
 use crate::lighting::config::LightingConfig;
 use crate::lighting::runtime::{LightingLink, Status as LightingStatus};
 use crate::log::{FieldValue, Logger};
+use crate::monitors::facts::MonitorFacts;
 use crate::monitors::identity::{DiscoverySnapshot, MonitorDetails};
 use crate::platform::keep_awake::SectionRefresh;
 use crate::section_settings::*;
+use crate::updater::{
+    handoff::Resident,
+    service::{self, Service},
+};
 use config::{SaveError, Values, WRITABLE};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 
 pub(crate) use config::Config;
+#[cfg(test)]
+pub(crate) use config::SECTION_SCHEMA_VERSION;
 
 type Window = Arc<dyn SectionWindow>;
 
@@ -36,6 +43,9 @@ pub(crate) trait SectionWindow: Send + Sync {
     fn apply(&self, enabled: bool) -> ApplyOutcome;
     fn locale_changed(&self, preference: LocalePreference);
     fn quitting(&self) -> bool {
+        false
+    }
+    fn updating_draining(&self) -> bool {
         false
     }
     fn quit_allowed(&self) -> Result<(), &'static str> {
@@ -88,15 +98,32 @@ pub(crate) enum MonitorsObservation {
 }
 
 impl MonitorsObservation {
-    /// When this observation has no details and `previous` observed the same topology, takes
-    /// over the details of `previous`.
+    /// When `previous` observed the same topology, keeps what it knew and this observation has not
+    /// read again yet: every detail except the facts a display change can alter while there are
+    /// none, then the facts of a WMI answer still to come.
     pub(crate) fn keep_details_of(&mut self, previous: Option<&Self>) {
-        if let (Self::Observed(snapshot, details), Some(Self::Observed(old, old_details))) =
-            (&mut *self, previous)
-            && details.is_empty()
-            && snapshot == old
-        {
-            details.clone_from(old_details);
+        let (Self::Observed(snapshot, details), Some(Self::Observed(old, old_details))) =
+            (self, previous)
+        else {
+            return;
+        };
+        if snapshot != old {
+            return;
+        }
+        for (detail, old) in details.iter_mut().zip(old_details) {
+            if let Some((facts, old)) = detail.facts.as_mut().zip(old.facts.as_ref()) {
+                facts.keep_wmi_of(old);
+            }
+        }
+        if details.is_empty() {
+            *details = old_details
+                .iter()
+                .cloned()
+                .map(|detail| MonitorDetails {
+                    facts: detail.facts.map(MonitorFacts::without_live_state),
+                    ..detail
+                })
+                .collect();
         }
     }
 
@@ -125,20 +152,25 @@ pub(crate) fn monitors_context(
             "discovery_error": null,
             "monitors": snapshot.monitors.iter().enumerate().map(|(index, monitor)| {
                 let detail = details.get(index).cloned().unwrap_or_default();
+                let physical_size = detail.physical_size_mm();
+                let facts = detail.facts.as_ref();
                 json!({
                     "resource_id": monitor.resource_id,
                     "display_name": monitor.display_name,
                     "edid_model_id": monitor.edid_model_id,
                     "physical_monitor_count": monitor.physical_monitor_count,
-                    "monitor_name": detail.monitor_name,
+                    "monitor_name": detail.monitor_name.as_deref().or_else(|| {
+                        Some(facts?.name.as_ref()?.value.as_str())
+                    }),
                     "adapter_name": detail.adapter_name,
                     "desktop_mode": detail.desktop_mode.map(|mode| json!({
                         "x": mode.x, "y": mode.y, "width": mode.width, "height": mode.height,
                         "refresh_hz": mode.refresh_hz, "rotation": mode.rotation,
                     })),
-                    "physical_size_mm": detail.physical_size_mm.map(|size| json!({
+                    "physical_size_mm": physical_size.map(|size| json!({
                         "width": size.width, "height": size.height,
                     })),
+                    "facts": facts.map(MonitorFacts::to_contract),
                 })
             }).collect::<Vec<_>>(),
             "ambiguous_displays": snapshot.ambiguous.iter().map(|display| json!({
@@ -240,7 +272,9 @@ impl Pipe {
         refresh: Option<SectionRefresh>,
         window: Window,
         lighting: Option<oneshot::Receiver<Option<LightingLink>>>,
+        updater_activate: Option<oneshot::Receiver<()>>,
         logger: Arc<Logger>,
+        resident: Arc<Resident>,
     ) -> io::Result<Self> {
         Self::start_named(
             (windows_pipe::pipe_name(session), session),
@@ -250,6 +284,8 @@ impl Pipe {
             refresh,
             window,
             lighting,
+            updater_activate,
+            Some(resident),
             logger,
         )
     }
@@ -263,6 +299,8 @@ impl Pipe {
         refresh: Option<SectionRefresh>,
         window: Window,
         lighting: Option<oneshot::Receiver<Option<LightingLink>>>,
+        updater_activate: Option<oneshot::Receiver<()>>,
+        resident: Option<Arc<Resident>>,
         logger: Arc<Logger>,
     ) -> io::Result<Self> {
         let (stop, stopped) = oneshot::channel();
@@ -297,6 +335,7 @@ impl Pipe {
                                     RealStore::new(config, observations, refresh, window);
                                 store.stopping = worker_stopping;
                                 store.lighting = lighting;
+                                store.updater = resident.map(Service::deferred);
                                 store
                             })
                             .await?;
@@ -309,6 +348,7 @@ impl Pipe {
                                 competitors,
                                 tray_updates,
                                 worker_ui_clients,
+                                updater_activate,
                             )
                             .await
                         },
@@ -363,6 +403,7 @@ impl Pipe {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn serve_resident(
     name: &str,
     session: Option<u32>,
@@ -371,7 +412,64 @@ async fn serve_resident(
     mut competitors: watch::Receiver<Option<ObservedContext>>,
     mut tray_updates: mpsc::UnboundedReceiver<TraySave>,
     ui_clients: UiClients,
+    updater_activate: Option<oneshot::Receiver<()>>,
 ) -> io::Result<()> {
+    let publish_updates = async {
+        let has_updater = server.lock().unwrap().backend.updater.is_some();
+        if !has_updater {
+            return pending::<()>().await;
+        }
+        if let Some(ready) = updater_activate
+            && ready.await.is_err()
+        {
+            return pending::<()>().await;
+        }
+        let deferred = server.lock().unwrap().backend.updater.take();
+        let Some(mut service) = deferred else {
+            return pending::<()>().await;
+        };
+        if service.is_deferred() {
+            let Ok(activated) = tokio::task::spawn_blocking(move || {
+                service.activate();
+                service
+            })
+            .await
+            else {
+                return pending::<()>().await;
+            };
+            service = activated;
+        }
+        let channels = {
+            let mut state = server.lock().unwrap();
+            let mode = state.backend.update_mode();
+            let readable = state.backend.sections[&Section::General]
+                .unavailable
+                .is_none();
+            if readable {
+                service.start(service::Request::Startup, mode);
+            }
+            let channels = (service.events.clone(), service.finished.take().unwrap());
+            state.backend.updater = Some(service);
+            state.publish_observation(Section::General);
+            channels
+        };
+        let (mut events, mut finished) = channels;
+        loop {
+            let result = race(events.changed(), finished.recv()).await;
+            let mut state = server.lock().unwrap();
+            let u = state.backend.updater.as_mut().unwrap();
+            match result {
+                First::Left(Ok(())) => u.progress(events.borrow_and_update().clone()),
+                First::Right(Some((worker, error))) => {
+                    events.borrow_and_update();
+                    u.complete(worker, error)
+                }
+                _ => break,
+            }
+            state.publish_observation(Section::General);
+        }
+        pending::<()>().await
+    };
     let mut observations = server.lock().unwrap().backend.latest_observations.clone();
     let publish_observations = async {
         loop {
@@ -461,7 +559,7 @@ async fn serve_resident(
             publish_observations,
             race(
                 publish_competitors,
-                race(publish_tray_saves, publish_lighting),
+                race(publish_tray_saves, race(publish_lighting, publish_updates)),
             ),
         ),
     )
@@ -500,6 +598,7 @@ struct SectionState {
 }
 
 struct RealStore {
+    updater: Option<Service>,
     config: Option<Arc<Config>>,
     sections: BTreeMap<Section, SectionState>,
     observations: Observations,
@@ -549,6 +648,7 @@ impl RealStore {
             config,
             sections,
             observations,
+            updater: None,
             pending_keep_awake_generation: None,
             stopping: Arc::default(),
             latest_observations,
@@ -557,6 +657,15 @@ impl RealStore {
             refresh,
             lighting: None,
         }
+    }
+
+    fn update_mode(&self) -> crate::updater::manifest::UpdateMode {
+        service::mode(
+            self.sections[&Section::General]
+                .settings
+                .get("update_mode")
+                .map(|v| &v.0),
+        )
     }
 
     fn snapshot(&self, section: Section) -> SectionSnapshot {
@@ -579,7 +688,7 @@ impl RealStore {
             })),
             Section::General => object(json!({
                 "locale_scope": LOCALE_SCOPE,
-                "updates": running_updates_context(),
+                "updates": self.updater.as_ref().map(|u|u.view.clone()).unwrap_or_else(running_updates_context),
             })),
             Section::Monitors => monitors_context(self.observations.monitors.as_ref()),
             Section::Lighting => self
@@ -590,6 +699,23 @@ impl RealStore {
             _ => Default::default(),
         };
         let mut action_list = actions(section, state.unavailable);
+        if section == Section::General
+            && state.unavailable.is_none()
+            && let Some(service) = &self.updater
+        {
+            if let Some(mode) = desired.values.get_mut("update_mode") {
+                mode.conflict_or_skip_reason =
+                    service.reason("updates.set_mode").map(str::to_owned);
+            }
+            for action in &mut action_list {
+                if UPDATE_ACTIONS.contains(&action.action_id.as_str()) {
+                    action.unavailable_reason =
+                        service.reason(&action.action_id).map(str::to_owned);
+                    action.allowed = action.unavailable_reason.is_none();
+                }
+            }
+        }
+        let updating_draining = self.window.updating_draining();
         let quitting = self.window.quitting();
         if section == Section::Status {
             let availability = self.window.quit_allowed();
@@ -597,6 +723,13 @@ impl RealStore {
                 if action.action_id == "core.quit" {
                     action.allowed = availability.is_ok();
                     action.unavailable_reason = availability.err().map(str::to_owned);
+                }
+            }
+        } else if updating_draining {
+            for action in &mut action_list {
+                if action.allowed {
+                    action.allowed = false;
+                    action.unavailable_reason = Some("update_in_progress".to_owned());
                 }
             }
         } else if quitting {
@@ -686,7 +819,11 @@ impl RealStore {
             keep_awake = current.keep_awake;
             changed.push(Section::KeepAwake);
         }
-        if current.monitors != self.observations.monitors {
+        // The details also hold working state that the section does not publish.
+        if current.monitors != self.observations.monitors
+            && monitors_context(current.monitors.as_ref())
+                != monitors_context(self.observations.monitors.as_ref())
+        {
             changed.push(Section::Monitors);
         }
         current.keep_awake = self.observations.keep_awake;
@@ -798,6 +935,10 @@ impl Sections for RealStore {
         self.window.quitting()
     }
 
+    fn updating_draining(&self) -> bool {
+        self.window.updating_draining()
+    }
+
     fn get(&self, params: GetParams) -> RpcResult<SectionSnapshot> {
         let section = section_from_name(&params.section)?;
         self.demand(section);
@@ -821,7 +962,24 @@ impl Sections for RealStore {
 
     fn patch(&mut self, params: PatchParams) -> RpcResult<Mutation<Self>> {
         let section = section_from_name(&params.section)?;
-        authorize_patch(section, &params.patches)?;
+        if section == Section::General
+            && params.patches.contains_key("update_mode")
+            && let Some(service) = &self.updater
+        {
+            if let Some(reason) = service.reason("updates.set_mode") {
+                return Err(unavailable(reason));
+            }
+            let mut remaining = params.patches.clone();
+            remaining.remove("update_mode");
+            if !remaining.is_empty() {
+                authorize_patch(section, &remaining)?;
+            }
+        } else {
+            authorize_patch(section, &params.patches)?;
+        }
+        if self.window.updating_draining() {
+            return Err(unavailable("update_in_progress"));
+        }
         if self.window.quitting() {
             return Err(unavailable("quit_in_progress"));
         }
@@ -967,6 +1125,9 @@ impl Sections for RealStore {
                 .map(Mutation::Quit)
                 .map_err(|refusal| unavailable(refusal.unavailable_reason()));
         }
+        if self.window.updating_draining() {
+            return Err(unavailable("update_in_progress"));
+        }
         if self.window.quitting() {
             return Err(unavailable("quit_in_progress"));
         }
@@ -978,6 +1139,50 @@ impl Sections for RealStore {
             )
         {
             return self.lighting_action(&snapshot, params);
+        }
+        if section == Section::General
+            && matches!(
+                params.action_id.as_str(),
+                "updates.check_now" | "updates.install_and_restart"
+            )
+        {
+            let action = snapshot
+                .actions
+                .iter()
+                .find(|a| a.action_id == params.action_id)
+                .ok_or_else(|| unavailable("unknown_action"))?;
+            if !action.allowed {
+                return Err(unavailable(
+                    action
+                        .unavailable_reason
+                        .as_deref()
+                        .unwrap_or("action_unavailable"),
+                ));
+            }
+            check_revision(snapshot.revision, params.expected_revision)?;
+            let mode = self.update_mode();
+            let service = self
+                .updater
+                .as_mut()
+                .ok_or_else(|| unavailable("module_unimplemented"))?;
+            let request = match params.action_id.as_str() {
+                "updates.check_now" if params.params == json!({}) => service::Request::Check,
+                "updates.install_and_restart"
+                    if params.expected_revision.is_some()
+                        && service.view["target"].is_object()
+                        && params.params == json!({"target":service.view["target"]}) =>
+                {
+                    service::Request::Install
+                }
+                _ => return Err(RpcError::new(ErrorCode::InvalidParams)),
+            };
+            service.start(request, mode);
+            self.sections.get_mut(&section).unwrap().revision += 1;
+            return Ok(Mutation::Deferred(Box::new(move || {
+                Box::new(move |server, request| {
+                    server.changed(request, server.backend.snapshot(section))
+                })
+            })));
         }
         self.patch(action_patch(&snapshot, params)?)
     }

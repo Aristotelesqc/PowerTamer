@@ -212,6 +212,7 @@ pub(crate) fn action_patch(
     let field = match params.action_id.as_str() {
         "tiers.set_enabled" | "keepAwake.set_enabled" => "enabled",
         "general.set_locale" => "locale",
+        "updates.set_mode" => "update_mode",
         "general.set_theme" => "theme",
         "monitors.set_layout_scale" => "layout_scale",
         "monitors.set_layout_anchor" => "layout_anchor",
@@ -231,7 +232,16 @@ pub(crate) fn action_patch(
         section: params.section,
         expected_revision: params.expected_revision,
         profile_id: None,
-        patches: BTreeMap::from([(field.into(), Patch::Override { value })]),
+        patches: BTreeMap::from([(
+            field.into(),
+            // "Ask me" is the default update mode: inherit it, so Restore defaults has nothing
+            // left to restore (as the Updates section did before it used this action).
+            if field == "update_mode" && value == Value::String("ask".into()) {
+                Patch::Inherit {}
+            } else {
+                Patch::Override { value }
+            },
+        )]),
     })
 }
 
@@ -681,6 +691,7 @@ mod tests {
             "target",
             "progress",
             "error_code",
+            "refusal_code",
             "last_checked_at_utc",
             "can_leave_dev",
             "leave_dev_reason",

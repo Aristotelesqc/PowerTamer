@@ -22,7 +22,9 @@ async (page, {
   let initialLocale;
 
   async function go(route, width) {
-    // The sidebar exists from 760 px; navigate wide, then narrow to the target width.
+    // The menu is open from 760 px with text at 100 %, and folds sooner with larger text: navigate wide
+    // and at 100 %, then narrow to the target width. The caller sets its text size next.
+    await setTextScale(1);
     await page.setViewportSize({ width: Math.max(width, 960), height });
     await nav.locator(`[data-route-id="${route}"]`).click();
     await nav.locator(`[data-route-id="${route}"][aria-current="page"]`).waitFor();

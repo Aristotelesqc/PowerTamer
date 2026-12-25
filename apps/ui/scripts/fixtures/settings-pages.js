@@ -1,6 +1,7 @@
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { mount } from 'svelte';
+import { catalogOf, LANGUAGES, showLanguage } from '../../harness/languages.ts';
 import SettingsView from '../../src/views/SettingsView.svelte';
 import { SCENARIO_IDS, SCENARIO_INFO, scenarioOperations } from './scenarios.js';
 import { realSettingsSnapshots, setting } from './settings-snapshots.js';
@@ -122,6 +123,17 @@ mockIPC(async (command, { params, connectionEpoch, key, value } = {}) => {
     return command === 'section_list' ? { sections: [...sections.values()] } : sections.get(params.section);
   }
   if (command === 'section_action') {
+    if (params.section === 'general' && params.action_id.startsWith('updates.')) {
+      requests.push(params);
+      const descriptor = sections.get('general').actions.find((entry) => entry.action_id === params.action_id);
+      if (!descriptor?.allowed) throw { error_code: 'action_unavailable' };
+      if (params.action_id === 'updates.set_mode') {
+        return change('general', (snapshot) => {
+          snapshot.desired_settings.values.update_mode = setting(params.params.update_mode,
+            params.params.update_mode === 'ask' ? 0 : snapshot.revision, 'hardware_baseline');
+        });
+      }
+    }
     return sections.get(params.section);
   }
   if (command === 'section_patch') {
@@ -227,7 +239,14 @@ window.settingsFixture = {
     const reason = updates.unavailable_reason;
     for (const action of snapshot.actions) {
       if (['updates.check_now', 'updates.install_and_restart', 'updates.set_mode'].includes(action.action_id)) {
-        Object.assign(action, { allowed: reason === null, unavailable_reason: reason });
+        let unavailable = reason;
+        if (!unavailable && action.action_id === 'updates.install_and_restart') {
+          if (!['available', 'staged'].includes(updates.phase)) unavailable = 'update_not_staged';
+          else if (updates.blocked_by.length) unavailable = 'stream_lease_active';
+        }
+        if (!reason &&
+            ['checking', 'downloading', 'verifying'].includes(updates.phase)) unavailable = 'update_in_progress';
+        Object.assign(action, { allowed: unavailable === null, unavailable_reason: unavailable });
       } else if (action.action_id.startsWith('updates.') && reason === null) {
         Object.assign(action, { allowed: false, unavailable_reason: 'module_unimplemented' });
       }
@@ -259,7 +278,11 @@ window.settingsFixture = {
   },
 };
 // ?system=fr emulates a French Windows display language for the inherited choices.
-const systemLanguage = new URLSearchParams(location.search).get('system') ?? 'en';
+// A pseudo-language of RenderRail (?system=ar-XB) shows the English messages through it.
+const system = new URLSearchParams(location.search).get('system') ?? 'en';
+const pseudo = LANGUAGES.find((language) => language.pseudo && language.tag === system);
+if (pseudo) showLanguage(pseudo);
+const systemLanguage = pseudo ? catalogOf(pseudo) : system;
 // ?profile=exploratory mounts the exploratory shell exactly as a mock-capable host would.
 const exploration = new URLSearchParams(location.search).get('profile') === 'exploratory'
   ? (await import('../../src/exploration/index.ts')).default : undefined;

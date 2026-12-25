@@ -310,6 +310,62 @@ export function createGeometryCore() {
     }
   }
 
+  // A right-to-left layout is the reflection of the left-to-right one: with the same
+  // text, what was at the left edge of the container is as far from its right edge.
+  // Each state is compared with the first one, which has the other direction; an exception
+  // names a side of that state, not of the first one. A drawing
+  // of physical space does not turn: use stable-inset for it.
+  function mirrored(spec, snapshots) {
+    const limit = tolerance(spec);
+    const exceptions = exceptionsOf(spec, EDGES);
+    const read = (snapshot) => {
+      const absent = missing(snapshot, spec.container, 'rect', 'rect');
+      if (absent) return absent;
+      const members = spec.subject !== undefined
+        ? (missing(snapshot, spec.subject, 'rect', 'rect')
+          ?? [{ name: spec.subject, rect: rect(snapshot.subjects[spec.subject].rect) }])
+        : membersOf(spec, snapshot, 1);
+      if (!Array.isArray(members)) return members;
+      const container = rect(snapshot.subjects[spec.container].rect);
+      return members.map((member) => ({ ...member, container, insets: insets(container, member.rect) }));
+    };
+    const [baseline, ...rest] = snapshots;
+    const first = read(baseline);
+    if (!Array.isArray(first)) return { limit, observations: [first] };
+    const observations = [];
+    for (const snapshot of rest) {
+      const current = read(snapshot);
+      if (!Array.isArray(current)) {
+        observations.push(current);
+        continue;
+      }
+      if (current.length !== first.length) {
+        observations.push(unavailable(snapshot.state, spec.group, 'rect',
+          `${current.length} member(s) measured, ${first.length} in "${baseline.state}"`));
+        continue;
+      }
+      current.forEach((member, index) => {
+        const { top, right, bottom, left } = first[index].insets;
+        for (const [side, expected] of Object.entries({ top, right: left, bottom, left: right })) {
+          observations.push(compare({
+            state: snapshot.state,
+            baselineState: baseline.state,
+            subject: member.name,
+            container: spec.container,
+            property: side,
+            expected,
+            observed: member.insets[side],
+            delta: round(member.insets[side] - expected),
+            unit: 'px',
+            bounds: { before: first[index].rect, after: member.rect },
+            containerBounds: { before: first[index].container, after: member.container },
+          }, limit, exceptions));
+        }
+      });
+    }
+    return { limit, observations };
+  }
+
   // Every member shares the same edge (or centre line) as the first, in every state.
   function aligned(spec, snapshots) {
     if (!ALIGN_EDGES.includes(spec.edge)) throw new TypeError(`${spec.id}: edge must be one of ${ALIGN_EDGES.join(', ')}`);
@@ -466,7 +522,8 @@ export function createGeometryCore() {
   }
 
   // Keyboard focus follows the reading order, in every state: each stop of a Tab
-  // sequence is at or below the previous one (same row: at or to the right of it).
+  // sequence is at or below the previous one (same row: at or after it in the page's
+  // `direction`, to the right by default).
   // `sequence` names a measured Tab sequence. Delta is how far the stop breaks the
   // order; rows are the same row when their vertical ranges overlap by more than
   // `rowOverlap` (half of the shorter stop by default).
@@ -475,6 +532,10 @@ export function createGeometryCore() {
     const exceptions = exceptionsOf(spec, ['block', 'inline']);
     const rowOverlap = spec.rowOverlap === undefined ? 0.5 : finite(spec.rowOverlap, `${spec.id}.rowOverlap`);
     if (rowOverlap <= 0 || rowOverlap > 1) throw new TypeError(`${spec.id}.rowOverlap must be in (0, 1]`);
+    const direction = spec.direction ?? 'ltr';
+    if (!['ltr', 'rtl'].includes(direction)) throw new TypeError(`${spec.id}.direction must be ltr or rtl`);
+    const advance = (before, after) => (direction === 'ltr'
+      ? after.x - before.x : before.x + before.width - (after.x + after.width));
     const observations = [];
     for (const snapshot of snapshots) {
       const stops = snapshot?.sequences?.[spec.sequence];
@@ -492,7 +553,7 @@ export function createGeometryCore() {
         const after = rect(stops[index].rect, `${spec.sequence}[${index}].rect`);
         const overlap = Math.min(before.y + before.height, after.y + after.height) - Math.max(before.y, after.y);
         const sameRow = overlap > rowOverlap * Math.min(before.height, after.height);
-        const [property, value] = sameRow ? ['inline', after.x - before.x] : ['block', after.y - before.y];
+        const [property, value] = sameRow ? ['inline', advance(before, after)] : ['block', after.y - before.y];
         observations.push(compare({
           state: snapshot.state,
           subject: stops[index].label ?? `${spec.sequence}[${index}]`,
@@ -514,6 +575,7 @@ export function createGeometryCore() {
     'stable-inset': stableInset,
     'no-overflow': noOverflow,
     contained,
+    mirrored,
     aligned,
     'no-overlap': noOverlap,
     'on-grid': onGrid,
@@ -547,6 +609,11 @@ export function createGeometryCore() {
       description: "Subject stays inside the container's border box, in every state.",
     },
     {
+      kind: 'mirrored', minStates: 2, required: ['container'], oneOf: ['subject', 'subjects', 'group'], optional: [],
+      exceptionProperties: EDGES,
+      description: 'Subject or every member is the reflection, inside the container, of what it is in the first state.',
+    },
+    {
       kind: 'aligned', minStates: 1, required: ['edge'], oneOf: ['subjects', 'group'], optional: [],
       exceptionProperties: ALIGN_EDGES,
       description: 'Members share an edge or centre line with the first member, in every state.',
@@ -567,9 +634,9 @@ export function createGeometryCore() {
       description: 'Subject or every member is at least the given width and/or height, in every state.',
     },
     {
-      kind: 'focus-order', minStates: 1, required: ['sequence'], optional: ['rowOverlap'],
+      kind: 'focus-order', minStates: 1, required: ['sequence'], optional: ['rowOverlap', 'direction'],
       exceptionProperties: ['block', 'inline'],
-      description: 'Each Tab stop is at or below the previous one, and to its right on the same row, in every state.',
+      description: 'Each Tab stop is at or below the previous one, and after it on the same row in the given direction, in every state.',
     },
   ];
 
@@ -619,7 +686,7 @@ export function createGeometryCore() {
   }
 
   const ENVIRONMENT_FIELDS = [
-    'viewport', 'devicePixelRatio', 'textScale', 'theme', 'locale', 'runtime', 'revision', 'userAgent',
+    'viewport', 'devicePixelRatio', 'textScale', 'theme', 'locale', 'runtime', 'platform', 'revision', 'userAgent',
   ];
 
   function environment(values = {}) {
@@ -639,7 +706,10 @@ export function createGeometryCore() {
     const env = report.environment;
     const viewport = env.viewport === UNAVAILABLE ? UNAVAILABLE : `${env.viewport.width}x${env.viewport.height}`;
     const context = `tolerance ${result.tolerance} px, dpr ${env.devicePixelRatio}, text ${env.textScale}, `
-      + `${viewport}, ${env.locale}, ${env.theme}, ${env.runtime}`;
+      + `${viewport}, ${env.locale}, ${env.theme}, ${env.runtime}`
+      // The operating system the browser ran on (#457), so cloud Linux evidence is never
+      // read as Windows evidence. Older reports have none.
+      + (env.platform && env.platform !== UNAVAILABLE ? ` on ${env.platform}` : '');
     const prefix = `${result.status.toUpperCase()} ${report.scenario} ${result.invariant}`;
     const worst = result.observations.find(({ status }) => status === 'fail')
       ?? result.observations.find(({ status }) => status === UNAVAILABLE);

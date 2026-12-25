@@ -19,7 +19,7 @@ connected backend.
 | Keep-awake detections | `competing_keep_awake` is `null` before the sampler publishes. Each entry carries a tool ID, observed detection source, process presence and any readable saved settings, with source, confidence, freshness and observation time. An entry's `active` is `null` because process presence and saved settings cannot attribute a live Windows request. Reads that include this section request a one-shot refresh on the existing sampler. |
 | Status and Tiers observations | `presence`, `display_state` and `power_source` come from the core's Windows notifications and are `unknown` before evidence arrives. Session lock, console connection, remote connection, logon and suspend are nullable observations. `input_origin` is `unknown_origin`. `energy_saver`, `active_scheme`, `away_inhibitors`, `external_owners` and `cpu_metrics` are `null`. `pdh_sampler_state` is `unavailable` and `sampling_suspended` is `true`. |
 | Tiers settings and control | `tiers.json` holds the enable preference and the user settings validated by the mock. Every resident snapshot projects the saved preference as `tiers_enabled`. When the projected value changes, Status and the other sections advance their revisions and emit `section.changed` alongside Tiers. The effective tier and control mode are both `unavailable`, with cause `tier_engine_unimplemented`. The slice has no tier overrides, stream leases or verified applied settings. |
-| Monitors | Two settings in `monitors-view.json` (kept apart from `monitors.json`, the opt-in file, and locked by its own `monitors-view.lock`). `layout_scale`: `physical` (default) draws the layout at the monitors' real size, `windows` in desktop pixels as Windows Settings does. `layout_anchor`: `start` (default), `center` or `end`, the edge of neighbouring monitors kept aligned when the layout is converted to real size and Windows shows no exact alignment (start is the top, or the left for monitors stacked vertically; end is the bottom, or the right). Both are set by the `monitors.set_layout_scale` and `monitors.set_layout_anchor` actions (argument `layout_scale` or `layout_anchor`). The monitor actions report `module_unimplemented`. `observed_context` publishes the monitor worker's latest discovery: `discovery` is `pending` before the first enumeration, `observed` after a successful one and `failed` with the Win32 code in `discovery_error` otherwise. `monitors` lists the unambiguous monitors (`resource_id`, `display_name`, `edid_model_id`, `physical_monitor_count`, and the display-only `monitor_name` from the EDID, `adapter_name` and `desktop_mode` with the virtual-desktop position `x` and `y`, `width`, `height`, `refresh_hz` and `rotation`, the degrees the monitor is turned clockwise from its native orientation (0, 90, 180 or 270; Windows turns the image counter-clockwise by the same angle), and `physical_size_mm` (`width`, `height`, from the EDID, in the panel's native orientation), each `null` when Windows does not report it, and also until a separate presentation worker has read them: the basic observation is published first and the details follow in a later Monitors revision, so they never delay recovery) and `ambiguous_displays` the outputs whose physical mapping cannot be proven (`display_name`, `physical_monitor_count`, `reason`). Both lists are `null` until a discovery succeeds. Discovery runs at startup and on display changes in the core that holds the monitor gate. The monitor actions report `module_unimplemented`, and the monitor and recovery paths continue to run independently of this pipe. |
+| Monitors | Two settings in `monitors-view.json` (kept apart from `monitors.json`, the opt-in file, and locked by its own `monitors-view.lock`). `layout_scale`: `physical` (default) draws the layout at the monitors' real size, `windows` in desktop pixels as Windows Settings does. `layout_anchor`: `start` (default), `center` or `end`, the edge of neighbouring monitors kept aligned when the layout is converted to real size and Windows shows no exact alignment (start is the top, or the left for monitors stacked vertically; end is the bottom, or the right). Both are set by the `monitors.set_layout_scale` and `monitors.set_layout_anchor` actions (argument `layout_scale` or `layout_anchor`). The monitor actions report `module_unimplemented`. `observed_context` publishes the monitor worker's latest discovery: `discovery` is `pending` before the first enumeration, `observed` after a successful one and `failed` with the Win32 code in `discovery_error` otherwise. `monitors` lists the unambiguous monitors (`resource_id`, `display_name`, `edid_model_id`, `physical_monitor_count`, and the display-only `monitor_name` from the EDID, `adapter_name` and `desktop_mode` with the virtual-desktop position `x` and `y`, `width`, `height`, `refresh_hz` and `rotation`, the degrees the monitor is turned clockwise from its native orientation (0, 90, 180 or 270; Windows turns the image counter-clockwise by the same angle), and `physical_size_mm` (`width`, `height`, in the panel's native orientation), each `null` when Windows does not report it, and also until a separate presentation worker has read them: the basic observation is published first and the details follow in a later Monitors revision, so they never delay recovery). `facts` holds what Windows knows about each monitor, described in [Monitor facts](#monitor-facts). `ambiguous_displays` lists the outputs whose physical mapping cannot be proven (`display_name`, `physical_monitor_count`, `reason`). Both lists are `null` until a discovery succeeds. Discovery runs at startup and on display changes in the core that holds the monitor gate. The monitor actions report `module_unimplemented`, and the monitor and recovery paths continue to run independently of this pipe. |
 | CPU, GPU and Profiles | The reserved sections return `module_unimplemented`. |
 
 The resident backend accepts baseline patches and the setter actions for locale, keep-awake and
@@ -75,23 +75,65 @@ pipe worker to drain in parallel with window teardown. Windows end-session skips
 An interrupted staging file is ignored on read and overwritten by the next save. The bridge
 uses its existing uncertain-write and resync flow after a connection timeout.
 
+### Monitor facts
+
+`observed_context.monitors[].facts` holds what Windows already knows about a monitor, read without
+DDC/CI ([ADR 0031 §2](adr/0031-monitor-facts-and-vcp-probes.md#2-monitor-facts-come-from-what-windows-already-exposes)).
+It is `null` until the presentation worker has read the monitor. Every fact is
+`{ "value", "status", "source" }`. None authorizes a write or says that a monitor supports DDC/CI.
+
+| `status` | Meaning |
+| --- | --- |
+| `reported` | Windows or the monitor states the value. |
+| `default` | Windows filled a gap with a standard value: the EDID is missing, invalid or stale, the output is in a clone set, or the EDID states no usable luminance in an extension that it declares and whose checksums are right. It says nothing about the monitor, and the Monitors page does not show it. |
+| `estimated` | Derived, or from a source that does not answer the exact question. |
+| `absent` | Not available, or not attributable to one monitor. `value` and `source` are `null`. |
+
+`source` is `edid`, `wmi`, `dxgi` or `ccd`.
+
+| Fact | Value |
+| --- | --- |
+| `name` | Text. It also stands in for `monitor_name` when the live connection gives none. |
+| `manufacture_date` | `year`, `week` (1 to 53 or `null`) and `model_year`, `true` when the year is the model's. |
+| `physical_size_mm` | `width` and `height`, also published as the monitor's `physical_size_mm`. `estimated` when it comes from WMI, in whole centimetres. |
+| `color_primaries` | `red`, `green`, `blue` and `white`, each `[x, y]` in CIE 1931. |
+| `connection` | `vga`, `dvi`, `hdmi`, `displayport`, `internal`, `miracast`, `indirect_wired` (a USB display adapter or similar), `virtual` or `other`. It is the connection Windows sees: an adapter or a dock can hide the monitor's own input. |
+| `listed_modes` | `preferred` and `modes` (at most 64, largest and fastest first, interlaced ones left out), each with `width`, `height` and `refresh_hz` in the native orientation. The monitor lists them; the graphics adapter or the cable may not reach them. |
+| `bits_per_color` | Bits per channel sent to the monitor now. |
+| `color_space` | `srgb`, `hdr10` or `other`. `srgb` covers every SDR mode. |
+| `luminance_nits` | `min`, `max` (peak) and `max_full_frame`. |
+| `color_mode` | `sdr`, `wide_color` (SDR with automatic colour management) or `hdr`. |
+| `hdr_supported` | Boolean. Before Windows 11 24H2, Windows reports only "advanced colour": the value is then `estimated` when that is supported and off, and `absent` when it is on for wide colour. |
+
+A monitor gets facts only when one active connection leads to it, on the desktop output found by
+discovery, and nothing changed while they were read. WMI rows match by device instance ID and
+model. The fast sources are published first, then WMI, which is given up after 5 seconds or as soon
+as a newer discovery replaces this one. While the topology is unchanged, what WMI said before stays
+until WMI answers in full or gives a new value. The facts that a display change can alter
+(`bits_per_color`, `color_space`, `luminance_nits`, `color_mode`, `hdr_supported`) are `absent`
+until they are read again. Displays that Windows duplicates usually appear in `ambiguous_displays`,
+without facts; the simulated clone covers the case where discovery still separates them. Serial
+numbers, EDID bytes and hashes are never published. WMI is never asked for the serial number.
+
 ### Updater contract
 
 The General section carries the updater's settings, state and actions ([ADR 0009
 §3](adr/0009-releases-channels-updater.md), [ADR 0025](adr/0025-update-modes-pinning-downgrade.md)
-and [ADR 0027](adr/0027-developer-mode-gates-channel-switching.md)). The updater service is not
-built yet (#57), so both backends report the same honest state: nothing can be checked,
-downloaded or installed.
+and [ADR 0027](adr/0027-developer-mode-gates-channel-switching.md)). The resident service can check and stage
+with a configured trust list. The list remains empty pending #355, so no production network
+request or installation is enabled. The isolated mock never contacts a release server.
 
 - `update_mode` is a desired setting: `automatic`, `ask` (default) or `manual` (ADR 0025 §1).
-  Until the updater ships, a `section.patch` that contains `update_mode` is refused in full with
+  When mode changes are unavailable, a `section.patch` containing `update_mode` is refused with
   `action_unavailable`, `updates.set_mode` is unavailable, and the resolved value carries the
   updater's reason in `conflict_or_skip_reason`.
 - `observed_context.updates.unavailable_reason` explains why the updater cannot act on this build:
   `non_release_build` for `local` and `pr` builds, which never update themselves, and
-  `module_unimplemented` for `dev` and `stable` builds until the service ships. The service adds
-  `not_installed` for a copy that runs outside its installed folder (ADR 0009 §3, ADR 0034). It
-  is `null` once the updater can act.
+  `module_unimplemented` for the isolated mock on release builds. The resident reports
+  `update_unconfigured` when no signing key is compiled in. The service adds
+  `not_installed` for a copy that runs outside its installed folder (ADR 0009 §3, ADR 0034), and
+  `install_location_unsupported` for an installed folder on another volume than PowerTamer's data,
+  or one that the user cannot write to (ADR 0034 §1). It is `null` once the updater can act.
 - `observed_context.updates.installed` is the running build: `version` (SemVer), `label` and
   `channel`. `previous` has the same shape for the build kept for a revert, and is `null` when
   there is none.
@@ -103,8 +145,8 @@ downloaded or installed.
     download in the other modes).
   - `downloading` and `verifying`: the archive is being fetched, then its signature and hashes
     are checked.
-  - `staged`: the build is verified and staged, and waits for the user (Ask me), or for the hard
-    gates in `blocked_by` (Automatic). Installing it restarts the core.
+  - `staged`: the build is verified and staged, and waits for the user in every mode. Automatic
+    does not install by itself yet (#514). Installing it restarts the core.
   - `error`: the last step failed, with the reason in `error_code`.
 
   `target` describes the build being offered or staged (same shape as `installed`), `progress`
@@ -114,17 +156,25 @@ downloaded or installed.
   the ADR 0009 §3 hard safety gates that currently hold, in that ADR's order: `lease`, `ddc_job`,
   `passive_yielded`, `journal` and `other_session_active`.
 
-  The names of `target`, `progress` and `blocked_by` and its values are not fixed by an ADR. They
-  are provisional until the service slice of #57 emits them.
+- `refusal_code` says why the last install was refused while its build stays `staged`, with one of
+  the updater codes, such as `update_mock_running` while an installed mock is open (ADR 0036 §2,
+  ADR 0038 §3). It is `null` before an install, once another check or install starts, and when
+  Automatic is refused for a reason other than an open mock.
+
+  The names of `target`, `progress`, `refusal_code` and `blocked_by` and its values are not fixed by
+  an ADR. They are provisional until the service slice of #57 emits them.
 - `can_leave_dev` and `leave_dev_reason` are the ADR 0027 §5 return check and its reason
   (`checking`, `offline`, `no_stable` or `stable_lacks_developer_mode`). They stay `null` until
   the Dev channel and developer mode reach the contract.
 
 The section lists the seven updater actions: `updates.check_now`, `updates.install_and_restart`,
 `updates.set_mode`, `updates.set_channel`, `updates.revert_previous`, `updates.list_builds` and
-`updates.install_build`. Each one is unavailable with the reason in
-`observed_context.updates.unavailable_reason`, unless a section-wide reason, such as a missing
-config lease, takes precedence. The UI never decides eligibility itself (ADR 0006): it shows
+`updates.install_build`. Use the reason on each action. A section-wide reason such as a
+missing config lease takes precedence. Check takes an empty object. Set mode takes
+`{ "update_mode": "manual" }` or another mode above. Install requires the current revision
+and `{ "target": { "version": "...", "label": "...", "channel": "..." } }` matching the
+confirmed offer. It remains unavailable until the resident can hand off its lock safely.
+A configured resident checks at startup in Ask and Automatic. Manual schedules no check. The UI never decides eligibility itself (ADR 0006): it shows
 these actions and their reasons as the core reports them. The `update_channel` and
 `developer_mode` settings arrive with the ADR 0027 slice.
 
@@ -189,7 +239,8 @@ the shared contracts that include the `unavailable` tier and control codes.
 
 - The default list has ADR 0006's five active names. The three reserved names return
   unsupported snapshots with `module_unimplemented`. Monitors saves only its layout scale in both backends;
-  in the mock's normal scenario it reports two simulated monitors and one ambiguous display,
+  in the mock's normal scenario it reports two simulated monitors, one with HDR on, and one ambiguous
+  display; `conflict` reports an internal panel, a monitor without EDID and one in a clone set;
   `unknown` has not discovered yet and `degraded` reports a failed enumeration. Explicit list selection takes
   precedence over `include_reserved` and preserves the caller's order.
 - Status is read-only. Only the baseline profile is writable. A revision starts at 1 and advances

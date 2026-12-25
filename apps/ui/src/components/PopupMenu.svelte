@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import Icon from './Icon.svelte';
 
   type Item = { id: string } & (
     | { kind: 'separator' }
@@ -130,9 +131,7 @@
       <span class="pt-menu-trigger-content">
         {#if leadingGlyph}<span class="pt-menu-glyph" aria-hidden="true">{leadingGlyph}</span>{/if}
         <span class="pt-menu-label">{label}</span>
-        <svg class="pt-menu-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-          <path d="M1.65 4.15a.5.5 0 0 1 .7 0L6 7.79l3.65-3.64a.5.5 0 0 1 .7.7l-4 4a.5.5 0 0 1-.7 0l-4-4a.5.5 0 0 1 0-.7Z" />
-        </svg>
+        <span class="pt-menu-chevron"><Icon name="chevron-down" /></span>
       </span>
     {/if}
   </Button>
@@ -166,13 +165,7 @@
           }}
         >
           {#if hasMarks}
-            <span class="pt-menu-mark" aria-hidden="true">
-              {#if item.checked}
-                <svg viewBox="0 0 12 12" focusable="false">
-                  <path d="M10.35 3.15a.5.5 0 0 1 0 .7l-5 5a.5.5 0 0 1-.7 0l-3-3a.5.5 0 1 1 .7-.7L5 7.79l4.65-4.64a.5.5 0 0 1 .7 0Z" />
-                </svg>
-              {/if}
-            </span>
+            <span class="pt-menu-mark">{#if item.checked}<Icon name="checkmark" />{/if}</span>
           {/if}
           <span class="pt-menu-label">{item.label}</span>
         </button>

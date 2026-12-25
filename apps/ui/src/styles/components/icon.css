@@ -1,0 +1,16 @@
+/* An SVG icon drawn as a mask in the color of its text (ADR 0002, ADR 0017). It fills the slot of
+   the component that shows it, which gives its size and its rotation. */
+.pt-icon {
+  display: block;
+  flex: none;
+  inline-size: 100%;
+  block-size: 100%;
+  background-color: var(--icon-fill);
+  mask: var(--icon) center / contain no-repeat;
+}
+
+@media (forced-colors: active) {
+  .pt-icon {
+    forced-color-adjust: none;
+  }
+}

@@ -26,7 +26,7 @@ tiers-metric-busiest-core = Cœur le plus chargé
 tiers-metric-all-cores = { tiers-metric-total }
 tiers-metric-total = Charge CPU globale
 tiers-metric-busy-cores = Cœurs occupés
-tiers-metric-busy-cores-description = Somme de la charge des cœurs actifs au-delà du seuil (ex. 2 cœurs à 15 % = 0,3).
+tiers-metric-busy-cores-description = Somme de la charge des cœurs actifs au-delà du seuil (ex. 2 cœurs à 15 % = 0,3).
 tiers-busy-cores-help = Somme des cœurs actifs au-delà de { $floor }
 tiers-enter-core = Charge maximale d’un seul cœur pour passer en Somnolence
 tiers-exit-core = Seuil de charge d’un seul cœur pour quitter Somnolence

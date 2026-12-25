@@ -1,4 +1,5 @@
 /** Reads the monitors section's observed context (docs/core-pipe-mock.md) and lays the monitors out. */
+import { readFacts, type MonitorFacts } from './monitor-facts.ts';
 
 export interface DisplayMode {
   x: number;
@@ -26,6 +27,8 @@ export interface Monitor {
   adapter_name: string | null;
   desktop_mode: DisplayMode | null;
   physical_size_mm: PhysicalSize | null;
+  /** `null` until the core has read them. */
+  facts: MonitorFacts | null;
 }
 
 export interface AmbiguousDisplay {
@@ -94,6 +97,7 @@ function monitor(value: unknown): Monitor | undefined {
     adapter_name: text(item.adapter_name),
     desktop_mode: displayMode(item.desktop_mode),
     physical_size_mm: physicalSize(item.physical_size_mm),
+    facts: readFacts(item.facts),
   };
 }
 

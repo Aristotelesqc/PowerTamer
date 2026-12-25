@@ -9,38 +9,45 @@ mod transport;
 
 use args::{Command, Options, ParseError};
 use output::{Output, failure};
+use powertamer_contracts::catalog_files;
+use powertamer_contracts::language::{Catalog, CatalogFiles};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::process::ExitCode;
 
-fn help(french: bool) -> String {
-    use fluent_bundle::{FluentBundle, FluentResource};
-    let (lang, source) = if french {
-        ("fr", include_str!("../../../locales/fr/pwrtmr.ftl"))
-    } else {
-        ("en", include_str!("../../../locales/en/pwrtmr.ftl"))
-    };
-    let mut bundle = FluentBundle::new(vec![
-        lang.parse::<unic_langid::LanguageIdentifier>().unwrap(),
-    ]);
-    bundle
-        .add_resource(FluentResource::try_new(source.to_owned()).unwrap())
-        .unwrap();
-    let msg = bundle.get_message("pwrtmr-help").unwrap();
-    bundle
-        .format_pattern(msg.value().unwrap(), None, &mut vec![])
-        .into_owned()
+const HELP: &str = "pwrtmr-help";
+
+fn help(catalog: Catalog) -> String {
+    const FILES: CatalogFiles = catalog_files!("pwrtmr.ftl");
+    help_from([catalog, Catalog::ENGLISH].map(|catalog| (catalog.tag(), catalog.text(&FILES))))
 }
 
-fn french() -> bool {
+/// The help of the first catalog that has a usable one, then the key (ADR 0010).
+fn help_from<'a>(catalogs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    catalogs
+        .into_iter()
+        .find_map(|(tag, source)| render(HELP, tag, source))
+        .unwrap_or_else(|| HELP.to_owned())
+}
+
+fn render(key: &str, tag: &str, source: &str) -> Option<String> {
+    use fluent_bundle::{FluentBundle, FluentResource};
+    let mut bundle = FluentBundle::new(vec![tag.parse::<unic_langid::LanguageIdentifier>().ok()?]);
+    bundle
+        .add_resource(FluentResource::try_new(source.to_owned()).ok()?)
+        .ok()?;
+    let mut errors = Vec::new();
+    let text = bundle.format_pattern(bundle.get_message(key)?.value()?, None, &mut errors);
+    errors.is_empty().then(|| text.into_owned())
+}
+
+/// The language that the core and the window follow.
+fn windows_catalog() -> Catalog {
     #[cfg(windows)]
-    {
-        // SAFETY: no arguments. The low ten bits are the primary language ID.
-        let lang = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
-        lang & 0x3ff == 0x0c
-    }
+    let tag = powertamer_contracts::language::windows_ui_language();
     #[cfg(not(windows))]
-    false
+    let tag: Option<String> = None;
+    Catalog::or_english(tag.as_deref())
 }
 
 fn text(value: String) -> Output {
@@ -151,11 +158,13 @@ fn main() -> ExitCode {
         Some(args) => match args::parse(&args, env!("POWERTAMER_BUILD_CHANNEL") == "stable") {
             Err(err) => {
                 if err == ParseError::MissingCommand {
-                    let _ = writeln!(std::io::stderr().lock(), "{}", help(french()));
+                    let _ = writeln!(std::io::stderr().lock(), "{}", help(windows_catalog()));
                 }
                 (fallback_json, failure(err.code(), &Value::Null))
             }
-            Ok(options) if options.command == Command::Help => (options.json, text(help(french()))),
+            Ok(options) if options.command == Command::Help => {
+                (options.json, text(help(windows_catalog())))
+            }
             Ok(options) => {
                 let json = options.json;
                 (json, online(options))
@@ -171,9 +180,24 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn both_catalogs_explain_the_quit_controls() {
-        for french in [false, true] {
-            let help = super::help(french);
+    fn help_falls_back_to_english_then_to_its_key() {
+        let english = ("en", "pwrtmr-help = Usage");
+        for (source, expected) in [
+            ("pwrtmr-help = Utilisation", "Utilisation"),
+            ("other = Autre", "Usage"),
+            ("", "Usage"),
+            ("pwrtmr-help = { $missing }", "Usage"),
+            ("pwrtmr-help =\n    Utilisation\n--quit", "Usage"),
+        ] {
+            assert_eq!(super::help_from([("fr", source), english]), expected);
+        }
+        assert_eq!(super::help_from([("fr", ""), ("en", "")]), "pwrtmr-help");
+    }
+
+    #[test]
+    fn every_catalog_explains_the_quit_controls() {
+        for catalog in super::Catalog::all() {
+            let help = super::help(catalog);
             for flag in [
                 "--timeout",
                 "--no-wait",
