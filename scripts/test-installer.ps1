@@ -267,7 +267,8 @@ Stop-Core
 # DEBUG
 Add-Type -Namespace Dbg -Name Job -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool IsProcessInJob(System.IntPtr p, System.IntPtr j, out bool r);'
 foreach ($p in Get-CimInstance Win32_Process) {
-    try { $h = (Get-Process -Id $p.ProcessId -ErrorAction Stop).Handle } catch { continue }
+    $h = try { (Get-Process -Id $p.ProcessId -ErrorAction Stop).Handle } catch { $null }
+    if ($null -eq $h) { continue }
     $r = $false; $null = [Dbg.Job]::IsProcessInJob($h, [IntPtr]::Zero, [ref]$r)
     if ($p.SessionId -ne 0) { Write-Host "$($p.Name) $($p.ProcessId) parent $($p.ParentProcessId) job $r" }
 }
