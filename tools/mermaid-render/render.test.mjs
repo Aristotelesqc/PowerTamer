@@ -180,6 +180,9 @@ describe('transformMarkdown', () => {
     const count = (text) => transformMarkdown(text, { filePosixPath: 'docs/a.md' }).diagrams.length;
     assert.equal(count(`- \`\`\`sh\n  echo hi\n  \`\`\`\n\n${diagram}`), 1);
     assert.equal(count(`> ~~~\n> text\n> ~~~\n\n${diagram}`), 1);
+    const later = '- ```sh\n  ls\n  ```\n';
+    assert.equal(count(`  \`\`\`sh\n  ls\n\`\`\`\n\n${diagram}\n${later}`), 1);
+    assert.equal(count(`- \`\`\`sh\n  never closed\n\n${diagram}\n${later}`), 1);
     assert.equal(count('- ````markdown\n  ```mermaid\n  flowchart LR\n  ```\n  ````\n'), 0);
   });
 

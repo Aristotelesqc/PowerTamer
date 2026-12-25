@@ -250,10 +250,12 @@ export function transformMarkdown(
             `quotes. Move it, or put ${IGNORE_NEXT_MARKER} before it.`,
         );
       }
+      // The list, quote or indented fence ends at the latest where a line starts at the margin.
+      const endIdx = lines.findIndex((candidate, j) => j > i && /^[^ \t>]/.test(candidate));
       const closeIdx = lines.findIndex(
         (candidate, j) =>
           j > i &&
-          /^[ \t>]/.test(candidate) &&
+          (endIdx === -1 || j < endIdx) &&
           isClosingFence(candidate.replace(/^[ \t>]+/, ''), nested[1][0], nested[1].length),
       );
       if (closeIdx !== -1) {
