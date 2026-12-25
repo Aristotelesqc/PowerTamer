@@ -302,3 +302,8 @@ cargo build --release
 
 UI checks, Node and pnpm pins and the deep-worktree `CARGO_TARGET_DIR` note: see
 [apps/ui/AGENTS.md](apps/ui/AGENTS.md#build-and-test).
+
+Mermaid diagrams are committed with the pictures drawn from them, because GitHub Mobile does not draw
+Mermaid. After adding or editing one, run the two commands in
+[tools/mermaid-render/README.md](tools/mermaid-render/README.md#after-editing-a-diagram); the `diagrams`
+job of the CI gate checks the result. Research reports are left out.
