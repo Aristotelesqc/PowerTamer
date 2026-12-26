@@ -73,6 +73,7 @@ marks a change that is accepted but not yet in effect.
 | [0043](0043-any-script-and-lagging-translations.md) Any script and direction, and translations that may lag | accepted | — |
 | [0044](0044-source-install-through-core.md) Source build installed by the running core | accepted | — |
 | [0045](0045-display-requests-at-lock.md) Display requests at lock | accepted; takes effect when #464 ships, its setting with #536 | — |
+| [0046](0046-source-install-gates.md) Source-install entry point and Smart App Control gate timing | proposed | — |
 
 ## Process and repository
 
@@ -926,4 +927,17 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
 
 Not in force until accepted.
 
-None at present.
+- **Source-install entry point and Smart App Control gate timing (ADR 0046, proposed 2026-12-26).**
+  Would amend [ADR 0044](0044-source-install-through-core.md) (Consequences pre-implementation gate
+  for #300; §2/§4 unpackaged entry-point mechanics) without changing any accepted rule yet:
+  `install.ps1 -FromSource` probes both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX `LocalCache`
+  virtualization before building and fails closed with no bypass flag; `install-from-source.cmd`
+  serves as the unpackaged Explorer entry point using full `System32` Windows PowerShell 5.1,
+  logging outside `AppData`, and staying open; ADR 0044 §2's single approval stands, reading the
+  installed version/commit from the installed executables rather than the uninstall registry; the
+  unpackaged `install-from-source.cmd` and `pwrtmr start` breakaway trial moves to #300 slice 6
+  acceptance/dogfood; Smart App Control ON / evaluation mode verification moves to before the first
+  official release (with distinct blocked-program errors for `pt-build`, build scripts and built
+  executables, never suggesting disabling Smart App Control); and #300 slices 3–6 may land
+  independently of slice 7 first-install packaging.
+  [ADR 0046](0046-source-install-gates.md#decision)
