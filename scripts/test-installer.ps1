@@ -437,6 +437,19 @@ Assert-Installed
 Assert-Restarted $late
 Assert-Log 'WM_CLOSE'
 Stop-Core
+# A core that runs from another folder is still the core of this session (ADR 0035 section 5).
+$otherCore = Join-Path $work 'powertamer.exe'
+Copy-Item -LiteralPath $standIn -Destination $otherCore
+$late = Start-Program $otherCore @('late')
+Start-Sleep -Seconds 2
+Set-Answers '13 status=unsupported reason=peer_check_failed'
+Install 0
+$null = Get-Calls
+if (-not $late.HasExited -or $late.ExitCode -ne 0) { throw 'The installer did not close the core of another folder.' }
+Assert-Installed
+Assert-Restarted $late
+Assert-Log 'WM_CLOSE'
+Stop-Core
 
 Write-Host '13. A core that is stuck is ended last, and the new one runs.'
 # The last one has no window yet.

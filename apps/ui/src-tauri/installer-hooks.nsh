@@ -409,6 +409,98 @@ Function ${UN}PtQuit
   Pop $0
 FunctionEnd
 
+; Takes a window handle from the stack and gives back an open SYNCHRONIZE process handle
+; pinned to the window's PID, or 0 if the window disappeared or its process could not be opened.
+Function ${UN}PtOpenCoreWindow
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  StrCpy $1 0
+  ${If} $0 P<> 0
+    StrCpy $2 0
+    System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r2)'
+    ${If} $2 <> 0
+      ; SYNCHRONIZE. Until this handle is closed, Windows gives the PID in $2 to no other process.
+      System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r2) p .r3'
+      ${If} $3 P<> 0
+        StrCpy $4 0
+        System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r4)'
+        ${If} $4 = $2
+          StrCpy $1 $3
+          StrCpy $3 0
+        ${EndIf}
+        ${If} $3 P<> 0
+          System::Call 'kernel32::CloseHandle(p r3)'
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  StrCpy $0 $1
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
+; Takes a pwrtmr reply line from the stack and gives back 1 when restoration is
+; complete or none_owned and no nonzero unresolved=<n> or workers_in_flight=<m> count is present.
+; On exit 4 pwrtmr appends " unresolved=<n> workers_in_flight=<m> ui_exited=<bool>";
+; ui_exited=false alone (with unresolved=0 and workers_in_flight=0) still counts as restored.
+Function ${UN}PtIsRestored
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  StrCpy $1 0
+  ${If} $0 == "status=stopped restoration=complete"
+  ${OrIf} $0 == "status=stopped restoration=none_owned"
+    StrCpy $1 1
+  ${Else}
+    !insertmacro PtStartsWith $2 $0 "status=stopped restoration=complete "
+    ${If} $2 = 0
+      !insertmacro PtStartsWith $2 $0 "status=stopped restoration=none_owned "
+    ${EndIf}
+    ${If} $2 = 1
+      StrCpy $1 1
+      StrLen $2 $0
+      StrCpy $3 0
+      ${DoWhile} $3 < $2
+        StrCpy $4 $0 19 $3
+        ${If} $4 == " workers_in_flight="
+          IntOp $3 $3 + 19
+          StrCpy $4 $0 2 $3
+          ${If} $4 != "0"
+          ${AndIf} $4 != "0 "
+            StrCpy $1 0
+          ${EndIf}
+        ${Else}
+          StrCpy $4 $0 12 $3
+          ${If} $4 == " unresolved="
+            IntOp $3 $3 + 12
+            StrCpy $4 $0 2 $3
+            ${If} $4 != "0"
+            ${AndIf} $4 != "0 "
+              StrCpy $1 0
+            ${EndIf}
+          ${Else}
+            IntOp $3 $3 + 1
+          ${EndIf}
+        ${EndIf}
+      ${Loop}
+    ${EndIf}
+  ${EndIf}
+  StrCpy $0 $1
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
 ; Notes the core that runs now, and once it has a window, its process, to know later when it has ended.
 Function ${UN}PtSeeCore
   Push $0
@@ -418,12 +510,21 @@ Function ${UN}PtSeeCore
   ${If} $0 = 1
     StrCpy $PtCoreSeen 1
   ${EndIf}
-  System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r0'
-  ${If} $0 P<> 0
-  ${AndIf} $PtCore P= 0
-    System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r1)'
-    System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r1) p .r1' ; SYNCHRONIZE
-    StrCpy $PtCore $1
+  ${If} $PtCore P= 0
+    StrCpy $0 0
+    ${Do}
+      System::Call 'user32::FindWindowExW(p 0, p r0, w "PowerTamerCoreWindow", p 0) p .r0'
+      ${If} $0 P= 0
+        ${Break}
+      ${EndIf}
+      Push $0
+      Call ${UN}PtOpenCoreWindow
+      Pop $1
+      ${If} $1 P<> 0
+        StrCpy $PtCore $1
+        ${Break}
+      ${EndIf}
+    ${Loop}
   ${EndIf}
   Pop $1
   Pop $0
@@ -493,13 +594,23 @@ Function ${UN}PtStopCore
       ; pwrtmr used up its 30 s, and this core still has no window to close.
       StrCpy $2 "end"
     ${ElseIf} $PtMayForce = 1
-      ; No core runs. pwrtmr asks through a powertamer.exe that it starts, and that one is stuck. This
-      ; also ends the settings window, which has no core to talk to.
-      Push "programs"
-      Call ${UN}PtScan
+      ; A core may have started since PtSeeCore; mark it seen so it is restarted (ADR 0035 section 5).
+      Call ${UN}PtCoreRuns
       Pop $1
-      Push "no core runs, programs ended: $1 ($PtReply)"
-      Call ${UN}PtLog
+      ${If} $1 = 1
+        StrCpy $PtCoreSeen 1
+        Call ${UN}PtSeeCore
+        StrCpy $0 0
+        StrCpy $1 "its own exit"
+      ${Else}
+        ; No core runs. pwrtmr asks through a powertamer.exe that it starts, and that one is stuck. This
+        ; also ends the settings window, which has no core to talk to.
+        Push "programs"
+        Call ${UN}PtScan
+        Pop $1
+        Push "no core runs, programs ended: $1 ($PtReply)"
+        Call ${UN}PtLog
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   ${If} $0 = 0
@@ -513,12 +624,28 @@ Function ${UN}PtStopCore
         ${ExitFor}
       ${EndIf}
       ${If} $1 != "WM_CLOSE"
-        System::Call 'user32::FindWindowW(w "PowerTamerCoreWindow", p 0) p .r3'
-        ${If} $3 P<> 0
-          System::Call 'user32::PostMessageW(p r3, i 0x10, p 0, p 0)'
-          StrCpy $1 "WM_CLOSE"
-          StrCpy $2 0
-        ${EndIf}
+        StrCpy $3 0
+        ${Do}
+          System::Call 'user32::FindWindowExW(p 0, p r3, w "PowerTamerCoreWindow", p 0) p .r3'
+          ${If} $3 P= 0
+            ${Break}
+          ${EndIf}
+          Push $3
+          Call ${UN}PtOpenCoreWindow
+          Pop $0
+          ${If} $0 P<> 0
+            System::Call 'user32::PostMessageW(p r3, i 0x10, p 0, p 0)'
+            ${If} $PtCore P= 0
+              StrCpy $PtCore $0
+            ${Else}
+              System::Call 'kernel32::CloseHandle(p r0)'
+            ${EndIf}
+            StrCpy $1 "WM_CLOSE"
+            StrCpy $2 0
+            StrCpy $0 0
+            ${Break}
+          ${EndIf}
+        ${Loop}
       ${EndIf}
       Sleep 500
     ${Next}
@@ -553,10 +680,9 @@ Function ${UN}PtStopCore
     StrCpy $PtCoreStopped 1
     Push "core stopped by: $1 ($PtReply)"
     Call ${UN}PtLog
-    !insertmacro PtStartsWith $PtRestored $PtReply "status=stopped restoration=complete"
-    ${If} $PtRestored = 0
-      !insertmacro PtStartsWith $PtRestored $PtReply "status=stopped restoration=none_owned"
-    ${EndIf}
+    Push $PtReply
+    Call ${UN}PtIsRestored
+    Pop $PtRestored
   ${EndIf}
   Pop $3
   Pop $2
