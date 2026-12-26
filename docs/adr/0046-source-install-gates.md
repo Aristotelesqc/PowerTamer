@@ -5,7 +5,7 @@
 - Partially supersedes: [ADR 0044](0044-source-install-through-core.md#consequences) (Consequences, last item only: the two real-PC checks before #300 is written)
 - Extends: [ADR 0044](0044-source-install-through-core.md) §2 (where installed version and commit are read) and §4 (entry point, probe timing, and outside-install-folder refusal)
 - Builds on: [ADR 0029](0029-pr-mock-preview-launcher.md), [ADR 0035](0035-command-line-client.md)
-- Issues: #300, #354, #57
+- Issues: #300, #354, #57, #565
 
 ## Context
 
@@ -29,6 +29,11 @@ identifiers recorded):
 - **Uninstall registry lag.** The Windows uninstall registry entry's `DisplayVersion` can lag
   behind the files actually installed.
 
+- **2026-12-26 unpackaged-terminal probe.** On 2026-12-26, one unpackaged agent terminal passed the
+  `%APPDATA%` / `%LOCALAPPDATA%` `LocalCache` probe without running a full Explorer double-click or
+  worker-independence trial. That single probe does not validate other terminals, Explorer
+  double-click behavior, tool discovery, or worker lifetime.
+
 **Not observed on a real PC:**
 
 - A `.cmd` opened by a double-click in File Explorer starts `cmd.exe`, which starts Windows
@@ -36,16 +41,47 @@ identifiers recorded):
   command: the window reached the real `AppData` and a program it started outlived it. Nobody has
   yet double-clicked it in File Explorer on a personal PC, so whether that window reaches the real
   `AppData` there, finds the build tools, and lets a program outlive it is still unknown. Other
-  agent terminals (including unpackaged hosts) also remain to be tested.
+  agent terminals also remain to be tested.
+- Independent build-worker survival across a PowerTamer quit/relaunch and UI reconnection has not
+  yet been verified on a personal PC.
 
-Keeping both ADR 0044 checks as hard prerequisites before any #300 code is written stalls slices
-that do not depend on a double-click trial, even though the virtualization defect has a direct
-fail-closed mitigation and Smart App Control ON cannot be exercised on the reference PC today.
+**2026-12-26 owner direction (`#565`):** For an existing installed developer build,
+`General -> Updates` is the target primary everyday entry point, while `install-from-source.cmd`
+and unpackaged terminal / `pwrtmr` workflows remain permanent paths for bootstrap, repair,
+on-demand script installs, and human-requested agent runs.
+
+Keeping both ADR 0044 checks as hard prerequisites before any #300 code is written stalls
+caller-agnostic core slices that do not depend on a double-click or worker trial, even though the
+virtualization defect has a direct fail-closed mitigation and Smart App Control ON cannot be
+exercised on the reference PC today.
 
 ## Decision
 
 ### 1. Packaged-host refusal, entry point, and trial timing
 
+- **Entry-point hierarchy.**
+  - **`General -> Updates` (`#565`, invoking a trusted core operation)** is the target primary daily
+    path for an existing installed developer build.
+  - **`install-from-source.cmd` (Explorer double-click) and unpackaged terminal / `pwrtmr`** remain
+    permanent paths for bootstrap (first install), repair of a stuck core, manual on-demand script
+    installs, and human-requested agent runs.
+- **On-demand default; background preparation strictly opt-in.** Clean installations default to
+  `manual`. By default, the script path (`install.ps1 -FromSource` / `install-from-source.cmd`)
+  runs the full build-and-install chain **on demand**. Background download and compilation (`#565`)
+  is strictly an **opt-in configurable option**, governed by a separate ADR (amending
+  [ADR 0044](0044-source-install-through-core.md) §§1–2 and
+  [ADR 0029](0029-pr-mock-preview-launcher.md) §§2–5) before dependent code lands; until that ADR
+  is accepted,
+  [ADR 0044 §2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names)'s single
+  pre-build approval stays in force.
+- **Day-one CLI parity ([ADR 0035 §14](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature)).**
+  Every source-update option, preparation trigger, status/cancellation control, and explicit
+  installation confirmation exposed in the UI must also be wired through `pwrtmr` via the shared
+  core contract — reflecting that *human-first* includes a person asking an agent in an unpackaged
+  terminal to run or prepare an update — while strictly preserving
+  [ADR 0044 §2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names) (the
+  agent shows the exact bound approval message and relays the person's explicit yes for that
+  message; never autonomous approval, never from a packaged MSIX host).
 - **Fail-closed virtualization probe.** At startup, before building or modifying anything,
   `install.ps1 -FromSource` probes both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX
   package-virtualized `LocalCache` redirection (extending the `AGENTS.md` check to cover both
@@ -64,9 +100,9 @@ fail-closed mitigation and Smart App Control ON cannot be exercised on the refer
   - stays open so the person sees the result.
 - **Who opens the entry point.** A person opens `install-from-source.cmd`. An agent inside a
   packaged host **never** opens it, by any means (`AGENTS.md`). An agent in an unpackaged terminal
-  may run `install.ps1 -FromSource` itself and pass on the person's explicit answer
+  may run `install.ps1 -FromSource` or `pwrtmr` itself and pass on the person's explicit answer
   ([ADR 0044 §2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names)), after
-  the same checks.
+  the same checks. Never autonomous approval; never from a packaged MSIX host.
 - **Approval identity unchanged (ADR 0044 §2).** The single approval message of
   [ADR 0044 §2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names) is
   preserved verbatim: shown after the source is sealed and before any candidate code runs, bound
@@ -81,18 +117,27 @@ fail-closed mitigation and Smart App Control ON cannot be exercised on the refer
   it, and stops without ever closing or ending it (re-checked before step 5 and before any forced
   step). This refusal differs deliberately from ordinary NSIS maintenance under
   [ADR 0035 §5](0035-command-line-client.md#5-quit).
-- **Slices 3–7 of #300:**
-  - Slice 3: core reads and verifies a source package (no caller yet).
-  - Slice 4: running core installs a verified source package via the existing update path.
+- **Slices 3–7 of #300 (caller-agnostic slices 3 and 4):**
+  - Slice 3: core reads and verifies a source package (extensible verification carrying display
+    metadata such as commit, date, subject, digests, and `schema_ceilings`; no caller yet).
+  - Slice 4: running core installs a verified source package via the existing update path
+    (`updates.install_source` core action accepting explicit package path, `expected_commit`,
+    `expected_source_digest`, and `expected_installed_commit`, without deleting the caller's
+    external package folder on temporary refusal).
+  - Slices 3 and 4 must be **caller-agnostic** so `install.ps1`, `pwrtmr`, and
+    `General -> Updates` (`#565`) share the exact same core contract with zero rework.
   - Slice 5: detached swap after a forced stop (needs a child process to outlive the script's
     window).
   - Slice 6: `install.ps1 -FromSource` and `install-from-source.cmd`.
   - Slice 7: first-install packaging (per-user installer built from the sealed copy).
-- **Trial timing.** Slices 3 and 4 may be written upon acceptance. The harmless real-PC
-  double-click trial (confirming that the window reaches the real `AppData`, finds the build tools,
-  and lets a child process outlive the window) must run **before slices 5 and 6 are written**; if
-  it fails, another ADR decides how the install starts and slices 5–6 wait. The integrated
-  `install-from-source.cmd` with `pwrtmr start` (including job-breakaway behavior,
+- **Trial timing.** Slices 3 and 4 may be written upon acceptance. Before slices 5 and 6 (or
+  `#565`'s independent build worker) are written, run the harmless real-PC trial covering
+  **both**:
+  - (a) the Explorer double-click `.cmd` window (confirming that the window reaches the real
+    `AppData`, finds the build tools, and lets a child process outlive the window); and
+  - (b) **independent worker survival across PowerTamer quit/relaunch and UI reconnection**.
+  If either fails, another ADR decides the start/worker mechanism and dependent slices wait. The
+  integrated `install-from-source.cmd` with `pwrtmr start` (including job-breakaway behavior,
   [ADR 0035 §4](0035-command-line-client.md#4-launching-powertamerexe-from-pwrtmr)) is tried again
   at slice 6 acceptance.
 
@@ -128,8 +173,8 @@ Pending owner review. Accepting this ADR adopts the "Recommended (written above)
 
 | # | Question | Recommended (written above) | Other options (not taken) |
 |---|---|---|---|
-| 1 | Entry point (§1) | **A:** double-click `install-from-source.cmd`, while unpackaged terminals may run `install.ps1 -FromSource` | **B:** terminal only |
-| 2 | Trial timing (§1) | **B:** before slices 5 and 6, while slices 3 and 4 start upon acceptance | **A:** at the end of slice 6. **C:** before any code |
+| 1 | Entry points (§1) | **A:** `General -> Updates` primary daily path for installed dev builds + full `pwrtmr` CLI parity + `install-from-source.cmd` / unpackaged terminal kept permanently for bootstrap, repair, on-demand script installs, and human-asked agent runs (with `#565` background prep strictly opt-in under a separate ADR) | **B:** double-click `.cmd` / terminal only. **C:** terminal only |
+| 2 | Trial timing (§1) | **B:** before slices 5–6 and `#565`'s independent worker (covering both Explorer double-click and worker independence/reconnection), while slices 3–4 start upon acceptance | **A:** at the end of slice 6. **C:** before any code |
 | 3 | Smart App Control ON check (§2) | **A:** before the first official release, tracked under `#57` | **B:** before any code |
 | 4 | Phased delivery (§3) | **A:** replacement (slices 3–6) before first install (slice 7) | **B:** both together |
 
@@ -148,7 +193,11 @@ Pending owner review. Accepting this ADR adopts the "Recommended (written above)
   folder may hold unsaved work or active diagnostics; the script names its folder, asks the person
   to quit it, and stops.
 - **Holding slices 3 and 4 until both real-PC checks finish.** Neither slice depends on a
-  double-click trial or a Smart App Control ON PC.
+  double-click trial, a worker-independence trial, or a Smart App Control ON PC.
+- **Silent or default-on background compilation without explicit opt-in.** Compiling source code
+  executes build scripts, proc-macros, and frontend tooling with ordinary user privileges and
+  consumes CPU, I/O, and disk. Clean installs default to `manual`, and background preparation
+  (`#565`) is strictly opt-in under a separate ADR amending ADR 0044 §§1–2 and ADR 0029 §§2–5.
 
 ## Consequences
 
@@ -156,23 +205,37 @@ Pending owner review. Accepting this ADR adopts the "Recommended (written above)
   `Extended by` notes in [ADR 0044](0044-source-install-through-core.md) (Consequences last item,
   §2, and §4) will be added only upon owner acceptance**, in the acceptance pull request.
 - If accepted:
-  - #300 slices 3 and 4 may be written immediately without waiting for the real-PC double-click
-    trial or a Smart App Control ON PC;
-  - the harmless real-PC double-click trial runs before slices 5 and 6 are written; if it fails,
-    another ADR decides how the install starts and slices 5–6 wait;
+  - #300 caller-agnostic slices 3 and 4 may be written immediately without waiting for the real-PC
+    trial or a Smart App Control ON PC, so `install.ps1`, `pwrtmr`, and `General -> Updates`
+    (`#565`) share the exact same core contract with zero rework;
+  - the harmless real-PC trial covering both (a) the Explorer double-click `.cmd` window and
+    (b) independent worker survival across PowerTamer quit/relaunch and UI reconnection runs
+    before slices 5 and 6 and before `#565`'s independent build worker are written; if either
+    fails, another ADR decides the start/worker mechanism and dependent slices wait;
   - the integrated `install-from-source.cmd` with `pwrtmr start` is tried again at slice 6
     acceptance;
+  - background preparation (`#565`) remains strictly opt-in and gated on a separate ADR amending
+    ADR 0044 §§1–2 and ADR 0029 §§2–5 before dependent code lands; until then, ADR 0044 §2's single
+    pre-build approval stays in force;
+  - every source-update control exposed in the UI carries day-one `pwrtmr` CLI parity through the
+    shared core contract (ADR 0035 §14), while keeping approval strictly human-only and never from
+    a packaged MSIX host;
   - #300 slice 7 (first-install packaging) may follow independently without delaying dogfooding;
   - Smart App Control ON verification is required before the first official release, tracked under
     `#57`.
 - Tests required for #300:
+  - caller-agnostic slice 3 package verification preserving display metadata (commit, date,
+    subject, digests, `schema_ceilings`) and slice 4 `updates.install_source` accepting explicit
+    package path, `expected_commit`, `expected_source_digest`, and `expected_installed_commit`
+    without deleting the caller's external package folder on temporary refusal;
   - virtualization probe refusing when `%APPDATA%` or `%LOCALAPPDATA%` is redirected into
     `LocalCache` or when the probe cannot tell, with no bypass flag;
   - administrator-rights refusal;
   - `install-from-source.cmd` invoking the full `System32` Windows PowerShell 5.1 path with
     `-ExecutionPolicy RemoteSigned` (never `Bypass`), never resolving `powershell.exe` from the
     checkout, writing its outcome log outside `AppData`, and staying open;
-  - unpackaged-terminal invocation of `install.ps1 -FromSource` running the same checks;
+  - unpackaged-terminal invocation of `install.ps1 -FromSource` and `pwrtmr` running the same
+    checks and honoring human-only bound approval;
   - approval metadata reading installed version and commit from installed executables rather than
     the uninstall registry, and re-asking if any bound identity value changes before the core stops;
   - a running core outside the install folder named and refused without ever being closed or ended,

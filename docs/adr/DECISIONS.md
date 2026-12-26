@@ -931,25 +931,44 @@ Not in force until accepted.
   Would partially supersede [ADR 0044](0044-source-install-through-core.md#consequences)
   (Consequences, last item only: the two real-PC checks before #300 is written) and extend ADR 0044
   §2 (where installed version and commit are read) and §4 (entry point, probe timing, and
-  outside-install-folder refusal) without changing any accepted rule yet: `install.ps1 -FromSource`
-  probes both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX `LocalCache` virtualization before building,
-  stops if either root is virtualized or the probe cannot tell (no bypass flag), and refuses
-  administrator rights; `install-from-source.cmd` invokes full `System32` Windows PowerShell 5.1
-  with `-ExecutionPolicy RemoteSigned` for that run only (never `Bypass`; organization policy still
-  wins), never resolves `powershell.exe` from the checkout, logs outside `AppData`, and stays open;
-  a person opens it (packaged-host agents never do; unpackaged-terminal agents may run
-  `install.ps1 -FromSource` with the same checks and relay the person's explicit answer); ADR 0044
-  §2's single approval stands verbatim including re-approval on identity change, reading installed
-  version and commit from installed executables rather than the uninstall registry; a running core
-  outside the install folder is named and refused without ever being closed or ended (re-checked
-  before step 5 and before any forced step; differs deliberately from ordinary NSIS maintenance
-  under [ADR 0035 §5](0035-command-line-client.md#5-quit)); slices 3–4 may start upon acceptance, a
-  harmless real-PC double-click trial must run before slices 5–6 (new ADR if it fails), and the
-  integrated `install-from-source.cmd` with `pwrtmr start` is tried again at slice 6 acceptance;
-  Smart App Control ON verification (not evaluation mode alone, never toggling the owner's setting)
-  moves to before the first official release, tracked under `#57`, with distinct blocked-program
-  errors owned by `install.ps1` (when `pt-build` cannot start) and `pt-build` (propagated by
-  `install.ps1` for build scripts/proc-macros or built executables), never suggesting disabling or
-  weakening Smart App Control; and #300 slices 3–6 may land independently of slice 7 first-install
-  packaging.
+  outside-install-folder refusal) without changing any accepted rule yet: `General -> Updates`
+  (`#565`, invoking a trusted core operation) is the target primary daily path for an existing
+  installed developer build, while `install-from-source.cmd` (Explorer double-click) and unpackaged
+  terminal / `pwrtmr` stay permanently for bootstrap, repair, on-demand script installs, and
+  human-requested agent runs; clean installs default to `manual` (script path builds and installs on
+  demand by default), and background download/compilation (`#565`) is strictly opt-in under a
+  separate ADR amending ADR 0044 §§1–2 and ADR 0029 §§2–5 before dependent code lands (until then,
+  ADR 0044 §2's single pre-build approval stays in force); every source-update option, preparation
+  trigger, status/cancellation control, and explicit installation confirmation exposed in the UI
+  gets day-one `pwrtmr` CLI parity via the shared core contract
+  ([ADR 0035 §14](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature)),
+  preserving human-only approval bound to the exact message (never autonomous approval, never from a
+  packaged MSIX host); `install.ps1 -FromSource` probes both `%APPDATA%` and `%LOCALAPPDATA%` for
+  MSIX `LocalCache` virtualization before building, stops if either root is virtualized or the
+  probe cannot tell (no bypass flag), and refuses administrator rights; `install-from-source.cmd`
+  invokes full `System32` Windows PowerShell 5.1 with `-ExecutionPolicy RemoteSigned` for that run
+  only (never `Bypass`; organization policy still wins), never resolves `powershell.exe` from the
+  checkout, logs outside `AppData`, and stays open; a person opens it (packaged-host agents never
+  do; unpackaged-terminal agents may run `install.ps1 -FromSource` or `pwrtmr` with the same checks
+  and relay the person's explicit answer); ADR 0044 §2's single approval stands verbatim including
+  re-approval on identity change, reading installed version and commit from installed executables
+  rather than the uninstall registry; a running core outside the install folder is named and refused
+  without ever being closed or ended (re-checked before step 5 and before any forced step; differs
+  deliberately from ordinary NSIS maintenance under
+  [ADR 0035 §5](0035-command-line-client.md#5-quit)); `#300` slices 3 (extensible source package
+  verification with display metadata such as commit, date, subject, digests, and `schema_ceilings`)
+  and 4 (`updates.install_source` accepting explicit package path, `expected_commit`,
+  `expected_source_digest`, and `expected_installed_commit`, without deleting the caller's external
+  package folder on temporary refusal) must be caller-agnostic so `install.ps1`, `pwrtmr`, and
+  `General -> Updates` (`#565`) share the exact same core contract with zero rework; slices 3–4 may
+  start upon acceptance, a harmless real-PC trial covering both (a) Explorer double-click `.cmd`
+  (real `AppData`, build tools, child outliving window) and (b) independent worker survival across
+  PowerTamer quit/relaunch and UI reconnection must run before slices 5–6 and `#565`'s independent
+  build worker (new ADR if either fails), and the integrated `install-from-source.cmd` with
+  `pwrtmr start` is tried again at slice 6 acceptance; Smart App Control ON verification (not
+  evaluation mode alone, never toggling the owner's setting) moves to before the first official
+  release, tracked under `#57`, with distinct blocked-program errors owned by `install.ps1` (when
+  `pt-build` cannot start) and `pt-build` (propagated by `install.ps1` for build
+  scripts/proc-macros or built executables), never suggesting disabling or weakening Smart App
+  Control; and `#300` slices 3–6 may land independently of slice 7 first-install packaging.
   [ADR 0046](0046-source-install-gates.md#decision)
