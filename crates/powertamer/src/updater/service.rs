@@ -3,26 +3,28 @@
 use super::{
     check::{self, CheckInputs, TRUSTED_KEYS, VerifiedManifest},
     handoff::Resident,
-    install::{InstallPolicy, PrepareInputs},
-    install_env::{self, HkcuUninstallRegistry, InstallEligibility},
+    install::{InstallPolicy, InstallRefusal, PrepareInputs},
+    install_env::{self, HkcuUninstallRegistry, InstallEligibility, UninstallRegistry},
     lock::UpdateLock,
     machine::{self, BuildRef, Phase, UpdaterState},
-    manifest::{Channel, UpdateError, UpdateMode},
+    manifest::{Channel, UpdateError, UpdateMode, valid_sha256},
     net::{RELEASES, Transport},
     schemas,
     semver::SemVer,
+    source_package::{self, ExpectedSourceIdentity, VerifiedSourcePackage},
     stage,
-    store::{self, PersistedState},
+    store::{self, PersistedState, StoredSourceInstallResult},
     winhttp::WinHttpTransport,
 };
 use crate::{
     build_info,
     clock::{Clock, SystemClock},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::watch;
 
@@ -39,6 +41,178 @@ pub(crate) fn mode(value: Option<&Value>) -> UpdateMode {
     }
 }
 
+/// Validated caller-agnostic parameters for `updates.install_source` (ADR 0044 §§1–2,
+/// ADR 0046 §1).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SourceInstallParams {
+    pub(crate) package_path: String,
+    pub(crate) expected_commit: String,
+    pub(crate) expected_source_digest: String,
+    pub(crate) expected_installed_version: String,
+    pub(crate) expected_installed_commit: String,
+}
+
+impl SourceInstallParams {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if self.package_path.trim().is_empty() || self.package_path.contains('\0') {
+            return Err("invalid_package_path");
+        }
+        let path = Path::new(&self.package_path);
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|component| component == Component::ParentDir)
+        {
+            return Err("invalid_package_path");
+        }
+        if !source_package::valid_sha40(&self.expected_commit) {
+            return Err("invalid_expected_commit");
+        }
+        if !valid_sha256(&self.expected_source_digest) {
+            return Err("invalid_expected_source_digest");
+        }
+        if self.expected_installed_version.trim().is_empty()
+            || self.expected_installed_version.contains('\0')
+        {
+            return Err("invalid_expected_installed_version");
+        }
+        if !source_package::valid_sha40(&self.expected_installed_commit) {
+            return Err("invalid_expected_installed_commit");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn expected_identity(&self) -> ExpectedSourceIdentity {
+        ExpectedSourceIdentity {
+            commit: self.expected_commit.clone(),
+            source_digest: self.expected_source_digest.clone(),
+        }
+    }
+}
+
+/// Capabilities and identity resolved once the core has released its startup exclusive lock.
+/// Independent of `TRUSTED_KEYS` and signed-channel eligibility (`non_release_build`).
+#[derive(Clone)]
+pub(crate) struct SourceInstallReady {
+    resident: Arc<Resident>,
+    data: PathBuf,
+    root: PathBuf,
+    channel: String,
+    running_semver: String,
+    running_label: String,
+    running_commit: Option<String>,
+}
+
+impl SourceInstallReady {
+    #[allow(clippy::too_many_arguments)]
+    fn open(
+        resident: Arc<Resident>,
+        channel: &str,
+        saved_developer_mode: Option<bool>,
+        running_semver: &str,
+        running_label: &str,
+        running_commit: Option<&str>,
+        data: PathBuf,
+        exe: &Path,
+        registry: &dyn UninstallRegistry,
+    ) -> Result<Self, &'static str> {
+        if !resident.installed_default() {
+            return Err("not_installed");
+        }
+        let root = match install_env::check_install_folder(exe, &data, registry) {
+            InstallEligibility::Eligible(path) => path,
+            InstallEligibility::Unavailable(reason) => return Err(reason),
+        };
+        if !source_package::source_install_developer_mode(channel, saved_developer_mode) {
+            return Err("developer_mode_off");
+        }
+        if !resident.can_handoff() {
+            return Err("not_installed");
+        }
+        Ok(Self {
+            resident,
+            data,
+            root,
+            channel: channel.to_owned(),
+            running_semver: running_semver.to_owned(),
+            running_label: running_label.to_owned(),
+            running_commit: running_commit.map(str::to_owned),
+        })
+    }
+
+    fn open_default(resident: Arc<Resident>) -> Result<Self, &'static str> {
+        let data = crate::paths::default_data_dir().map_err(|_| "not_installed")?;
+        let exe = std::env::current_exe().map_err(|_| "not_installed")?;
+        Self::open(
+            resident,
+            build_info::channel(),
+            None,
+            build_info::semver(),
+            build_info::label(),
+            build_info::commit_sha(),
+            data,
+            &exe,
+            &HkcuUninstallRegistry,
+        )
+    }
+
+    fn check_installed_target(&self, params: &SourceInstallParams) -> Result<(), &'static str> {
+        if params.expected_installed_version != self.running_semver {
+            return Err("installed_build_mismatch");
+        }
+        if self.running_commit.as_deref() != Some(params.expected_installed_commit.as_str()) {
+            return Err("installed_build_mismatch");
+        }
+        Ok(())
+    }
+}
+
+fn source_result_json(result: Option<&StoredSourceInstallResult>) -> Value {
+    match result {
+        Some(r) => json!({
+            "outcome": r.outcome,
+            "version": r.version,
+            "commit": r.commit,
+            "source_digest": r.source_digest,
+            "package_digest": r.package_digest,
+            "error_code": r.error_code,
+            "completed_at_utc": r.completed_at_utc,
+        }),
+        None => Value::Null,
+    }
+}
+
+fn persist_source_refusal(
+    data: &Path,
+    expected: &ExpectedSourceIdentity,
+    verified: Option<&VerifiedSourcePackage>,
+    error: UpdateError,
+) -> Option<StoredSourceInstallResult> {
+    let pkg = verified?;
+    let completed_at_utc = {
+        let now = SystemClock::new().now_utc_rfc3339();
+        format!("{}Z", &now[..19])
+    };
+    let result = StoredSourceInstallResult {
+        outcome: "refused".to_owned(),
+        version: pkg.version.clone(),
+        commit: expected.commit.clone(),
+        source_digest: expected.source_digest.clone(),
+        package_digest: pkg.package_digest.clone(),
+        error_code: Some(error.code().to_owned()),
+        completed_at_utc,
+    };
+    let lock = UpdateLock::open(data);
+    if let Ok(_lease) = lock.begin_mutation(data) {
+        let path = store::state_path(data);
+        if let Ok(mut persisted) = store::load(&path) {
+            persisted.last_source_install = Some(result.clone());
+            let _ = store::save(&path, &persisted);
+        }
+    }
+    Some(result)
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Request {
     Startup,
@@ -332,6 +506,7 @@ impl Worker {
                         current_exe: &exe,
                         install_dir: &self.root,
                         data_dir: &self.data,
+                        from_channel: build_info::channel(),
                         from_version: build_info::semver(),
                         from_label: build_info::label(),
                         tx_id: &id,
@@ -416,10 +591,20 @@ fn reported_refusal(policy: InstallPolicy, error: UpdateError) -> Option<UpdateE
     (policy == InstallPolicy::UserConfirmed || error == UpdateError::MockRunning).then_some(error)
 }
 
-type Completion = (Worker, Option<UpdateError>);
+pub(crate) enum Completion {
+    Signed(Box<Worker>, Option<UpdateError>),
+    Source {
+        refusal: Option<Box<InstallRefusal>>,
+        last_source_install: Option<Box<StoredSourceInstallResult>>,
+        exiting: bool,
+    },
+}
+
 pub(crate) struct Service {
     pending: Option<Arc<Resident>>,
     worker: Option<Worker>,
+    source_install: Result<SourceInstallReady, &'static str>,
+    last_source_install: Option<StoredSourceInstallResult>,
     busy: bool,
     pub(crate) view: Value,
     pub(crate) events: watch::Receiver<Value>,
@@ -439,6 +624,8 @@ impl Service {
         Self {
             pending: Some(resident),
             worker: None,
+            source_install: Err("update_in_progress"),
+            last_source_install: None,
             busy: false,
             view,
             events,
@@ -452,26 +639,51 @@ impl Service {
         self.pending.is_some()
     }
 
-    /// Activates a deferred service by opening its worker. Safe to call after commit; calling it
-    /// again is a no-op.
+    /// Activates a deferred service by opening its signed worker and independent source-install
+    /// capability. Safe to call after commit; calling it again is a no-op.
     pub(crate) fn activate(&mut self) {
         let Some(resident) = self.pending.take() else {
             return;
         };
-        let (worker, view) = Self::open_with(resident, Worker::open);
+        let source_ready = SourceInstallReady::open_default(Arc::clone(&resident));
+        let last_source = source_ready
+            .as_ref()
+            .ok()
+            .and_then(|ready| store::load(&store::state_path(&ready.data)).ok())
+            .or_else(|| {
+                crate::paths::default_data_dir()
+                    .ok()
+                    .and_then(|data| store::load(&store::state_path(&data)).ok())
+            })
+            .and_then(|state| state.last_source_install);
+        let (worker, mut view) = Self::open_with(resident, Worker::open);
+        view["last_source_install"] = source_result_json(last_source.as_ref());
         self.worker = worker;
+        self.source_install = source_ready;
+        self.last_source_install = last_source;
         self.view = view;
     }
 
+    #[cfg(test)]
     fn activate_with(
         &mut self,
         opener: impl FnOnce(Arc<Resident>) -> Result<Worker, &'static str>,
+        source_opener: impl FnOnce(Arc<Resident>) -> Result<SourceInstallReady, &'static str>,
     ) {
         let Some(resident) = self.pending.take() else {
             return;
         };
-        let (worker, view) = Self::open_with(resident, opener);
+        let source_ready = source_opener(Arc::clone(&resident));
+        let last_source = source_ready
+            .as_ref()
+            .ok()
+            .and_then(|ready| store::load(&store::state_path(&ready.data)).ok())
+            .and_then(|state| state.last_source_install);
+        let (worker, mut view) = Self::open_with(resident, opener);
+        view["last_source_install"] = source_result_json(last_source.as_ref());
         self.worker = worker;
+        self.source_install = source_ready;
+        self.last_source_install = last_source;
         self.view = view;
     }
 
@@ -513,6 +725,28 @@ impl Service {
         Self {
             pending: None,
             worker: Some(worker),
+            source_install: Err("not_installed"),
+            last_source_install: None,
+            busy: false,
+            view,
+            events,
+            progress,
+            done,
+            finished: Some(finished),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_source_install(ready: SourceInstallReady) -> Self {
+        let mut view = crate::section_settings::running_updates_context();
+        view["unavailable_reason"] = json!("non_release_build");
+        let (progress, events) = watch::channel(view.clone());
+        let (done, finished) = tokio::sync::mpsc::unbounded_channel();
+        Self {
+            pending: None,
+            worker: None,
+            source_install: Ok(ready),
+            last_source_install: None,
             busy: false,
             view,
             events,
@@ -523,6 +757,15 @@ impl Service {
     }
 
     pub(crate) fn reason(&self, id: &str) -> Option<&str> {
+        if id == crate::section_settings::SOURCE_INSTALL_ACTION {
+            if self.is_deferred() || self.busy {
+                return Some("update_in_progress");
+            }
+            return match &self.source_install {
+                Ok(_) => None,
+                Err(reason) => Some(reason),
+            };
+        }
         if let Some(r) = self.view["unavailable_reason"].as_str() {
             return Some(r);
         }
@@ -539,6 +782,74 @@ impl Service {
             _ => Some("module_unimplemented"),
         }
     }
+
+    pub(crate) fn check_source_install_target(
+        &self,
+        params: &SourceInstallParams,
+    ) -> Result<(), &'static str> {
+        let ready = self.source_install.as_ref().map_err(|reason| *reason)?;
+        ready.check_installed_target(params)
+    }
+
+    pub(crate) fn start_source_install(&mut self, params: SourceInstallParams) {
+        if self.busy || self.is_deferred() {
+            return;
+        }
+        let Ok(ready) = self.source_install.clone() else {
+            return;
+        };
+        if ready.check_installed_target(&params).is_err() {
+            return;
+        }
+        self.busy = true;
+        self.view["refusal_code"] = Value::Null;
+        let done = self.done.clone();
+        tokio::task::spawn_blocking(move || {
+            let expected = params.expected_identity();
+            let gates = ready.resident.gates();
+            let exe = ready.root.join("powertamer.exe");
+            let tx_id = format!(
+                "src-{}-{}",
+                std::process::id(),
+                SystemClock::new().now_utc_ms()
+            );
+            let outcome = ready.resident.install_source(
+                Path::new(&params.package_path),
+                &expected,
+                gates,
+                &exe,
+                &ready.root,
+                &ready.data,
+                &ready.channel,
+                &ready.running_semver,
+                &ready.running_label,
+                &tx_id,
+            );
+            let completion = match outcome {
+                Ok(_verified) => Completion::Source {
+                    refusal: None,
+                    last_source_install: None,
+                    exiting: true,
+                },
+                Err(err) => {
+                    let (refusal, verified) = *err;
+                    let last = persist_source_refusal(
+                        &ready.data,
+                        &expected,
+                        verified.as_ref(),
+                        refusal.error,
+                    );
+                    Completion::Source {
+                        refusal: Some(Box::new(refusal)),
+                        last_source_install: last.map(Box::new),
+                        exiting: false,
+                    }
+                }
+            };
+            let _ = done.send(completion);
+        });
+    }
+
     pub(crate) fn start(&mut self, request: Request, mode: UpdateMode) {
         if !permits(mode, request, self.worker.is_some()) {
             return;
@@ -558,15 +869,46 @@ impl Service {
         let done = self.done.clone();
         tokio::task::spawn_blocking(move || {
             let error = worker.run(request, mode, &progress).err();
-            let _ = done.send((worker, error));
+            let _ = done.send(Completion::Signed(Box::new(worker), error));
         });
     }
-    pub(crate) fn complete(&mut self, worker: Worker, _error: Option<UpdateError>) {
-        // Always derive `self.view` strictly from `worker.context()` so actions and displayed state
-        // never diverge.
-        self.view = worker.context();
-        self.worker = Some(worker);
-        self.busy = false;
+
+    pub(crate) fn complete(&mut self, completion: Completion) {
+        match completion {
+            Completion::Signed(worker, _error) => {
+                // Always derive `self.view` strictly from `worker.context()` so actions and
+                // displayed state never diverge, while preserving `last_source_install`.
+                let mut view = worker.context();
+                view["last_source_install"] = source_result_json(self.last_source_install.as_ref());
+                self.view = view;
+                self.worker = Some(*worker);
+                self.busy = false;
+            }
+            Completion::Source {
+                refusal,
+                last_source_install,
+                exiting,
+            } => {
+                if let Some(last) = last_source_install {
+                    self.last_source_install = Some(*last);
+                    self.view["last_source_install"] =
+                        source_result_json(self.last_source_install.as_ref());
+                }
+                if let Some(refusal) = refusal {
+                    self.view["refusal_code"] = json!(refusal.error.code());
+                    self.view["blocked_by"] = json!(
+                        refusal
+                            .blocked_by
+                            .iter()
+                            .map(|gate| gate.as_str())
+                            .collect::<Vec<_>>()
+                    );
+                }
+                if !exiting {
+                    self.busy = false;
+                }
+            }
+        }
     }
     #[allow(
         dead_code,
@@ -652,7 +994,7 @@ mod tests {
         };
         worker.state = UpdaterState::restored_staged(build, None);
         worker.refusal = Some(MockRunning);
-        service.complete(worker, Some(MockRunning));
+        service.complete(Completion::Signed(Box::new(worker), Some(MockRunning)));
         assert_eq!(service.view["phase"], "staged");
         assert_eq!(service.view["refusal_code"], "update_mock_running");
         assert!(service.view["error_code"].is_null());
@@ -709,19 +1051,22 @@ mod tests {
         // Release exclusive lock, then activate -> Worker opens cleanly.
         drop(exclusive);
         let open_data = data.clone();
-        service.activate_with(move |resident| {
-            Worker::open_with_state(
-                resident,
-                Channel::Stable,
-                open_data.clone(),
-                open_data,
-                SemVer::parse("0.2.0").unwrap(),
-                SemVer::parse(STABLE_BASE_FLOOR).unwrap(),
-                false,
-                &[],
-                stage::verify_staged,
-            )
-        });
+        service.activate_with(
+            move |resident| {
+                Worker::open_with_state(
+                    resident,
+                    Channel::Stable,
+                    open_data.clone(),
+                    open_data,
+                    SemVer::parse("0.2.0").unwrap(),
+                    SemVer::parse(STABLE_BASE_FLOOR).unwrap(),
+                    false,
+                    &[],
+                    stage::verify_staged,
+                )
+            },
+            |_| Err("not_installed"),
+        );
         assert!(!service.is_deferred());
         assert!(service.worker.is_some());
         assert!(service.view["unavailable_reason"].is_null());
@@ -854,7 +1199,10 @@ mod tests {
         // Simulate failure before begin_download (e.g. concurrent state.json drift).
         worker.offer = None;
         worker.state.record_error(UpdateError::InProgress);
-        service.complete(worker, Some(UpdateError::InProgress));
+        service.complete(Completion::Signed(
+            Box::new(worker),
+            Some(UpdateError::InProgress),
+        ));
         assert_eq!(service.view["phase"], "error");
         assert_eq!(service.view["error_code"], "update_in_progress");
         assert!(service.view["target"].is_null());
@@ -889,7 +1237,10 @@ mod tests {
         worker.state.fail(UpdateError::NetworkError).unwrap();
         assert_eq!(worker.state.phase(), Phase::Error);
         assert!(worker.state.has_retained());
-        service.complete(worker, Some(UpdateError::NetworkError));
+        service.complete(Completion::Signed(
+            Box::new(worker),
+            Some(UpdateError::NetworkError),
+        ));
         assert_eq!(service.view["phase"], "error");
 
         // clear() re-exposes the retained staged build (ADR 0036 §1).
@@ -937,5 +1288,145 @@ mod tests {
             manifest::decide(&manifest, &running, &State::default(), &floor, (1, 1), true,),
             Ok(Decision::Available)
         );
+    }
+
+    #[test]
+    fn source_install_is_independent_of_trusted_keys_and_enforces_developer_mode() {
+        struct FixedRegistry(Option<PathBuf>);
+        impl UninstallRegistry for FixedRegistry {
+            fn read_install_location(&self) -> io::Result<Option<String>> {
+                Ok(self.0.as_ref().map(|d| format!("\"{}\"", d.display())))
+            }
+            fn read_display_version(&self) -> io::Result<Option<String>> {
+                Ok(None)
+            }
+            fn write_display_version(&self, _v: &str) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let data = temp_dir("source-ready");
+        let exe = data.join("powertamer.exe");
+        fs::write(&exe, b"core").unwrap();
+        let reg = FixedRegistry(Some(data.clone()));
+        let lock = UpdateLock::open(&data);
+        let resident = Resident::for_test_installed(super::super::handoff::HandoffContext {
+            lease_slot: Arc::new(std::sync::Mutex::new(Some(lock.acquire_shared().unwrap()))),
+            update_draining: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            trigger: Arc::new(NoopTrigger),
+            #[cfg(powertamer_mock)]
+            close_mock_launches: Arc::new(|| None),
+        });
+        struct NoopTrigger;
+        impl super::super::handoff::UpdaterQuitTrigger for NoopTrigger {
+            fn request_updater_quit(
+                &self,
+                _h: super::super::handoff::PendingUpdaterHandoff,
+            ) -> Result<(), InstallRefusal> {
+                Err(InstallRefusal {
+                    error: UpdateError::InProgress,
+                    blocked_by: Vec::new(),
+                    quit_outcome: None,
+                })
+            }
+        }
+
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        // `stable` defaults to developer_mode_off.
+        assert_eq!(
+            SourceInstallReady::open(
+                Arc::clone(&resident),
+                "stable",
+                None,
+                "0.2.0",
+                "v0.2.0",
+                Some(commit),
+                data.clone(),
+                &exe,
+                &reg,
+            )
+            .err(),
+            Some("developer_mode_off")
+        );
+        // Unregistered install folder still fails closed with not_installed.
+        assert_eq!(
+            SourceInstallReady::open(
+                Arc::clone(&resident),
+                "local",
+                None,
+                "0.1.0-local",
+                "v0.1.0-local",
+                Some(commit),
+                data.clone(),
+                &exe,
+                &FixedRegistry(None),
+            )
+            .err(),
+            Some("not_installed")
+        );
+        // Installed `local` succeeds even with empty TRUSTED_KEYS (signed actions stay disabled).
+        let ready = SourceInstallReady::open(
+            Arc::clone(&resident),
+            "local",
+            None,
+            "0.1.0-local",
+            "v0.1.0-local",
+            Some(commit),
+            data.clone(),
+            &exe,
+            &reg,
+        )
+        .expect("installed local must allow source install");
+        let params = SourceInstallParams {
+            package_path: data.join("pkg").to_string_lossy().into_owned(),
+            expected_commit: commit.into(),
+            expected_source_digest: "a".repeat(64),
+            expected_installed_version: "0.1.0-local".into(),
+            expected_installed_commit: commit.into(),
+        };
+        assert_eq!(params.validate(), Ok(()));
+        assert_eq!(ready.check_installed_target(&params), Ok(()));
+        let mut wrong_commit = params.clone();
+        wrong_commit.expected_installed_commit = "f".repeat(40);
+        assert_eq!(
+            ready.check_installed_target(&wrong_commit),
+            Err("installed_build_mismatch")
+        );
+        let mut rel = params.clone();
+        rel.package_path = "relative\\pkg".into();
+        assert!(rel.validate().is_err());
+
+        let mut service = Service::deferred(resident);
+        service.activate_with(|_| Err("non_release_build"), |_| Ok(ready));
+        assert_eq!(
+            service.reason("updates.check_now"),
+            Some("non_release_build")
+        );
+        assert_eq!(service.reason("updates.install_source"), None);
+
+        // Source completion updates `last_source_install`, `refusal_code`, and `blocked_by`.
+        let last = StoredSourceInstallResult {
+            outcome: "refused".into(),
+            version: "0.1.0-local".into(),
+            commit: commit.into(),
+            source_digest: "a".repeat(64),
+            package_digest: "b".repeat(64),
+            error_code: Some("update_mock_running".into()),
+            completed_at_utc: "2026-12-26T22:00:00Z".into(),
+        };
+        service.complete(Completion::Source {
+            refusal: Some(Box::new(InstallRefusal {
+                error: UpdateError::MockRunning,
+                blocked_by: vec![machine::Gate::Lease],
+                quit_outcome: None,
+            })),
+            last_source_install: Some(Box::new(last.clone())),
+            exiting: false,
+        });
+        assert_eq!(service.view["refusal_code"], "update_mock_running");
+        assert_eq!(service.view["blocked_by"], json!(["lease"]));
+        assert_eq!(service.view["last_source_install"]["outcome"], "refused");
+        assert_eq!(service.reason("updates.install_source"), None);
+        let _ = fs::remove_dir_all(data);
     }
 }

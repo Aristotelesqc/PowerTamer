@@ -65,6 +65,11 @@ pub(crate) fn label() -> &'static str {
     POWERTAMER_BUILD_INFO.label
 }
 
+/// The full 40-character lowercase Git commit SHA compiled into this build, if known.
+pub(crate) fn commit_sha() -> Option<&'static str> {
+    POWERTAMER_BUILD_INFO.commit_sha
+}
+
 fn format_version(semver: &str, label: &str, channel: &str) -> String {
     format!("powertamer {semver} ({label}, {channel})")
 }

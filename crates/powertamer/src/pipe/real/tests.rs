@@ -2681,3 +2681,37 @@ fn a_ui_started_while_an_install_drains_is_refused_at_its_handshake() {
         },
     );
 }
+
+#[test]
+fn install_source_action_enforces_availability_revision_params_and_installed_identity() {
+    let dir = TempConfig::new();
+    let live = LiveRequest::new();
+    let mut store = live.store(Arc::new(dir.config()));
+    let service = Service::for_test_idle(dir.0.clone());
+    assert_eq!(service.reason(SOURCE_INSTALL_ACTION), Some("not_installed"));
+    store.updater = Some(service);
+
+    let pkg = dir.0.join("pkg").to_string_lossy().into_owned();
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let digest = "a".repeat(64);
+    let err = store
+        .action(ActionParams {
+            section: "general".into(),
+            action_id: SOURCE_INSTALL_ACTION.into(),
+            expected_revision: Some(1),
+            params: json!({
+                "package_path": pkg,
+                "expected_commit": commit,
+                "expected_source_digest": digest,
+                "expected_installed_version": "0.1.0-local",
+                "expected_installed_commit": commit,
+            }),
+        })
+        .err()
+        .expect("not_installed must refuse updates.install_source");
+    assert_eq!(err.error_code, ErrorCode::ActionUnavailable);
+    assert_eq!(
+        err.details,
+        Some(json!({"unavailable_reason": "not_installed"}))
+    );
+}

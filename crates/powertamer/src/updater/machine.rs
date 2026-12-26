@@ -455,6 +455,7 @@ impl UpdaterState {
             "blocked_by": blocked_by.iter().map(|gate| gate.as_str()).collect::<Vec<_>>(),
             "can_leave_dev": null,
             "leave_dev_reason": null,
+            "last_source_install": null,
         })
     }
 
@@ -843,6 +844,7 @@ mod tests {
                 "blocked_by": ["lease", "journal"],
                 "can_leave_dev": null,
                 "leave_dev_reason": null,
+                "last_source_install": null,
             })
         );
     }

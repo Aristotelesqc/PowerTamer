@@ -21,6 +21,10 @@ pub(crate) const UPDATE_ACTIONS: [&str; 7] = [
     "updates.list_builds",
     "updates.install_build",
 ];
+/// Caller-agnostic source install action (ADR 0044 §1, ADR 0046 §1).
+/// Kept separate from `UPDATE_ACTIONS` because it waives `non_release_build` and does not depend
+/// on `TRUSTED_KEYS`, while remaining gated by `developer_mode` and installed-folder checks.
+pub(crate) const SOURCE_INSTALL_ACTION: &str = "updates.install_source";
 
 /// Why the updater cannot act on a build of `channel` yet. `local` and `pr` builds never update
 /// themselves (ADR 0009 §3); release builds wait for the updater service (#57).
@@ -143,6 +147,7 @@ pub(crate) fn actions(section: Section, reason: Option<&str>) -> Vec<Action> {
             UPDATE_ACTIONS[4],
             UPDATE_ACTIONS[5],
             UPDATE_ACTIONS[6],
+            SOURCE_INSTALL_ACTION,
         ],
         Section::Monitors => &[
             "monitors.set_layout_scale",
@@ -695,6 +700,7 @@ mod tests {
             "last_checked_at_utc",
             "can_leave_dev",
             "leave_dev_reason",
+            "last_source_install",
         ] {
             assert!(context[key].is_null(), "{key} should be null");
         }
@@ -733,6 +739,16 @@ mod tests {
             assert!(!action.allowed, "{id} should be unavailable");
             assert_eq!(action.unavailable_reason.as_deref(), Some(expected));
         }
+        let source = general
+            .iter()
+            .find(|action| action.action_id == SOURCE_INSTALL_ACTION)
+            .expect("updates.install_source is missing");
+        assert!(!source.allowed);
+        assert_eq!(
+            source.unavailable_reason.as_deref(),
+            Some("module_unimplemented")
+        );
+        assert!(!UPDATE_ACTIONS.contains(&SOURCE_INSTALL_ACTION));
         // A section-wide reason, such as a lost lease, takes precedence.
         let blocked = actions(Section::General, Some("core_starting"));
         assert!(blocked.iter().all(|action| {
