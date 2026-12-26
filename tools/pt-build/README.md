@@ -41,9 +41,10 @@ yet (#300). `prepare` refuses a commit without this file.
 
 It needs Git, Rust (through rustup), Node.js, pnpm, the Visual Studio C++ tools and the Windows SDK. It
 says which one is missing and installs none of them. A tool runs with a short list of inherited
-variables, so `RUSTFLAGS`, `CARGO_*` or `NODE_OPTIONS` of the caller never reaches the build. Settings
-files of the account still apply, and any change to them asks for a new approval. A Cargo settings file
-that includes other files is refused.
+variables, so `RUSTFLAGS`, `NODE_OPTIONS` or caller `CARGO_*` variables never reach the build, except
+a validated absolute `CARGO_HOME` (an empty `CARGO_HOME` is omitted and a relative `CARGO_HOME` is
+refused). Settings files of the account still apply, and any change to them asks for a new approval. A
+Cargo settings file that includes other files is refused.
 
 If a build fails, for example without a network, run `prepare` again. It gives the same digests while
 nothing changed, so the approval still holds.
