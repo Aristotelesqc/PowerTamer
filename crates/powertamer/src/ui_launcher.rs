@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+#[cfg(any(powertamer_mock, test))]
+use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
 use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, GetLastError, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
@@ -92,10 +94,110 @@ pub(crate) fn try_focus_existing_window(target: &PipeTarget, expected_ui_exe: &P
 }
 
 /// Whether a window of `expected_ui_exe` is open for `target`, whichever process opened it.
+/// Counts both visible and hidden marked windows, and fails closed when process verification fails.
 #[cfg(powertamer_mock)]
 pub(crate) fn window_is_open(target: &PipeTarget, expected_ui_exe: &Path) -> bool {
     window_prop_name(target, windows_pipe::session_id())
-        .is_some_and(|prop_name| find_window(&prop_name, expected_ui_exe).is_some())
+        .is_some_and(|prop_name| has_open_window(&prop_name, expected_ui_exe))
+}
+
+/// Outcome of checking the owning process of a window carrying the instance property.
+#[cfg(any(powertamer_mock, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowOwner {
+    /// Positive canonical executable path match.
+    Matches,
+    /// Positive canonical executable path mismatch.
+    OtherExecutable,
+    /// Owning process exited before it could be opened (`ERROR_INVALID_PARAMETER`).
+    Exited,
+    /// Process or image inspection failed; cannot prove the owner is unrelated.
+    Unverifiable,
+}
+
+/// Whether `window_is_open` should treat a marked window as an open UI window.
+#[cfg(any(powertamer_mock, test))]
+fn marked_window_counts_as_open(owner: WindowOwner) -> bool {
+    match owner {
+        WindowOwner::Matches | WindowOwner::Unverifiable => true,
+        WindowOwner::OtherExecutable | WindowOwner::Exited => false,
+    }
+}
+
+#[cfg(any(powertamer_mock, test))]
+fn classify_process_owner(pid: u32, expected_canonical: Option<&Path>) -> WindowOwner {
+    // SAFETY: Requests query-limited access only for image verification.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        // SAFETY: GetLastError has no preconditions.
+        return if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
+            WindowOwner::Exited
+        } else {
+            WindowOwner::Unverifiable
+        };
+    }
+    // SAFETY: `raw` was returned by `OpenProcess` and is uniquely owned here.
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let Some(expected_canonical) = expected_canonical else {
+        return WindowOwner::Unverifiable;
+    };
+    let mut buffer = vec![0u16; 4096];
+    let mut len = buffer.len() as u32;
+    // SAFETY: `buffer` has room for `len` UTF-16 code units.
+    if unsafe {
+        QueryFullProcessImageNameW(process.as_raw_handle(), 0, buffer.as_mut_ptr(), &mut len)
+    } == 0
+    {
+        return WindowOwner::Unverifiable;
+    }
+    let image = String::from_utf16_lossy(&buffer[..len as usize]);
+    match Path::new(&image).canonicalize() {
+        Ok(actual) if actual == expected_canonical => WindowOwner::Matches,
+        Ok(_) => WindowOwner::OtherExecutable,
+        Err(_) => WindowOwner::Unverifiable,
+    }
+}
+
+#[cfg(any(powertamer_mock, test))]
+struct OpenSearchState<'a> {
+    prop_name: *const u16,
+    expected_canonical: Option<&'a Path>,
+    open: bool,
+}
+
+#[cfg(any(powertamer_mock, test))]
+unsafe extern "system" fn open_enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+    let state = unsafe { &mut *(lparam as *mut OpenSearchState<'_>) };
+    // SAFETY: `state.prop_name` is nul-terminated UTF-16 throughout `EnumWindows`.
+    // Do NOT require IsWindowVisible: hidden startup mock windows already carry this property.
+    if unsafe { GetPropW(hwnd, state.prop_name) }.is_null() {
+        return 1;
+    }
+    let mut pid = 0u32;
+    // SAFETY: `pid` receives the owning process ID for `hwnd`.
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    if pid == 0 {
+        return 1;
+    }
+    let owner = classify_process_owner(pid, state.expected_canonical);
+    if marked_window_counts_as_open(owner) {
+        state.open = true;
+        return 0;
+    }
+    1
+}
+
+#[cfg(any(powertamer_mock, test))]
+fn has_open_window(prop_name: &[u16], expected_ui_exe: &Path) -> bool {
+    let expected_canonical = expected_ui_exe.canonicalize().ok();
+    let mut search = OpenSearchState {
+        prop_name: prop_name.as_ptr(),
+        expected_canonical: expected_canonical.as_deref(),
+        open: false,
+    };
+    // SAFETY: `open_enum_proc` reads `OpenSearchState` synchronously during `EnumWindows`.
+    unsafe { EnumWindows(Some(open_enum_proc), (&raw mut search) as LPARAM) };
+    search.open
 }
 
 /// The visible window marked with `prop_name` that belongs to `expected_ui_exe`, and its process.
@@ -637,6 +739,71 @@ mod tests {
         }
         assert_eq!(found, Some((window, std::process::id())));
         assert!(elsewhere.is_none());
+    }
+
+    #[test]
+    fn marked_window_open_decision_fails_closed_for_unverifiable_owners() {
+        assert!(marked_window_counts_as_open(WindowOwner::Matches));
+        assert!(marked_window_counts_as_open(WindowOwner::Unverifiable));
+        assert!(!marked_window_counts_as_open(WindowOwner::OtherExecutable));
+        assert!(!marked_window_counts_as_open(WindowOwner::Exited));
+    }
+
+    #[test]
+    fn open_window_check_counts_hidden_and_visible_marked_windows_and_fails_closed() {
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, RemovePropW, SW_SHOWNOACTIVATE, SetPropW,
+            WS_EX_NOACTIVATE, WS_POPUP,
+        };
+        let prop_name = wide_nul(&format!("PowerTamer.Test.UI.Open.{}", std::process::id()));
+        let class_name = wide_nul("Static");
+        let this_exe = std::env::current_exe().unwrap();
+        let explorer = Path::new(r"C:\Windows\explorer.exe");
+        let missing = Path::new(r"C:\PowerTamer\does-not-exist-ui.exe");
+        assert!(!has_open_window(&prop_name, &this_exe));
+        // SAFETY: The names are nul-terminated; `Static` is a system class.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                class_name.as_ptr(),
+                class_name.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        // SAFETY: `window` belongs to this thread and `prop_name` outlives the property.
+        unsafe {
+            SetPropW(window, prop_name.as_ptr(), 1usize as HANDLE);
+        }
+        // Hidden marked window: strict focus check ignores it, open check counts it.
+        let hidden_focus = find_window(&prop_name, &this_exe);
+        let hidden_open = has_open_window(&prop_name, &this_exe);
+        let hidden_wrong = has_open_window(&prop_name, explorer);
+        let hidden_unverifiable = has_open_window(&prop_name, missing);
+        // SAFETY: Show without activating to avoid stealing focus from concurrent tests (#539).
+        unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+        let visible_open = has_open_window(&prop_name, &this_exe);
+        let visible_wrong = has_open_window(&prop_name, explorer);
+        // SAFETY: As above.
+        unsafe {
+            RemovePropW(window, prop_name.as_ptr());
+            DestroyWindow(window);
+        }
+        assert!(hidden_focus.is_none());
+        assert!(hidden_open);
+        assert!(!hidden_wrong);
+        assert!(hidden_unverifiable);
+        assert!(visible_open);
+        assert!(!visible_wrong);
     }
 
     #[test]
