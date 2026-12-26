@@ -13,8 +13,8 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 4 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 47 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 3 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 48 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 2 |
 | [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 190 |
@@ -233,7 +233,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#525](https://github.com/Aristotelesqc/PowerTamer/issues/525) Monitors: wake a protected monitor at the lock screen before Windows turns the displays off · backlog · p2
 
 - [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core · backlog · no priority · 0/21 sub-issues closed
-  - [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command · review · no priority
+  - [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command · in-progress · no priority
   - [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset, release and action commands with a generated reference · in-progress · no priority
   - [#357](https://github.com/Aristotelesqc/PowerTamer/issues/357) CLI: pwrtmr start launches the core, with launch options · in-progress · no priority
   - [#473](https://github.com/Aristotelesqc/PowerTamer/issues/473) ADR 0042: pwrtmr hardware read and signal selection on watch (extends ADR 0035) · in-progress · no priority
@@ -276,7 +276,6 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
-| [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command | review | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | [#563](https://github.com/Aristotelesqc/PowerTamer/pull/563) | enhancement |
 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) Core process | in-progress | p0 | — | — | — |
 | [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14) Tray icon and native menu | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
@@ -294,6 +293,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#226](https://github.com/Aristotelesqc/PowerTamer/issues/226) Implement the exploratory mock profile and the information architecture shell | in-progress | p1 | — | — | — |
 | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) | in-progress | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297) Build Manager: standalone pt-build CLI, \[profile.preview\], and sealed multi-key cache | in-progress | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
+| [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset, release and action commands with a generated reference | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353) Updater: install, swap and rollback | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
@@ -629,13 +629,13 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | --- | --- | --- | --- | --- | --- |
 | [#10](https://github.com/Aristotelesqc/PowerTamer/issues/10) Dependabot and security updates | blocked | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | — |
 | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) Installer packaging, code signing and updates | review | p0 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | [#563](https://github.com/Aristotelesqc/PowerTamer/pull/563) | — |
-| [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command | review | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) Repository and delivery foundation | in-progress | p0 | — | — | — |
 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) Installation, autostart, uninstall and release lifecycle | in-progress | p0 | — | — | — |
 | [#56](https://github.com/Aristotelesqc/PowerTamer/issues/56) User-session autostart and clean uninstall with restoration | in-progress | p0 | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | — | — |
 | [#191](https://github.com/Aristotelesqc/PowerTamer/issues/191) Activate dev before the first public release and decouple development from release numbering | in-progress | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#239](https://github.com/Aristotelesqc/PowerTamer/issues/239) Implement the shared demand-driven collection layer (ADR 0013) | in-progress | p1 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#297](https://github.com/Aristotelesqc/PowerTamer/issues/297) Build Manager: standalone pt-build CLI, \[profile.preview\], and sealed multi-key cache | in-progress | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
+| [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342) CLI slice 1: core.quit in the real core and a quit command | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353) Updater: install, swap and rollback | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#357](https://github.com/Aristotelesqc/PowerTamer/issues/357) CLI: pwrtmr start launches the core, with launch options | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
@@ -742,7 +742,6 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 
 - [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70): status:review but no open pull request names it.
 - [#300](https://github.com/Aristotelesqc/PowerTamer/issues/300): status:backlog but an open pull request names it.
-- [#342](https://github.com/Aristotelesqc/PowerTamer/issues/342): status:review but no open pull request names it.
 - [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408): body names a parent (\#43) but GitHub has no sub-issue link.
 - [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#463](https://github.com/Aristotelesqc/PowerTamer/issues/463): sub-issue of \#459 but its body has no `Parent #459` line.
