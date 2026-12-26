@@ -74,6 +74,7 @@ marks a change that is accepted but not yet in effect.
 | [0044](0044-source-install-through-core.md) Source build installed by the running core | accepted | Partially superseded by 0046 (Consequences, last item only: the two real-PC checks before #300 is written); extended by 0046 (§2 where installed version and commit are read; §4 entry point, probe timing, and outside-install-folder refusal) |
 | [0045](0045-display-requests-at-lock.md) Display requests at lock | accepted; takes effect when #464 ships, its setting with #536 | — |
 | [0046](0046-source-install-gates.md) Source-install entry point and Smart App Control gate timing | accepted | — |
+| [0047](0047-background-source-preparation.md) Opt-in background source preparation, bundled build tool, and durable source candidate | proposed | — |
 
 ## Process and repository
 
@@ -985,4 +986,4 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
 
 Not in force until accepted.
 
-None.
+- **Opt-in background source preparation, bundled build tool, and durable source candidate (ADR 0047, proposed 2026-12-26).** Proposes bundling `tools\pt-build.exe` in eligible developer builds (strictly excluded from `stable`, verified in CI; `pr` inclusion and worker update/uninstall coordination are open owner decisions) plus a Windows-safe, no-working-tree managed internal Git mirror (isolated config, `https`-only, empty hooks, `core.symlinks=false`, `GIT_NO_REPLACE_OBJECTS=1`, pinned canonical remote, fresh merged-`dev` reachability check), keeping `install.ps1 -FromSource` and `install-from-source.cmd` permanently for bootstrap, repair, and on-demand runs. Clean installs default to `manual` (zero background network); `download_only` runs zero candidate code; opt-in background preparation applies only to verified merged `dev` commits while `developer_mode` is on (honest non-sandbox threat model; immediate revocation and renewed consent on trust changes). Only an explicit **Update and restart** action with full bound identity and ADR 0038 §3 both-phase revalidation installs a candidate (zero silent substitution). Adds a durable digest-named source candidate slot separate from ADR 0036 `updates\staged\`, an independent worker holding `build.lock` only (never `update.lock` or `staging.lock`) that survives ordinary quit/relaunch, three resource policies (Balanced proposed default; child-tree priority inheritance; zero implicit `keep-awake`; `Drowsy`/thrashing test), day-one `pwrtmr` CLI parity (ADR 0035 §14) with fail-closed `LocalCache` probing, and `#564` notification independence. Hard prerequisite before writing the worker: ADR 0046 §1's real-PC Explorer and worker-reconnection trial. [ADR 0047](0047-background-source-preparation.md)
