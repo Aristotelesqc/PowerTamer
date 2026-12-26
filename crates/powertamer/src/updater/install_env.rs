@@ -153,8 +153,12 @@ pub(crate) fn registered_folder_of(
     if install_text.is_empty() {
         return None;
     }
+    let install_dir = Path::new(install_text);
+    if !install_dir.is_absolute() {
+        return None;
+    }
     let exe_final = final_path(exe_path.parent()?).ok()?;
-    let install_final = final_path(Path::new(install_text)).ok()?;
+    let install_final = final_path(install_dir).ok()?;
     (normalize_for_compare(&exe_final) == normalize_for_compare(&install_final))
         .then_some(install_final)
 }
@@ -735,6 +739,18 @@ mod tests {
             check_eligibility("dev", &exe, &install.0, &FakeRegistry::default()),
             InstallEligibility::Unavailable("not_installed")
         );
+        // Relative InstallLocation is rejected instead of resolved against the cwd.
+        for relative_path in [".", "PowerTamer", r".\PowerTamer"] {
+            let relative = FakeRegistry {
+                install_location: Some(relative_path.to_owned()),
+                ..FakeRegistry::default()
+            };
+            assert_eq!(registered_folder_of(&exe, &relative), None);
+            assert_eq!(
+                check_eligibility("dev", &exe, &install.0, &relative),
+                InstallEligibility::Unavailable("not_installed")
+            );
+        }
         let unreadable = FakeRegistry {
             read_error: true,
             ..FakeRegistry::default()

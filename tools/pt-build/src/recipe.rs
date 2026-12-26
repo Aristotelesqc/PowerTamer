@@ -268,22 +268,16 @@ fn settings(tools: &Tools, source: &Path, cache: &Path) -> Result<BTreeMap<Strin
     if path.is_file() {
         found.insert("npm/node/etc/npmrc".into(), hash(&path)?);
     }
-    let home = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let profile = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-            Some(PathBuf::from(profile).join(".cargo"))
-        });
+    let home = tools::resolve_cargo_home(
+        std::env::var_os("CARGO_HOME").as_deref(),
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).as_deref(),
+    )?;
     let above = source
         .ancestors()
         .skip(1)
         .enumerate()
         .map(|(level, folder)| (format!("above-{}", level + 1), folder.join(".cargo")));
-    for (place, folder) in home
-        .map(|home| ("home".to_owned(), home))
-        .into_iter()
-        .chain(above)
-    {
+    for (place, folder) in std::iter::once(("home".to_owned(), home)).chain(above) {
         for name in ["config", "config.toml"] {
             let path = folder.join(name);
             if path.is_file() {
@@ -308,14 +302,95 @@ fn hash(path: &Path) -> Result<String> {
         .map_err(|error| failed("read", path, &error))
 }
 
-/// Whether Cargo settings may name other files (`include`). Says yes too often rather than not
-/// enough: any key that starts with it counts.
+/// Whether Cargo settings may name other files (`include`) or use backslash escapes inside a
+/// quoted key, which could spell `include` in TOML. Says yes too often rather than not enough:
+/// any key that starts with `include` or escapes a basic-string key segment counts.
 fn includes_files(settings: &str) -> bool {
     // Cargo skips a byte order mark, which Windows PowerShell writes.
-    settings.trim_start_matches('\u{feff}').lines().any(|line| {
-        line.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '[' | '"' | '\''))
-            .starts_with("include")
-    })
+    settings
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .any(key_includes_or_escapes)
+}
+
+fn key_includes_or_escapes(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return false;
+    }
+    if let Some(after_open) = trimmed.strip_prefix('[') {
+        let (double, mut rest) = match after_open.strip_prefix('[') {
+            Some(rest) => (true, rest),
+            None => (false, after_open),
+        };
+        let mut suspect = false;
+        let mut first = true;
+        loop {
+            rest = rest.trim_start();
+            let Some((segment, has_escape, after_seg)) = parse_key_segment(rest) else {
+                return false;
+            };
+            suspect |= has_escape || (first && segment.starts_with("include"));
+            first = false;
+            rest = after_seg.trim_start();
+            if let Some(after_dot) = rest.strip_prefix('.') {
+                rest = after_dot;
+            } else {
+                break;
+            }
+        }
+        let closing = if double { "]]" } else { "]" };
+        let Some(after_close) = rest.strip_prefix(closing) else {
+            return false;
+        };
+        let after_close = after_close.trim_start();
+        return suspect && (after_close.is_empty() || after_close.starts_with('#'));
+    }
+    let mut rest = trimmed;
+    let mut suspect = false;
+    let mut first = true;
+    loop {
+        rest = rest.trim_start();
+        let Some((segment, has_escape, after_seg)) = parse_key_segment(rest) else {
+            return false;
+        };
+        suspect |= has_escape || (first && segment.starts_with("include"));
+        first = false;
+        rest = after_seg.trim_start();
+        if let Some(after_dot) = rest.strip_prefix('.') {
+            rest = after_dot;
+        } else {
+            return suspect && rest.starts_with('=');
+        }
+    }
+}
+
+/// Parses one TOML key segment (`bare`, `"basic"`, or `'literal'`). Returns the unquoted text,
+/// whether a basic string contained a backslash escape, and the remaining slice.
+fn parse_key_segment(input: &str) -> Option<(&str, bool, &str)> {
+    if let Some(inner) = input.strip_prefix('"') {
+        let mut has_escape = false;
+        let mut chars = inner.char_indices();
+        while let Some((index, ch)) = chars.next() {
+            match ch {
+                '\\' => {
+                    has_escape = true;
+                    let _ = chars.next();
+                }
+                '"' => return Some((&inner[..index], has_escape, &inner[index + 1..])),
+                _ => {}
+            }
+        }
+        None
+    } else if let Some(inner) = input.strip_prefix('\'') {
+        let end = inner.find('\'')?;
+        Some((&inner[..end], false, &inner[end + 1..]))
+    } else {
+        let end = input
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+            .unwrap_or(input.len());
+        (end > 0).then_some((&input[..end], false, &input[end..]))
+    }
 }
 
 #[cfg(windows)]
@@ -455,12 +530,28 @@ pub(crate) mod tests {
             "include = \"other.toml\"",
             "[net]\nretry = 2\n  include=[\"a\"]",
             "\"include\" = \"a\"",
+            "'include' = \"a\"",
             "[[include]]\npath = \"a\"",
             "\u{feff}include = [\"a\"]",
+            r#""\u0069nclude" = "extra.toml""#,
+            r#""\U00000069nclude" = ["extra.toml"]"#,
+            r#"foo."\u0069nclude" = "extra.toml""#,
+            r#"["\u0069nclude"]"#,
+            r#"[["\u0069nclude"]]"#,
+            r#""a\"include" = "extra.toml""#,
+            r#""\u0069nclude" = "extra.toml" # comment"#,
         ] {
             assert!(includes_files(text), "{text}");
         }
-        assert!(!includes_files("[build]\njobs = 4 # include\n"));
+        for valid in [
+            "[build]\njobs = 4 # include\n",
+            "[build]\njobs = 4 # \"\\u0069nclude\" = \"a\"\n",
+            "[target.x86_64-pc-windows-msvc]\nlinker = \"C:\\\\tools\\\\link.exe\"\n",
+            "[build]\nrustflags = [\n  \"-C\",\n  \"link-arg=/LIBPATH:C:\\\\tools\\\\lib\",\n  \"link-arg=-L=C:\\\\tools\",\n]\n",
+            "[target.'cfg(all(windows))']\nrustflags = [\"-C\", \"link-arg=/OPT:REF\"]\n",
+        ] {
+            assert!(!includes_files(valid), "{valid}");
+        }
     }
 
     #[test]

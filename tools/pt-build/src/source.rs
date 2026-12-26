@@ -79,7 +79,12 @@ impl Listing {
     }
 
     fn walk(&self, root: &Path, folder: &str, left: &mut HashMap<&str, ()>) -> Result<()> {
-        let path = root.join(folder);
+        let path = if folder.is_empty() {
+            // Avoid appending a trailing separator, which makes symlink_metadata follow a root junction.
+            root.components().collect()
+        } else {
+            root.join(folder)
+        };
         require_plain(&path)?;
         let entries = fs::read_dir(&path).map_err(|error| failed("read", &path, &error))?;
         let mut empty = true;
@@ -496,6 +501,23 @@ mod tests {
             .unwrap();
         assert!(status.success());
         assert!(listing.verify(&folder).is_err());
+
+        // Restore `src`, then replace the sealed root folder itself with a junction.
+        fs::remove_dir(folder.join("src")).unwrap();
+        fs::rename(&moved, folder.join("src")).unwrap();
+        listing.verify(&folder).unwrap();
+
+        let moved_root = repository.dir.0.join("moved-root");
+        fs::rename(&folder, &moved_root).unwrap();
+        let status = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&folder)
+            .arg(&moved_root)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(listing.verify(&folder).is_err());
+        assert!(listing.verify(&folder.join("")).is_err());
     }
 
     #[cfg(unix)]
