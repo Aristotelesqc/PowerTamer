@@ -22,6 +22,7 @@ pub(crate) mod semver;
 #[cfg(windows)]
 pub(crate) mod service;
 pub(crate) mod sha256;
+pub(crate) mod source_package;
 pub(crate) mod stage;
 #[cfg(windows)]
 pub(crate) mod startup;
