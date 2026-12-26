@@ -72,28 +72,28 @@ static class StandIn
         if (first == "lock" || first == "hidden" || first == "late" || first == "core")
         {
             string data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var held = new FileStream(Path.Combine(data, @"PowerTamer\updates\update.lock"),
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
-            Mutex mutex = first == "hidden" || first == "late" ? new Mutex(false, @"Local\PowerTamer.Core") : null;
-            if (first == "late") Thread.Sleep(8000);
-            if (first == "late" || first == "core")
+            using (var held = new FileStream(Path.Combine(data, @"PowerTamer\updates\update.lock"),
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite))
+            using (Mutex mutex = first == "hidden" || first == "late" ? new Mutex(false, @"Local\PowerTamer.Core") : null)
             {
-                var windowClass = new WindowClass { proc = Proc, name = "PowerTamerCoreWindow" };
-                RegisterClassW(ref windowClass);
-                IntPtr window = CreateWindowExW(0, windowClass.name, "", 0, 0, 0, 0, 0, IntPtr.Zero,
-                    IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-                if (window == IntPtr.Zero) return 1;
-                Message message;
-                while (first == "late" && GetMessageW(out message, IntPtr.Zero, 0, 0) > 0)
+                if (first == "late") Thread.Sleep(8000);
+                if (first == "late" || first == "core")
                 {
-                    DispatchMessageW(ref message);
-                    if (!IsWindow(window)) return 0;
+                    var windowClass = new WindowClass { proc = Proc, name = "PowerTamerCoreWindow" };
+                    RegisterClassW(ref windowClass);
+                    IntPtr window = CreateWindowExW(0, windowClass.name, "", 0, 0, 0, 0, 0, IntPtr.Zero,
+                        IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                    if (window == IntPtr.Zero) return 1;
+                    Message message;
+                    while (first == "late" && GetMessageW(out message, IntPtr.Zero, 0, 0) > 0)
+                    {
+                        DispatchMessageW(ref message);
+                        if (!IsWindow(window)) return 0;
+                    }
                 }
+                // From here, messages are never read, so WM_CLOSE changes nothing.
+                Thread.Sleep(Timeout.Infinite);
             }
-            // From here, messages are never read, so WM_CLOSE changes nothing.
-            Thread.Sleep(Timeout.Infinite);
-            GC.KeepAlive(held);
-            GC.KeepAlive(mutex);
         }
 
         string folder = AppDomain.CurrentDomain.BaseDirectory;
