@@ -422,7 +422,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#547](https://github.com/Aristotelesqc/PowerTamer/issues/547) Flaky Windows test: the core start-up test gives the config lock 500 ms | backlog | — | — | — | bug |
 | [#560](https://github.com/Aristotelesqc/PowerTamer/issues/560) Pre-flight locked-PC automation readiness diagnostic (pwrtmr diagnose locked) | backlog | — | — | — | enhancement |
 | [#564](https://github.com/Aristotelesqc/PowerTamer/issues/564) Configurable notifications across PowerTamer, Windows, the tray and the taskbar | backlog | — | — | — | — |
-| [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | — | — |
+| [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | [#563](https://github.com/Aristotelesqc/PowerTamer/pull/563) | — |
 
 ## Area: monitors
 
@@ -619,7 +619,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#554](https://github.com/Aristotelesqc/PowerTamer/issues/554) PopupMenu: the keyboard focus stays on the button when the menu opens with a click, Enter or Space | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | accessibility, bug |
 | [#559](https://github.com/Aristotelesqc/PowerTamer/issues/559) UI scripts: mitigate Windows local-account lockout risk from fresh-profile Chrome launches | backlog | — | — | — | bug |
 | [#564](https://github.com/Aristotelesqc/PowerTamer/issues/564) Configurable notifications across PowerTamer, Windows, the tray and the taskbar | backlog | — | — | — | — |
-| [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | — | — |
+| [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | [#563](https://github.com/Aristotelesqc/PowerTamer/pull/563) | — |
 
 ## Area: platform
 
@@ -749,3 +749,4 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 - [#465](https://github.com/Aristotelesqc/PowerTamer/issues/465): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#466](https://github.com/Aristotelesqc/PowerTamer/issues/466): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#467](https://github.com/Aristotelesqc/PowerTamer/issues/467): sub-issue of \#459 but its body has no `Parent #459` line.
+- [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565): status:backlog but an open pull request names it.
