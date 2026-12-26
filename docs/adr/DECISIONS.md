@@ -928,16 +928,28 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
 Not in force until accepted.
 
 - **Source-install entry point and Smart App Control gate timing (ADR 0046, proposed 2026-12-26).**
-  Would amend [ADR 0044](0044-source-install-through-core.md) (Consequences pre-implementation gate
-  for #300; §2/§4 unpackaged entry-point mechanics) without changing any accepted rule yet:
-  `install.ps1 -FromSource` probes both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX `LocalCache`
-  virtualization before building and fails closed with no bypass flag; `install-from-source.cmd`
-  serves as the unpackaged Explorer entry point using full `System32` Windows PowerShell 5.1,
-  logging outside `AppData`, and staying open; ADR 0044 §2's single approval stands, reading the
-  installed version/commit from the installed executables rather than the uninstall registry; the
-  unpackaged `install-from-source.cmd` and `pwrtmr start` breakaway trial moves to #300 slice 6
-  acceptance/dogfood; Smart App Control ON / evaluation mode verification moves to before the first
-  official release (with distinct blocked-program errors for `pt-build`, build scripts and built
-  executables, never suggesting disabling Smart App Control); and #300 slices 3–6 may land
-  independently of slice 7 first-install packaging.
+  Would partially supersede [ADR 0044](0044-source-install-through-core.md#consequences)
+  (Consequences, last item only: the two real-PC checks before #300 is written) and extend ADR 0044
+  §2 (where installed version and commit are read) and §4 (entry point, probe timing, and
+  outside-install-folder refusal) without changing any accepted rule yet: `install.ps1 -FromSource`
+  probes both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX `LocalCache` virtualization before building,
+  stops if either root is virtualized or the probe cannot tell (no bypass flag), and refuses
+  administrator rights; `install-from-source.cmd` invokes full `System32` Windows PowerShell 5.1
+  with `-ExecutionPolicy RemoteSigned` for that run only (never `Bypass`; organization policy still
+  wins), never resolves `powershell.exe` from the checkout, logs outside `AppData`, and stays open;
+  a person opens it (packaged-host agents never do; unpackaged-terminal agents may run
+  `install.ps1 -FromSource` with the same checks and relay the person's explicit answer); ADR 0044
+  §2's single approval stands verbatim including re-approval on identity change, reading installed
+  version and commit from installed executables rather than the uninstall registry; a running core
+  outside the install folder is named and refused without ever being closed or ended (re-checked
+  before step 5 and before any forced step; differs deliberately from ordinary NSIS maintenance
+  under [ADR 0035 §5](0035-command-line-client.md#5-quit)); slices 3–4 may start upon acceptance, a
+  harmless real-PC double-click trial must run before slices 5–6 (new ADR if it fails), and the
+  integrated `install-from-source.cmd` with `pwrtmr start` is tried again at slice 6 acceptance;
+  Smart App Control ON verification (not evaluation mode alone, never toggling the owner's setting)
+  moves to before the first official release, tracked under `#57`, with distinct blocked-program
+  errors owned by `install.ps1` (when `pt-build` cannot start) and `pt-build` (propagated by
+  `install.ps1` for build scripts/proc-macros or built executables), never suggesting disabling or
+  weakening Smart App Control; and #300 slices 3–6 may land independently of slice 7 first-install
+  packaging.
   [ADR 0046](0046-source-install-gates.md#decision)
