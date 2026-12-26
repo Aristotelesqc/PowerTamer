@@ -60,13 +60,23 @@ pub(crate) fn checked_cargo_home(value: Option<&OsStr>) -> Result<Option<PathBuf
 pub(crate) fn resolve_cargo_home(
     value: Option<&OsStr>,
     profile: Option<&OsStr>,
-) -> Result<Option<PathBuf>> {
-    match checked_cargo_home(value)? {
-        Some(path) => Ok(Some(path)),
-        None => Ok(profile
-            .filter(|profile| !profile.is_empty())
-            .map(|profile| PathBuf::from(profile).join(".cargo"))),
+) -> Result<PathBuf> {
+    if let Some(path) = checked_cargo_home(value)? {
+        return Ok(path);
     }
+    let profile_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let Some(profile) = profile.filter(|profile| !profile.is_empty()) else {
+        return Err(format!(
+            "{profile_var} is not set or empty; set {profile_var} or CARGO_HOME to an absolute path"
+        ));
+    };
+    let path = PathBuf::from(profile);
+    if !path.is_absolute() {
+        return Err(format!(
+            "{profile_var} must be an absolute path; set {profile_var} or CARGO_HOME to an absolute path"
+        ));
+    }
+    Ok(path.join(".cargo"))
 }
 
 fn normalized_components(path: &Path) -> Vec<String> {
@@ -268,13 +278,28 @@ mod tests {
             assert_eq!(checked_cargo_home(value).unwrap(), None);
             assert_eq!(
                 resolve_cargo_home(value, Some(OsStr::new(profile))).unwrap(),
-                Some(default_home.clone())
+                default_home
             );
         }
-        assert_eq!(
-            resolve_cargo_home(Some(OsStr::new("")), Some(OsStr::new(""))).unwrap(),
-            None
-        );
+
+        // Missing, empty, or relative profile dir is rejected when CARGO_HOME is unset or empty.
+        let profile_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let missing_err = Err(format!(
+            "{profile_var} is not set or empty; set {profile_var} or CARGO_HOME to an absolute path"
+        ));
+        let relative_err = Err(format!(
+            "{profile_var} must be an absolute path; set {profile_var} or CARGO_HOME to an absolute path"
+        ));
+        for value in [None, Some(OsStr::new(""))] {
+            assert_eq!(resolve_cargo_home(value, None), missing_err);
+            assert_eq!(resolve_cargo_home(value, Some(OsStr::new(""))), missing_err);
+            for relative in ["profile", "./profile", "a/b"] {
+                assert_eq!(
+                    resolve_cargo_home(value, Some(OsStr::new(relative))),
+                    relative_err
+                );
+            }
+        }
 
         // Relative non-empty path is rejected.
         for relative in ["cargo", "./cargo", "a/b"] {
@@ -288,7 +313,7 @@ mod tests {
             );
         }
 
-        // Absolute non-empty path is accepted and forwarded.
+        // Absolute non-empty path is accepted and forwarded (even without a profile dir).
         let custom_path = PathBuf::from(custom);
         assert_eq!(
             checked_cargo_home(Some(OsStr::new(custom))).unwrap(),
@@ -296,7 +321,11 @@ mod tests {
         );
         assert_eq!(
             resolve_cargo_home(Some(OsStr::new(custom)), Some(OsStr::new(profile))).unwrap(),
-            Some(custom_path.clone())
+            custom_path
+        );
+        assert_eq!(
+            resolve_cargo_home(Some(OsStr::new(custom)), None).unwrap(),
+            custom_path
         );
 
         let cache = Path::new(if cfg!(windows) { r"C:\Cache" } else { "/cache" });

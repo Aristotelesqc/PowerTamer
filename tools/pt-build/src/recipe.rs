@@ -277,11 +277,7 @@ fn settings(tools: &Tools, source: &Path, cache: &Path) -> Result<BTreeMap<Strin
         .skip(1)
         .enumerate()
         .map(|(level, folder)| (format!("above-{}", level + 1), folder.join(".cargo")));
-    for (place, folder) in home
-        .map(|home| ("home".to_owned(), home))
-        .into_iter()
-        .chain(above)
-    {
+    for (place, folder) in std::iter::once(("home".to_owned(), home)).chain(above) {
         for name in ["config", "config.toml"] {
             let path = folder.join(name);
             if path.is_file() {

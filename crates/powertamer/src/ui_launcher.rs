@@ -117,10 +117,7 @@ enum WindowOwner {
 
 /// Whether `window_is_open` should treat a marked window as an open UI window.
 #[cfg(any(powertamer_mock, test))]
-fn marked_window_counts_as_open(pid: u32, owner: WindowOwner) -> bool {
-    if pid == 0 {
-        return false;
-    }
+fn marked_window_counts_as_open(owner: WindowOwner) -> bool {
     match owner {
         WindowOwner::Matches | WindowOwner::Unverifiable => true,
         WindowOwner::OtherExecutable | WindowOwner::Exited => false,
@@ -179,12 +176,11 @@ unsafe extern "system" fn open_enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
     let mut pid = 0u32;
     // SAFETY: `pid` receives the owning process ID for `hwnd`.
     unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-    let owner = if pid == 0 {
-        WindowOwner::Unverifiable
-    } else {
-        classify_process_owner(pid, state.expected_canonical)
-    };
-    if marked_window_counts_as_open(pid, owner) {
+    if pid == 0 {
+        return 1;
+    }
+    let owner = classify_process_owner(pid, state.expected_canonical);
+    if marked_window_counts_as_open(owner) {
         state.open = true;
         return 0;
     }
@@ -747,18 +743,10 @@ mod tests {
 
     #[test]
     fn marked_window_open_decision_fails_closed_for_unverifiable_owners() {
-        assert!(!marked_window_counts_as_open(0, WindowOwner::Matches));
-        assert!(!marked_window_counts_as_open(0, WindowOwner::Unverifiable));
-        assert!(marked_window_counts_as_open(1234, WindowOwner::Matches));
-        assert!(marked_window_counts_as_open(
-            1234,
-            WindowOwner::Unverifiable
-        ));
-        assert!(!marked_window_counts_as_open(
-            1234,
-            WindowOwner::OtherExecutable
-        ));
-        assert!(!marked_window_counts_as_open(1234, WindowOwner::Exited));
+        assert!(marked_window_counts_as_open(WindowOwner::Matches));
+        assert!(marked_window_counts_as_open(WindowOwner::Unverifiable));
+        assert!(!marked_window_counts_as_open(WindowOwner::OtherExecutable));
+        assert!(!marked_window_counts_as_open(WindowOwner::Exited));
     }
 
     #[test]
