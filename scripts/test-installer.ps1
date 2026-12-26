@@ -414,25 +414,15 @@ if (@(Get-Calls).Count -ne 1) { throw 'The installer asked again.' }
 if ($first.HasExited) { throw 'The refused install stopped the core.' }
 
 Write-Host '12. When pwrtmr is missing or gives no useful answer, the installer closes the window of the core.'
-$foreign = Start-Program $standIn @('foreign')
-try {
-    Start-Sleep -Seconds 2
-    foreach ($answer in '1 status=error reason=os_error', '12 status=timeout reason=timeout',
-        '12 status=timeout stage=connecting', '') {
-        if ($answer) { Set-Answers $answer } else { Remove-Item -LiteralPath (Split-Path $client) -Recurse }
-        Install 0
-        if ($answer) { $null = Get-Calls }
-        if ($foreign.HasExited) { throw 'The installer closed a PowerTamerCoreWindow of another folder.' }
-        Assert-Installed
-        Assert-Restarted $first
-        Assert-Log 'WM_CLOSE'
-        $first = Get-Core
-    }
-} finally {
-    if (-not $foreign.HasExited) {
-        $foreign.Kill()
-        $foreign.WaitForExit()
-    }
+foreach ($answer in '1 status=error reason=os_error', '12 status=timeout reason=timeout',
+    '12 status=timeout stage=connecting', '') {
+    if ($answer) { Set-Answers $answer } else { Remove-Item -LiteralPath (Split-Path $client) -Recurse }
+    Install 0
+    if ($answer) { $null = Get-Calls }
+    Assert-Installed
+    Assert-Restarted $first
+    Assert-Log 'WM_CLOSE'
+    $first = Get-Core
 }
 Stop-Core
 # The same for a core that is starting and gets its window later.
@@ -443,6 +433,19 @@ Set-Answers '1 status=error reason=os_error'
 Install 0
 $null = Get-Calls
 if (-not $late.HasExited -or $late.ExitCode -ne 0) { throw 'The installer did not let the starting core close.' }
+Assert-Installed
+Assert-Restarted $late
+Assert-Log 'WM_CLOSE'
+Stop-Core
+# A core that runs from another folder is still the core of this session (ADR 0035 section 5).
+$otherCore = Join-Path $work 'powertamer.exe'
+Copy-Item -LiteralPath $standIn -Destination $otherCore
+$late = Start-Program $otherCore @('late')
+Start-Sleep -Seconds 2
+Set-Answers '13 status=unsupported reason=peer_check_failed'
+Install 0
+$null = Get-Calls
+if (-not $late.HasExited -or $late.ExitCode -ne 0) { throw 'The installer did not close the core of another folder.' }
 Assert-Installed
 Assert-Restarted $late
 Assert-Log 'WM_CLOSE'

@@ -409,54 +409,27 @@ Function ${UN}PtQuit
   Pop $0
 FunctionEnd
 
-; Takes a window handle from the stack and gives back an open process handle
-; (PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE) when the window belongs to
-; powertamer.exe of this folder in this Windows session, else 0.
+; Takes a window handle from the stack and gives back an open SYNCHRONIZE process handle
+; pinned to the window's PID, or 0 if the window disappeared or its process could not be opened.
 Function ${UN}PtOpenCoreWindow
   Exch $0
   Push $1
   Push $2
   Push $3
   Push $4
-  Push $5
-  Push $6
-  Push $7
   StrCpy $1 0
   ${If} $0 P<> 0
     StrCpy $2 0
     System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r2)'
     ${If} $2 <> 0
-      ; PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE.
-      ; Until this handle is closed, Windows gives the PID in $2 to no other process.
-      System::Call 'kernel32::OpenProcess(i 0x101000, i 0, i r2) p .r3'
+      ; SYNCHRONIZE. Until this handle is closed, Windows gives the PID in $2 to no other process.
+      System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r2) p .r3'
       ${If} $3 P<> 0
-        Push "$INSTDIR\powertamer.exe"
-        Call ${UN}PtFinalPath
-        Pop $4
-        ${If} $4 != ""
-          System::Call 'kernel32::GetCurrentProcessId() i .r7'
-          System::Call 'kernel32::ProcessIdToSessionId(i r7, *i .r5) i .r7'
-          ${If} $7 <> 0
-            System::Call 'kernel32::ProcessIdToSessionId(i r2, *i .r6) i .r7'
-            ${If} $7 <> 0
-            ${AndIf} $6 = $5
-              System::Call 'kernel32::QueryFullProcessImageNameW(p r3, i 0, w .r6, *i ${NSIS_MAX_STRLEN}) i .r7'
-              ${If} $7 <> 0
-                Push $6
-                Call ${UN}PtFinalPath
-                Pop $6
-                ${If} $6 != ""
-                ${AndIf} $6 == $4
-                  StrCpy $5 0
-                  System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r5)'
-                  ${If} $5 = $2
-                    StrCpy $1 $3
-                    StrCpy $3 0
-                  ${EndIf}
-                ${EndIf}
-              ${EndIf}
-            ${EndIf}
-          ${EndIf}
+        StrCpy $4 0
+        System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r4)'
+        ${If} $4 = $2
+          StrCpy $1 $3
+          StrCpy $3 0
         ${EndIf}
         ${If} $3 P<> 0
           System::Call 'kernel32::CloseHandle(p r3)'
@@ -465,9 +438,6 @@ Function ${UN}PtOpenCoreWindow
     ${EndIf}
   ${EndIf}
   StrCpy $0 $1
-  Pop $7
-  Pop $6
-  Pop $5
   Pop $4
   Pop $3
   Pop $2
@@ -476,9 +446,9 @@ Function ${UN}PtOpenCoreWindow
 FunctionEnd
 
 ; Takes a pwrtmr reply line from the stack and gives back 1 when restoration is
-; complete or none_owned and no nonzero unresolved=<n> count is present.
+; complete or none_owned and no nonzero unresolved=<n> or workers_in_flight=<m> count is present.
 ; On exit 4 pwrtmr appends " unresolved=<n> workers_in_flight=<m> ui_exited=<bool>";
-; ui_exited=false alone (with unresolved=0) still counts as restored.
+; ui_exited=false alone (with unresolved=0 and workers_in_flight=0) still counts as restored.
 Function ${UN}PtIsRestored
   Exch $0
   Push $1
@@ -499,16 +469,26 @@ Function ${UN}PtIsRestored
       StrLen $2 $0
       StrCpy $3 0
       ${DoWhile} $3 < $2
-        StrCpy $4 $0 12 $3
-        ${If} $4 == " unresolved="
-          IntOp $3 $3 + 12
+        StrCpy $4 $0 19 $3
+        ${If} $4 == " workers_in_flight="
+          IntOp $3 $3 + 19
           StrCpy $4 $0 2 $3
           ${If} $4 != "0"
           ${AndIf} $4 != "0 "
             StrCpy $1 0
           ${EndIf}
         ${Else}
-          IntOp $3 $3 + 1
+          StrCpy $4 $0 12 $3
+          ${If} $4 == " unresolved="
+            IntOp $3 $3 + 12
+            StrCpy $4 $0 2 $3
+            ${If} $4 != "0"
+            ${AndIf} $4 != "0 "
+              StrCpy $1 0
+            ${EndIf}
+          ${Else}
+            IntOp $3 $3 + 1
+          ${EndIf}
         ${EndIf}
       ${Loop}
     ${EndIf}

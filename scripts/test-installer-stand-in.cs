@@ -5,7 +5,6 @@
 // hidden         the same, with the mutex of a core that has no window yet.
 // late           the same, then gets its window after 8 seconds, and ends when asked to close it.
 // core           the same as lock, with the window of a core that never answers.
-// foreign        creates a PowerTamerCoreWindow without mutex or lock, and exits on WM_CLOSE.
 // anything else  answers as pwrtmr: takes the next line of stand-in.txt beside this program, written
 //                "<exit code> <text>", or "real" to pass the call to the pwrtmr.exe of the folder
 //                above. The arguments are added to stand-in.log. Without the file, no core runs.
@@ -69,21 +68,6 @@ static class StandIn
         {
             Thread.Sleep(seconds * 1000);
             return 7;
-        }
-        if (first == "foreign")
-        {
-            var windowClass = new WindowClass { proc = Proc, name = "PowerTamerCoreWindow" };
-            RegisterClassW(ref windowClass);
-            IntPtr window = CreateWindowExW(0, windowClass.name, "", 0, 0, 0, 0, 0, IntPtr.Zero,
-                IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-            if (window == IntPtr.Zero) return 1;
-            Message message;
-            while (GetMessageW(out message, IntPtr.Zero, 0, 0) > 0)
-            {
-                DispatchMessageW(ref message);
-                if (!IsWindow(window)) return 0;
-            }
-            return 0;
         }
         if (first == "lock" || first == "hidden" || first == "late" || first == "core")
         {
