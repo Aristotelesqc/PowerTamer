@@ -414,15 +414,25 @@ if (@(Get-Calls).Count -ne 1) { throw 'The installer asked again.' }
 if ($first.HasExited) { throw 'The refused install stopped the core.' }
 
 Write-Host '12. When pwrtmr is missing or gives no useful answer, the installer closes the window of the core.'
-foreach ($answer in '1 status=error reason=os_error', '12 status=timeout reason=timeout',
-    '12 status=timeout stage=connecting', '') {
-    if ($answer) { Set-Answers $answer } else { Remove-Item -LiteralPath (Split-Path $client) -Recurse }
-    Install 0
-    if ($answer) { $null = Get-Calls }
-    Assert-Installed
-    Assert-Restarted $first
-    Assert-Log 'WM_CLOSE'
-    $first = Get-Core
+$foreign = Start-Program $standIn @('foreign')
+try {
+    Start-Sleep -Seconds 2
+    foreach ($answer in '1 status=error reason=os_error', '12 status=timeout reason=timeout',
+        '12 status=timeout stage=connecting', '') {
+        if ($answer) { Set-Answers $answer } else { Remove-Item -LiteralPath (Split-Path $client) -Recurse }
+        Install 0
+        if ($answer) { $null = Get-Calls }
+        if ($foreign.HasExited) { throw 'The installer closed a PowerTamerCoreWindow of another folder.' }
+        Assert-Installed
+        Assert-Restarted $first
+        Assert-Log 'WM_CLOSE'
+        $first = Get-Core
+    }
+} finally {
+    if (-not $foreign.HasExited) {
+        $foreign.Kill()
+        $foreign.WaitForExit()
+    }
 }
 Stop-Core
 # The same for a core that is starting and gets its window later.
