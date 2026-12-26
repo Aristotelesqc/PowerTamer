@@ -13,8 +13,8 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Status | Open issues |
 | --- | ---: |
 | [blocked](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ablocked) | 2 |
-| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 3 |
-| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 48 |
+| [review](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Areview) | 2 |
+| [in-progress](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Ain-progress) | 49 |
 | [ready](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready) | 1 |
 | [verified](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Averified) | 2 |
 | [backlog](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Abacklog) | 190 |
@@ -149,9 +149,9 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#379](https://github.com/Aristotelesqc/PowerTamer/issues/379) Diagnostics section in Settings &gt; General (log location, report, recent errors) · backlog · no priority
 
 - [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) Installer packaging, code signing and updates · review · p0 · 4/17 sub-issues closed
-  - [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window · review · no priority
   - [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification · in-progress · no priority
   - [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353) Updater: install, swap and rollback · in-progress · no priority
+  - [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window · in-progress · no priority
   - [#355](https://github.com/Aristotelesqc/PowerTamer/issues/355) Signed update publication in CI · backlog · no priority
   - [#366](https://github.com/Aristotelesqc/PowerTamer/issues/366) Updater setting: replace a waiting update with a newer one · backlog · no priority
   - [#391](https://github.com/Aristotelesqc/PowerTamer/issues/391) Updater setting: check certificate revocation (advanced, off by default) · backlog · no priority
@@ -276,7 +276,6 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | Issue | Status | Priority | Parent | Pull requests | Other labels |
 | --- | --- | --- | --- | --- | --- |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
-| [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) Core process | in-progress | p0 | — | — | — |
 | [#14](https://github.com/Aristotelesqc/PowerTamer/issues/14) Tray icon and native menu | in-progress | p0 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | — |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -297,6 +296,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#343](https://github.com/Aristotelesqc/PowerTamer/issues/343) CLI slice 2: generic get, set, reset, release and action commands with a generated reference | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353) Updater: install, swap and rollback | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
+| [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#357](https://github.com/Aristotelesqc/PowerTamer/issues/357) CLI: pwrtmr start launches the core, with launch options | in-progress | — | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | enhancement |
 | [#449](https://github.com/Aristotelesqc/PowerTamer/issues/449) Installed mock cores take no update.lock and mocks can launch during an install | in-progress | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | bug |
 | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) Monitors: per-instance learning replaces the model quirks table (ADR 0011 migration) | in-progress | — | [#16](https://github.com/Aristotelesqc/PowerTamer/issues/16) | — | — |
@@ -515,7 +515,6 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | --- | --- | --- | --- | --- | --- |
 | [#213](https://github.com/Aristotelesqc/PowerTamer/issues/213) Stop validation feedback from shifting the Tiers custom-limits editor | blocked | p1 | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | bug |
 | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) Optional OpenRGB integration: load lighting profiles with PowerTamer profiles and tiers | review | p3 | — | — | — |
-| [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window | review | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#33](https://github.com/Aristotelesqc/PowerTamer/issues/33) Localization: English source, French translation | in-progress | p0 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) Settings window | in-progress | p1 | — | — | — |
 | [#29](https://github.com/Aristotelesqc/PowerTamer/issues/29) Prototype to verify the stack | in-progress | p1 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
@@ -534,6 +533,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#226](https://github.com/Aristotelesqc/PowerTamer/issues/226) Implement the exploratory mock profile and the information architecture shell | in-progress | p1 | — | — | — |
 | [#127](https://github.com/Aristotelesqc/PowerTamer/issues/127) Fan pages: sensors, controls, curve editor and fan profiles | in-progress | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | — | — |
 | [#323](https://github.com/Aristotelesqc/PowerTamer/issues/323) RenderRail: workbench chrome with independent overlays and a stable viewport | in-progress | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
+| [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window | in-progress | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | enhancement |
 | [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462) Monitors: Windows facts without DDC/CI on the Monitors page (ADR 0031 §2) | in-progress | — | [#459](https://github.com/Aristotelesqc/PowerTamer/issues/459) | — | — |
 | [#511](https://github.com/Aristotelesqc/PowerTamer/issues/511) Navigation leaves too little room for the page with large text | in-progress | — | — | — | bug |
 | [#483](https://github.com/Aristotelesqc/PowerTamer/issues/483) RenderRail: test any interface in pseudo-languages, right-to-left and CJK text | verified | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
@@ -742,7 +742,6 @@ Label and link problems against the issue rules (docs/agents/issues-and-labels.m
 
 - [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57): status:review but no open pull request names it.
 - [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70): status:review but no open pull request names it.
-- [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354): status:review but no open pull request names it.
 - [#408](https://github.com/Aristotelesqc/PowerTamer/issues/408): body names a parent (\#43) but GitHub has no sub-issue link.
 - [#462](https://github.com/Aristotelesqc/PowerTamer/issues/462): sub-issue of \#459 but its body has no `Parent #459` line.
 - [#463](https://github.com/Aristotelesqc/PowerTamer/issues/463): sub-issue of \#459 but its body has no `Parent #459` line.
