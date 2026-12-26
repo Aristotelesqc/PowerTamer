@@ -1,7 +1,8 @@
 # ADR 0046: Source-install entry point and Smart App Control gate timing
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-26
+- Accepted: 2026-12-26
 - Partially supersedes: [ADR 0044](0044-source-install-through-core.md#consequences) (Consequences, last item only: the two real-PC checks before #300 is written)
 - Extends: [ADR 0044](0044-source-install-through-core.md) §2 (where installed version and commit are read) and §4 (entry point, probe timing, and outside-install-folder refusal)
 - Builds on: [ADR 0029](0029-pr-mock-preview-launcher.md), [ADR 0035](0035-command-line-client.md)
@@ -178,9 +179,9 @@ exercised on the reference PC today.
 
 ## Owner decisions
 
-Pending owner review. Accepting this ADR adopts the "Recommended (written above)" column.
+The owner accepted **A / B / A / A** on 2026-12-26, adopting the "Decision (written above)" column.
 
-| # | Question | Recommended (written above) | Other options (not taken) |
+| # | Question | Decision (written above) | Other options (not taken) |
 |---|---|---|---|
 | 1 | Entry points (§1) | **A:** `General -> Updates` primary daily path for installed dev builds + full `pwrtmr` CLI parity + `install-from-source.cmd` / unpackaged terminal kept permanently for bootstrap, repair, on-demand script installs, and human-asked agent runs (with `#565` background prep strictly opt-in under a separate ADR) | **B:** double-click `.cmd` / terminal only. **C:** terminal only |
 | 2 | Trial timing (§1) | **B:** before slices 5–6 and `#565`'s independent worker (covering both Explorer double-click and worker independence/reconnection), while slices 3–4 start upon acceptance | **A:** at the end of slice 6. **C:** before any code |
@@ -210,10 +211,10 @@ Pending owner review. Accepting this ADR adopts the "Recommended (written above)
 
 ## Consequences
 
-- While this ADR is `proposed`, no accepted ADR is modified. **Dated `Partially superseded by` and
-  `Extended by` notes in [ADR 0044](0044-source-install-through-core.md) (Consequences last item,
-  §2, and §4) will be added only upon owner acceptance**, in the acceptance pull request.
-- If accepted:
+- Dated `Partially superseded by` and `Extended by` notes are added in
+  [ADR 0044](0044-source-install-through-core.md) (Consequences last item, §2, and §4) as part of
+  this acceptance.
+- In effect:
   - #300 caller-agnostic slices 3 and 4 may be written immediately without waiting for the real-PC
     trial or a Smart App Control ON PC, so `install.ps1`, `pwrtmr`, and `General -> Updates`
     (`#565`) share the exact same core contract with zero rework;

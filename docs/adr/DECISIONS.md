@@ -19,7 +19,7 @@ across files.
 - "First official release" replaces the older `v0.1.0` point-in-time wording; "v0.1" still names
   a technical baseline ([ADR 0021 §4](0021-dev-before-first-release.md#4-release-anchored-wording-in-earlier-decisions)).
 
-Last aligned with ADR 0044 and ADR 0045 (both accepted 2026-12-24).
+Last aligned with ADR 0044, ADR 0045 (accepted 2026-12-24) and ADR 0046 (accepted 2026-12-26).
 
 ## ADR status and later changes
 
@@ -71,9 +71,9 @@ marks a change that is accepted but not yet in effect.
 | [0041](0041-hybrid-gpu-temperature.md) GPU temperature on hybrid laptops | accepted | — |
 | [0042](0042-pwrtmr-hardware-and-signals.md) `pwrtmr hardware` and signals on `watch` | accepted | — |
 | [0043](0043-any-script-and-lagging-translations.md) Any script and direction, and translations that may lag | accepted | — |
-| [0044](0044-source-install-through-core.md) Source build installed by the running core | accepted | — |
+| [0044](0044-source-install-through-core.md) Source build installed by the running core | accepted | Partially superseded by 0046 (Consequences, last item only: the two real-PC checks before #300 is written); extended by 0046 (§2 where installed version and commit are read; §4 entry point, probe timing, and outside-install-folder refusal) |
 | [0045](0045-display-requests-at-lock.md) Display requests at lock | accepted; takes effect when #464 ships, its setting with #536 | — |
-| [0046](0046-source-install-gates.md) Source-install entry point and Smart App Control gate timing | proposed | — |
+| [0046](0046-source-install-gates.md) Source-install entry point and Smart App Control gate timing | accepted | — |
 
 ## Process and repository
 
@@ -875,9 +875,11 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   [ADR 0044
   §1](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that)
 - One approval covers its build and the replacement, shown after sealing and before any candidate
-  code runs, with the commit, source digest, recipe and installed build; any change before the core
+  code runs, with the commit, source digest, recipe and installed build (read from installed
+  executables, never the uninstall registry; ADR 0046 §1 below); any change before the core
   stops asks again. An agent may pass on the person's answer to that message, never its own
-  judgment, an earlier yes or a standing instruction. The two approvals of a preview stand.
+  judgment, an earlier yes or a standing instruction (agent/policy boundary due to the same-user
+  pipe limit; ADR 0046 §1 below). The two approvals of a preview stand.
   [ADR 0044 §2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names) Over an
   installed core it needs `developer_mode` on (`developer_mode_off` otherwise; not for a first
   install), and it stops, forcing nothing, when the core answers that a `Remote-stream lease` or an
@@ -885,7 +887,9 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   limits, not settings.
   [ADR 0044 §3](0044-source-install-through-core.md#3-developer-mode-a-live-stream-and-an-open-mock)
 - When its clean stop fails, the script follows the installer's ordered stop, after a read-only
-  check that stops nothing and ends the script if it fails (a core that is not running is started
+  check that stops nothing and ends the script if it fails (see also ADR 0046 §1 below for the
+  entry-point hierarchy, fail-closed `LocalCache` probe, and outside-install-folder refusal; a core
+  that is not running is started
   only after that check; if it cannot start or never answers, the script goes on from `WM_CLOSE`
   when a process is there, otherwise straight to the swap): plain quit only after `restoration_not_clean` or a monitor command still
   running after 30 s (any other refusal ends the script); `WM_CLOSE` when the core never answers;
@@ -907,6 +911,60 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   marks). The checks that section never waives still hold. Accepted, not implemented yet (#451). An
   unsigned previous build is not offered. The automatic return after a failed first start always
   applies. [ADR 0044 §5](0044-source-install-through-core.md#5-going-back-from-a-source-build)
+- **Source-install entry point, trial timing, and Smart App Control gate (ADR 0046, accepted
+  2026-12-26).** Partially supersedes [ADR 0044](0044-source-install-through-core.md#consequences)
+  (Consequences, last item only: the two real-PC checks before `#300` is written) and extends ADR
+  0044 §2 (where installed version and commit are read) and §4 (entry point, probe timing, and
+  outside-install-folder refusal). `General -> Updates` (`#565`, invoking a trusted core operation)
+  is the target primary daily path for an existing installed developer build, while
+  `install-from-source.cmd` (Explorer double-click) and unpackaged terminal / `pwrtmr` stay
+  permanently for bootstrap, repair, on-demand script installs, and human-requested agent runs.
+  Clean installs default to `manual` (script path builds and installs on demand by default);
+  background download/compilation (`#565`) is strictly opt-in under a separate ADR amending ADR 0044
+  §§1–2 and ADR 0029 §§2–5 before dependent code lands (until then, ADR 0044 §2's single pre-build
+  approval stays in force). Every source-update option, preparation trigger, status/cancellation
+  control, and explicit installation confirmation exposed in the UI gets day-one `pwrtmr` CLI
+  parity via the shared core contract
+  ([ADR 0035 §14](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature)),
+  preserving human-only approval bound to the exact message (never autonomous approval, never from a
+  packaged MSIX host; honest limit mirroring ADR 0044 §1: this is an agent and policy boundary
+  because the same-user pipe cannot cryptographically distinguish a human's relayed yes from another
+  same-user caller). `install.ps1 -FromSource` and any standalone or source-update `pwrtmr` path
+  probe both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX `LocalCache` virtualization before building or
+  modifying anything, and stop immediately if either root is virtualized or the probe cannot tell
+  (no bypass flag); `install.ps1 -FromSource` refuses administrator rights (ADR 0029 §5).
+  `install-from-source.cmd` invokes full `System32` Windows PowerShell 5.1 with
+  `-ExecutionPolicy RemoteSigned` for that run only (never `Bypass`; organization policy still wins),
+  never resolves `powershell.exe` from the checkout, writes its outcome to a gitignored log outside
+  `AppData`, and stays open. A person opens it; packaged-host agents never do, while
+  unpackaged-terminal agents may run `install.ps1 -FromSource` or `pwrtmr` with the same checks and
+  relay the person's explicit answer. ADR 0044 §2's single approval stands verbatim including
+  re-approval on identity change, reading installed version and commit from installed executables
+  rather than the uninstall registry. A running core outside the install folder is named and refused
+  without ever being closed or ended (re-checked before the swap after a forced stop and before any
+  forced step; differs deliberately from ordinary NSIS maintenance under
+  [ADR 0035 §5](0035-command-line-client.md#5-quit)). `#300` slices 3 (extensible source package
+  verification with display metadata such as commit, date, subject, digests, and `schema_ceilings`)
+  and 4 (`updates.install_source` accepting explicit package path, full `SHA-40` `expected_commit`,
+  full canonical `SHA-256` `expected_source_digest`, `expected_installed_version`, and
+  `expected_installed_commit`, with caller verification of recipe/tool versions and never deleting
+  the caller's external package folder on success, temporary refusal, or permanent refusal — only
+  the core's internal copy under `updates\` follows ADR 0044 §1 until a follow-up ADR amends it for
+  a durable candidate slot) must be caller-agnostic so `install.ps1`, `pwrtmr`, and
+  `General -> Updates` (`#565`) share the exact same core contract with zero rework. Slices 3–4 may
+  start upon acceptance; a harmless real-PC trial covering both (a) Explorer double-click `.cmd`
+  (real `AppData`, build tools, child outliving window) and (b) independent worker survival across
+  PowerTamer quit/relaunch and UI reconnection must run before slices 5–6 and `#565`'s independent
+  build worker (new ADR if either fails), and the integrated `install-from-source.cmd` with
+  `pwrtmr start` is tried again at slice 6 acceptance. Smart App Control ON verification (not
+  evaluation mode alone, never toggling the owner's setting) moves to before the first official
+  release, tracked under `#57`, with distinct blocked-program errors owned by `install.ps1` (when
+  `pt-build` cannot start) and `pt-build` (propagated by `install.ps1` for build
+  scripts/proc-macros or built executables), never suggesting disabling or weakening Smart App
+  Control. Replacement over an existing install (`#300` slices 3–6) may land and be dogfooded
+  independently of slice 7 first-install packaging (ADR 0029 §5 and ADR 0034 §1 stay unchanged for
+  slice 7). All unamended ADR 0044 §§1–5 rules stand.
+  [ADR 0046](0046-source-install-gates.md#decision)
 - **Resident install (ADR 0038):** `updates\staging.lock` serializes updater work across sessions;
   `update.lock` keeps its role, and `powertamer-ui.exe` and installed mocks started from the install
   folder hold it shared (the UI exits without a window when it cannot). An install closes mock
@@ -927,54 +985,4 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
 
 Not in force until accepted.
 
-- **Source-install entry point and Smart App Control gate timing (ADR 0046, proposed 2026-12-26).**
-  Would partially supersede [ADR 0044](0044-source-install-through-core.md#consequences)
-  (Consequences, last item only: the two real-PC checks before #300 is written) and extend ADR 0044
-  §2 (where installed version and commit are read) and §4 (entry point, probe timing, and
-  outside-install-folder refusal) without changing any accepted rule yet: `General -> Updates`
-  (`#565`, invoking a trusted core operation) is the target primary daily path for an existing
-  installed developer build, while `install-from-source.cmd` (Explorer double-click) and unpackaged
-  terminal / `pwrtmr` stay permanently for bootstrap, repair, on-demand script installs, and
-  human-requested agent runs; clean installs default to `manual` (script path builds and installs on
-  demand by default), and background download/compilation (`#565`) is strictly opt-in under a
-  separate ADR amending ADR 0044 §§1–2 and ADR 0029 §§2–5 before dependent code lands (until then,
-  ADR 0044 §2's single pre-build approval stays in force); every source-update option, preparation
-  trigger, status/cancellation control, and explicit installation confirmation exposed in the UI
-  gets day-one `pwrtmr` CLI parity via the shared core contract
-  ([ADR 0035 §14](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature)),
-  preserving human-only approval bound to the exact message (never autonomous approval, never from a
-  packaged MSIX host; honest limit mirroring ADR 0044 §1: this is an agent and policy boundary
-  because the same-user pipe cannot cryptographically distinguish a human's relayed yes from another
-  same-user caller); `install.ps1 -FromSource` and any standalone or source-update `pwrtmr` path
-  probe both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX `LocalCache` virtualization before building,
-  stop if either root is virtualized or the probe cannot tell (no bypass flag), and
-  `install.ps1 -FromSource` refuses administrator rights; `install-from-source.cmd`
-  invokes full `System32` Windows PowerShell 5.1 with `-ExecutionPolicy RemoteSigned` for that run
-  only (never `Bypass`; organization policy still wins), never resolves `powershell.exe` from the
-  checkout, logs outside `AppData`, and stays open; a person opens it (packaged-host agents never
-  do; unpackaged-terminal agents may run `install.ps1 -FromSource` or `pwrtmr` with the same checks
-  and relay the person's explicit answer); ADR 0044 §2's single approval stands verbatim including
-  re-approval on identity change, reading installed version and commit from installed executables
-  rather than the uninstall registry; a running core outside the install folder is named and refused
-  without ever being closed or ended (re-checked before the swap after a forced stop and before any
-  forced step; differs deliberately from ordinary NSIS maintenance under
-  [ADR 0035 §5](0035-command-line-client.md#5-quit)); `#300` slices 3 (extensible source package
-  verification with display metadata such as commit, date, subject, digests, and `schema_ceilings`)
-  and 4 (`updates.install_source` accepting explicit package path, full `SHA-40` `expected_commit`,
-  full canonical `SHA-256` `expected_source_digest`, `expected_installed_version`, and
-  `expected_installed_commit`, with caller verification of recipe/tool versions and never deleting
-  the caller's external package folder on success, temporary refusal, or permanent refusal — only
-  the core's internal copy under `updates\` follows ADR 0044 §1 until a follow-up ADR amends it for
-  a durable candidate slot) must be caller-agnostic so `install.ps1`, `pwrtmr`, and
-  `General -> Updates` (`#565`) share the exact same core contract with zero rework; slices 3–4 may
-  start upon acceptance, a harmless real-PC trial covering both (a) Explorer double-click `.cmd`
-  (real `AppData`, build tools, child outliving window) and (b) independent worker survival across
-  PowerTamer quit/relaunch and UI reconnection must run before slices 5–6 and `#565`'s independent
-  build worker (new ADR if either fails), and the integrated `install-from-source.cmd` with
-  `pwrtmr start` is tried again at slice 6 acceptance; Smart App Control ON verification (not
-  evaluation mode alone, never toggling the owner's setting) moves to before the first official
-  release, tracked under `#57`, with distinct blocked-program errors owned by `install.ps1` (when
-  `pt-build` cannot start) and `pt-build` (propagated by `install.ps1` for build
-  scripts/proc-macros or built executables), never suggesting disabling or weakening Smart App
-  Control; and `#300` slices 3–6 may land independently of slice 7 first-install packaging.
-  [ADR 0046](0046-source-install-gates.md#decision)
+None.

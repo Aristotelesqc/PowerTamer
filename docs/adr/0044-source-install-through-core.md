@@ -126,6 +126,22 @@ versions, and the version and commit of the installed build.
   an earlier yes, or a standing instruction is not an answer.
 - The two approvals of a preview (build, then launch) do not change.
 
+*Extended by [ADR 0046](0046-source-install-gates.md#1-packaged-host-refusal-entry-point-and-trial-timing)
+§1 (2026-12-26): the installed build's version and commit are read from the installed executables,
+never from the Windows uninstall registry. In caller-agnostic `#300` slice 4, `updates.install_source`
+accepts an explicit package path, full `SHA-40` `expected_commit`, full canonical `SHA-256`
+`expected_source_digest`, `expected_installed_version`, and `expected_installed_commit`; the caller
+verifies recipe and tool versions before calling `updates.install_source`, and the core never
+deletes the caller's external package folder (on success, temporary refusal, or permanent refusal;
+only the core's internal copy under `updates\` follows §1 until a separate follow-up ADR amends it
+for a durable candidate slot). Honest limit (mirroring §1): "never autonomous approval" is an agent
+and policy boundary, because the same-user pipe cannot cryptographically distinguish a human's
+relayed yes from another same-user caller. Surviving rules: §2's single pre-build approval bound to
+those exact identity values, re-approval if any bound value changes before the core stops, the core
+refusing a package whose commit or source digest is not the approved one, the human-only agent
+boundary (never autonomous approval, never from a packaged MSIX host), and the two approvals of a
+preview stay in force until a separate follow-up ADR amends §§1–2.*
+
 ### 3. Developer mode, a live stream and an open mock
 
 - **Developer mode.** Over an installed core, the core accepts a source install only while
@@ -218,6 +234,33 @@ that cannot be taken back.
 If the installed program cannot do even this, the way out is the ordinary installer, which has the
 same steps but no `.prev`.
 
+*Extended by [ADR 0046](0046-source-install-gates.md#1-packaged-host-refusal-entry-point-and-trial-timing)
+§1 (2026-12-26): `General -> Updates` (`#565`, invoking a trusted core operation) is the target
+primary daily path for an existing installed developer build, while `install-from-source.cmd`
+(Explorer double-click) and unpackaged terminal / `pwrtmr` stay permanently for bootstrap, repair,
+on-demand script installs, and human-requested agent runs; clean installs default to `manual`, and
+background preparation (`#565`) is strictly opt-in under a separate ADR amending §§1–2 and ADR 0029
+§§2–5. Every source-update option, preparation trigger, status/cancellation control, and explicit
+installation confirmation exposed in the UI carries day-one `pwrtmr` CLI parity via the shared core
+contract ([ADR 0035 §14](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature)),
+preserving §2's human-only bound approval and the honest same-user-pipe limit. At startup, before
+building or modifying anything, `install.ps1 -FromSource` and any standalone or source-update
+`pwrtmr` path probe both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX `LocalCache` redirection and
+stop immediately if either root is virtualized or if the probe cannot tell, with no option or flag
+to skip or bypass it; `install.ps1 -FromSource` also refuses administrator rights (preserving ADR
+0029 §5). `install-from-source.cmd` invokes Windows PowerShell 5.1 by its full `System32` path with
+`-ExecutionPolicy RemoteSigned` for that run only (never `Bypass`; organization policy still wins),
+never resolves `powershell.exe` from the checkout, writes its outcome to a gitignored log file
+outside `AppData`, and stays open; a person opens it (packaged-host agents never do;
+unpackaged-terminal agents may run `install.ps1 -FromSource` or `pwrtmr` after the same checks).
+When the running core does not run from the install folder, the script names that folder, asks the
+person to quit it, and stops without ever closing or ending it, re-checked before the swap after a
+forced stop and before any forced step (differing deliberately from ordinary NSIS maintenance under
+[ADR 0035 §5](0035-command-line-client.md#5-quit)). Surviving rules: §4's read-only pre-check, the
+ordered four-step stop and `install_stop` levels, never acting during a swap or ending a
+supervisor, forced-stop disclosures and kept recovery records, installed-core supervision of the
+swap (never the new build), and the rule that a signed update never uses steps 2 to 4 all stand.*
+
 ### 5. Going back from a source build
 
 "Revert to previous version" stays offered on a source build when the build it replaced was signed
@@ -280,3 +323,20 @@ is not in this list: it completes an accepted decision.
   update left untouched, a supervisor never ended by step 4, and the revert of §5.
 - To check on a real PC before #300 is written: whether an agent's terminal reads and writes the
   real `AppData`, and how Smart App Control treats an unsigned local build.
+
+*Partially superseded by [ADR 0046](0046-source-install-gates.md) (2026-12-26), last bullet only
+(the two real-PC checks before `#300` is written): caller-agnostic `#300` slices 3 and 4 may be
+written immediately upon acceptance. The harmless real-PC trial moves to before slices 5 and 6 (and
+before `#565`'s independent build worker) and covers both (a) the Explorer double-click `.cmd`
+window (real `AppData`, build tools, child outliving the window) and (b) independent worker survival
+across PowerTamer quit/relaunch and UI reconnection; if either fails, another ADR decides the
+start/worker mechanism and dependent slices wait, and the integrated `install-from-source.cmd` with
+`pwrtmr start` is tried again at slice 6 acceptance. Smart App Control ON verification (not
+evaluation mode alone, never toggling the owner's setting) moves to before the first official
+release, tracked under `#57`, with distinct blocked-program errors owned by `install.ps1` (when
+`pt-build` cannot start) and `pt-build` (propagated by `install.ps1` for Cargo build
+scripts/proc-macros or built executables), never suggesting disabling or weakening Smart App Control.
+Replacement over an existing install (slices 3–6) may land and be dogfooded independently of
+first-install packaging (slice 7); the first-install rules of ADR 0029 §5 and ADR 0034 §1 stay
+unchanged for slice 7. All other Consequences items, §§1, 3, and 5, and the unamended rules of §§2
+and 4 stand.*
