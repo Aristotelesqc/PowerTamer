@@ -28,7 +28,6 @@ identifiers recorded):
   folder rather than the install folder.
 - **Uninstall registry lag.** The Windows uninstall registry entry's `DisplayVersion` can lag
   behind the files actually installed.
-
 - **2026-12-26 unpackaged-terminal probe.** On 2026-12-26, one unpackaged agent terminal passed the
   `%APPDATA%` / `%LOCALAPPDATA%` `LocalCache` probe without running a full Explorer double-click or
   worker-independence trial. That single probe does not validate other terminals, Explorer
@@ -81,12 +80,16 @@ exercised on the reference PC today.
   terminal to run or prepare an update — while strictly preserving
   [ADR 0044 §2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names) (the
   agent shows the exact bound approval message and relays the person's explicit yes for that
-  message; never autonomous approval, never from a packaged MSIX host).
+  message; never autonomous approval, never from a packaged MSIX host). *Honest limit (mirroring
+  [ADR 0044 §1](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that)):*
+  "never autonomous approval" is an agent and policy boundary, because the same-user pipe cannot
+  cryptographically distinguish a human's relayed yes from another same-user caller.
 - **Fail-closed virtualization probe.** At startup, before building or modifying anything,
-  `install.ps1 -FromSource` probes both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX
-  package-virtualized `LocalCache` redirection (extending the `AGENTS.md` check to cover both
-  roots). It stops immediately with a clear refusal if either root is virtualized **or if the probe
-  cannot tell**. No option or flag skips or bypasses the probe.
+  `install.ps1 -FromSource` **and any standalone or source-update `pwrtmr` path** probe both
+  `%APPDATA%` and `%LOCALAPPDATA%` for MSIX package-virtualized `LocalCache` redirection (extending
+  the `AGENTS.md` check to cover both roots). They stop immediately with a clear refusal if either
+  root is virtualized **or if the probe cannot tell**. No option or flag skips or bypasses the
+  probe.
 - **Refuse administrator rights.** `install.ps1 -FromSource` refuses to run with administrator
   rights, preserving
   [ADR 0029 §5](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57)
@@ -114,16 +117,22 @@ exercised on the reference PC today.
   answer to that message, never its own judgment, an earlier yes, or a standing instruction.
 - **Running core outside the install folder.** Only one core runs in a session. When the running
   core does not run from the install folder, the script names that folder, asks the person to quit
-  it, and stops without ever closing or ending it (re-checked before step 5 and before any forced
-  step). This refusal differs deliberately from ordinary NSIS maintenance under
-  [ADR 0035 §5](0035-command-line-client.md#5-quit).
+  it, and stops without ever closing or ending it (re-checked before the swap after a forced stop
+  and before any forced step). This refusal differs deliberately from ordinary NSIS maintenance
+  under [ADR 0035 §5](0035-command-line-client.md#5-quit).
 - **Slices 3–7 of #300 (caller-agnostic slices 3 and 4):**
   - Slice 3: core reads and verifies a source package (extensible verification carrying display
     metadata such as commit, date, subject, digests, and `schema_ceilings`; no caller yet).
   - Slice 4: running core installs a verified source package via the existing update path
-    (`updates.install_source` core action accepting explicit package path, `expected_commit`,
-    `expected_source_digest`, and `expected_installed_commit`, without deleting the caller's
-    external package folder on temporary refusal).
+    (`updates.install_source` core action accepting explicit package path, full `SHA-40`
+    `expected_commit`, full canonical `SHA-256` `expected_source_digest`,
+    `expected_installed_version`, and `expected_installed_commit`; the caller verifies recipe and
+    tool versions before calling `updates.install_source`, preserving
+    [ADR 0044 §2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names)'s
+    binding). The core **never deletes the caller's external package folder** (on success,
+    temporary refusal, or permanent refusal); only the core's internal copy under `updates\`
+    follows [ADR 0044 §1](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that)
+    until a separate follow-up ADR amends it for a durable candidate slot.
   - Slices 3 and 4 must be **caller-agnostic** so `install.ps1`, `pwrtmr`, and
     `General -> Updates` (`#565`) share the exact same core contract with zero rework.
   - Slice 5: detached swap after a forced stop (needs a child process to outlive the script's
@@ -226,20 +235,24 @@ Pending owner review. Accepting this ADR adopts the "Recommended (written above)
 - Tests required for #300:
   - caller-agnostic slice 3 package verification preserving display metadata (commit, date,
     subject, digests, `schema_ceilings`) and slice 4 `updates.install_source` accepting explicit
-    package path, `expected_commit`, `expected_source_digest`, and `expected_installed_commit`
-    without deleting the caller's external package folder on temporary refusal;
-  - virtualization probe refusing when `%APPDATA%` or `%LOCALAPPDATA%` is redirected into
-    `LocalCache` or when the probe cannot tell, with no bypass flag;
+    package path, full `SHA-40` `expected_commit`, full canonical `SHA-256`
+    `expected_source_digest`, `expected_installed_version`, and `expected_installed_commit` (with
+    caller verification of recipe/tool versions), never deleting the caller's external package
+    folder on success, temporary refusal, or permanent refusal (only the internal copy under
+    `updates\` follows ADR 0044 §1 until a follow-up ADR amends it);
+  - virtualization probe in `install.ps1 -FromSource` and any standalone or source-update
+    `pwrtmr` path refusing when `%APPDATA%` or `%LOCALAPPDATA%` is redirected into `LocalCache` or
+    when the probe cannot tell, with no bypass flag;
   - administrator-rights refusal;
   - `install-from-source.cmd` invoking the full `System32` Windows PowerShell 5.1 path with
     `-ExecutionPolicy RemoteSigned` (never `Bypass`), never resolving `powershell.exe` from the
     checkout, writing its outcome log outside `AppData`, and staying open;
   - unpackaged-terminal invocation of `install.ps1 -FromSource` and `pwrtmr` running the same
-    checks and honoring human-only bound approval;
+    checks and honoring human-only bound approval (with the honest same-user-pipe limit);
   - approval metadata reading installed version and commit from installed executables rather than
     the uninstall registry, and re-asking if any bound identity value changes before the core stops;
   - a running core outside the install folder named and refused without ever being closed or ended,
-    re-checked before step 5 and before any forced step;
+    re-checked before the swap after a forced stop and before any forced step;
   - distinct blocked-program errors owned by `install.ps1` when `pt-build` cannot start and by
     `pt-build` (propagated by `install.ps1`) when Cargo build scripts/proc-macros or built
     executables are blocked, without suggesting disabling or weakening Smart App Control.

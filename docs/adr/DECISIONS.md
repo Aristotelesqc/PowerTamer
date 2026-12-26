@@ -943,9 +943,12 @@ Not in force until accepted.
   gets day-one `pwrtmr` CLI parity via the shared core contract
   ([ADR 0035 §14](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature)),
   preserving human-only approval bound to the exact message (never autonomous approval, never from a
-  packaged MSIX host); `install.ps1 -FromSource` probes both `%APPDATA%` and `%LOCALAPPDATA%` for
-  MSIX `LocalCache` virtualization before building, stops if either root is virtualized or the
-  probe cannot tell (no bypass flag), and refuses administrator rights; `install-from-source.cmd`
+  packaged MSIX host; honest limit mirroring ADR 0044 §1: this is an agent and policy boundary
+  because the same-user pipe cannot cryptographically distinguish a human's relayed yes from another
+  same-user caller); `install.ps1 -FromSource` and any standalone or source-update `pwrtmr` path
+  probe both `%APPDATA%` and `%LOCALAPPDATA%` for MSIX `LocalCache` virtualization before building,
+  stop if either root is virtualized or the probe cannot tell (no bypass flag), and
+  `install.ps1 -FromSource` refuses administrator rights; `install-from-source.cmd`
   invokes full `System32` Windows PowerShell 5.1 with `-ExecutionPolicy RemoteSigned` for that run
   only (never `Bypass`; organization policy still wins), never resolves `powershell.exe` from the
   checkout, logs outside `AppData`, and stays open; a person opens it (packaged-host agents never
@@ -953,13 +956,16 @@ Not in force until accepted.
   and relay the person's explicit answer); ADR 0044 §2's single approval stands verbatim including
   re-approval on identity change, reading installed version and commit from installed executables
   rather than the uninstall registry; a running core outside the install folder is named and refused
-  without ever being closed or ended (re-checked before step 5 and before any forced step; differs
-  deliberately from ordinary NSIS maintenance under
+  without ever being closed or ended (re-checked before the swap after a forced stop and before any
+  forced step; differs deliberately from ordinary NSIS maintenance under
   [ADR 0035 §5](0035-command-line-client.md#5-quit)); `#300` slices 3 (extensible source package
   verification with display metadata such as commit, date, subject, digests, and `schema_ceilings`)
-  and 4 (`updates.install_source` accepting explicit package path, `expected_commit`,
-  `expected_source_digest`, and `expected_installed_commit`, without deleting the caller's external
-  package folder on temporary refusal) must be caller-agnostic so `install.ps1`, `pwrtmr`, and
+  and 4 (`updates.install_source` accepting explicit package path, full `SHA-40` `expected_commit`,
+  full canonical `SHA-256` `expected_source_digest`, `expected_installed_version`, and
+  `expected_installed_commit`, with caller verification of recipe/tool versions and never deleting
+  the caller's external package folder on success, temporary refusal, or permanent refusal — only
+  the core's internal copy under `updates\` follows ADR 0044 §1 until a follow-up ADR amends it for
+  a durable candidate slot) must be caller-agnostic so `install.ps1`, `pwrtmr`, and
   `General -> Updates` (`#565`) share the exact same core contract with zero rework; slices 3–4 may
   start upon acceptance, a harmless real-PC trial covering both (a) Explorer double-click `.cmd`
   (real `AppData`, build tools, child outliving window) and (b) independent worker survival across
