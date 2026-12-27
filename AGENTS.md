@@ -86,6 +86,34 @@ intent and compare alternatives. Record deliberate departures and owner decision
 Avoid exposing contract fields merely because they exist. Design navigation and cross-module
 tasks early, independently of engineering implementation order.
 
+**When two or more behaviors are good, offer them as a setting.** If different people or
+situations genuinely need different behaviors, do not pick one for everyone: make the most
+conservative one the default (the one that acts least, loses nothing and is easiest to undo) and
+offer the others in the settings. Hesitation between designs is not enough: name the situation
+each option serves, and drop any option that has none.
+
+Put each setting at the simplest level that fits:
+
+- **Normal, then advanced** (fine adjustment): available in the settings, whatever the mode.
+- **Developer:** visible in the app only while developer mode is on
+  ([ADR 0027](docs/adr/0027-developer-mode-gates-channel-switching.md)), like the developer options
+  of Android. These settings help someone who works on PowerTamer or looks for a bug; neither an
+  ordinary nor an advanced user would use them otherwise.
+- **File only:** no control in the app. The most technical settings, changed with `pwrtmr set` or in
+  the configuration file and validated by the core
+  ([ADR 0035 §13](docs/adr/0035-command-line-client.md#13-settings-the-decisions-above-are-defaults)).
+
+ADRs 0032, 0035, 0036 and 0041, and the ADR planned in #380, call the file-only settings
+"advanced". Those stay file only; they do not move to the advanced level above.
+
+Never place in developer mode a setting that an ordinary user may need. When developer mode is
+turned off
+([ADR 0027 §4](docs/adr/0027-developer-mode-gates-channel-switching.md#4-turning-it-off)), its
+settings are hidden and return to their defaults, so none keeps acting unseen.
+
+This never makes a safety, recovery or security mechanism optional, and does not replace an ADR
+or the owner's direction where one is required.
+
 Distinguish four kinds of acceptance in tickets and reviews:
 
 - **UX acceptance** requires the owner's review of the tasks, wording, interactions and state
