@@ -316,6 +316,7 @@ enum LinkExit {
     Drain(Duration, Option<crate::quit::FlushGuard>),
 }
 
+#[cfg(any(powertamer_mock, test))]
 async fn run_slot(
     slot: Slot,
     session: Option<u32>,
