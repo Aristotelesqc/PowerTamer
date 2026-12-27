@@ -644,6 +644,72 @@ fn pr92_quit_restore_with_budget_when_io_lock_stalled_returns_promptly_and_prese
 }
 
 #[test]
+fn issue571_quit_with_a_degraded_journal_never_waits_for_the_disk_past_its_budget() {
+    let log_dir = std::env::temp_dir().join(format!(
+        "powertamer-workers-test-issue571_quit_stalled-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&log_dir);
+    let logger = Arc::new(Logger::open(&log_dir).expect("open test logger"));
+    let fs = Arc::new(BlockingJournalFs::new());
+    let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+    let gate = FakeGate::new();
+    let journal = Arc::new(JournalWriter::open(
+        gate.try_acquire().expect("acquire gate"),
+        PathBuf::from("journal"),
+        Some(1),
+        fs.clone(),
+        clock.clone(),
+        &logger,
+    ));
+    let ddc = Arc::new(FakeDdcBackend::new());
+    ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+    let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+        monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+        ambiguous: Vec::new(),
+    }));
+    let pool = Arc::new(MonitorWorkerPool::with_options(
+        auth_console(1),
+        journal.clone(),
+        ddc.clone(),
+        discovery,
+        clock,
+        logger.clone(),
+        DEFAULT_MAX_CONCURRENT_DDC,
+        QUIRKS_TABLE,
+        0,
+    ));
+    let _ = pool.refresh_discovery_only();
+    opt_in(&pool, MON_A);
+    fs.inner
+        .queue_write_failures(&[false, true, true, true, true]);
+    pool.request_off_managed(OffTrigger::DisplayOff);
+    pool.wait_idle_for_test();
+    assert!(journal.is_degraded());
+
+    fs.arm_stall();
+    let (done, returned) = std::sync::mpsc::channel();
+    let quitting = Arc::clone(&pool);
+    std::thread::spawn(move || {
+        let _ = done.send(quitting.quit_restore_with_budget(100));
+    });
+    let outcome = returned.recv_timeout(Duration::from_secs(3));
+    fs.release_all();
+    let outcome = outcome.expect("Quit waited for the disk past its budget");
+    assert_eq!(outcome.restoration, crate::quit::Restoration::Incomplete);
+    assert_eq!(ddc.write_count(), 1);
+
+    // The user stays (Quit refused) and the disk answers again: Quit then restores in its budget.
+    pool.resume_after_quit_refusal();
+    let outcome = pool.quit_restore_with_budget(5_000);
+    assert_eq!(outcome.restoration, crate::quit::Restoration::Complete);
+    assert_eq!(ddc.current_vcp_0xd6(MON_A), Some(1));
+
+    drop(logger);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
 fn pr92_wait_all_workers_until_ignores_held_state_and_shutdown_does_zero_blocking_logger_io() {
     // 1. Permanently held state mutex during wait_all_workers_until: returns right at deadline.
     let h = make_harness(

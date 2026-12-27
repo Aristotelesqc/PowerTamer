@@ -91,8 +91,8 @@ fn case_3_intent_persistence_failure_blocks_hardware_write() {
 fn case_4_outcome_persistence_failure_blocks_conflicting_writes_and_keeps_intent() {
     let h = make_harness("case4", &[(r"\\.\DISPLAY1", MON_A)], QUIRKS_TABLE);
     opt_in(&h.pool, MON_A);
-    // Fail the 2nd write (intent succeeds, outcome fails).
-    h.fs.queue_write_failures(&[false, true]);
+    // Fail all 4 outcome save attempts (intent succeeds, outcome fails with bounded retries).
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
     h.pool.request_off_managed(OffTrigger::DisplayOff);
     h.pool.wait_idle_for_test();
 
@@ -102,11 +102,14 @@ fn case_4_outcome_persistence_failure_blocks_conflicting_writes_and_keeps_intent
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].phase, EntryPhase::Intent);
 
-    // Conflicting restore write is now blocked!
+    // While saving continues to fail, conflicting restore write is still blocked.
+    h.fs.set_fail_all_writes(true);
     let writes_before = h.ddc.write_count();
     h.pool.request_restore_owned(false);
     h.pool.wait_idle_for_test();
     assert_eq!(h.ddc.write_count(), writes_before);
+    assert!(h.journal.is_degraded());
+    assert!(h.pool.is_slot_degraded(MON_A));
 }
 
 #[test]
@@ -1557,4 +1560,229 @@ fn a_refresh_storm_coalesces_to_one_pending_details_request() {
     let log_dir = h.log_dir.clone();
     drop(h);
     let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn transient_journal_degradation_recovers_and_restores_on_next_return() {
+    let h = make_harness(
+        "transient_degraded_recover",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    // Intent succeeds; all 4 outcome save attempts fail -> degraded.
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+
+    assert!(h.journal.is_degraded());
+    assert!(h.pool.is_slot_degraded(MON_A));
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+    assert_eq!(h.journal.entries().len(), 1);
+    assert_eq!(h.journal.entries()[0].phase, EntryPhase::Intent);
+
+    // Next return re-saves, clears degradation, and restores the monitor.
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+
+    assert!(!h.journal.is_degraded());
+    assert!(!h.pool.is_slot_degraded(MON_A));
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert!(h.journal.entries().is_empty());
+
+    h.logger.flush();
+    let log_contents = std::fs::read_to_string(h.log_dir.join("core.log")).expect("read test log");
+    assert!(log_contents.contains(r#""event":"journal_degraded_reconciled""#));
+
+    let log_dir = h.log_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn persistent_save_failure_sends_zero_restore_writes_on_return() {
+    let h = make_harness(
+        "persistent_save_failure_blocks",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+
+    assert!(h.journal.is_degraded());
+    assert!(h.pool.is_slot_degraded(MON_A));
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+    let writes_before = h.ddc.write_count();
+
+    // Keep saving failing across the return event.
+    h.fs.set_fail_all_writes(true);
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+
+    assert!(h.journal.is_degraded());
+    assert!(h.pool.is_slot_degraded(MON_A));
+    assert_eq!(h.ddc.write_count(), writes_before);
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+
+    let log_dir = h.log_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn unreadable_journal_at_startup_stays_permanently_blocked_on_return() {
+    let fs = FakeJournalFs::new();
+    fs.set_fail_reads(true);
+    let h = make_harness_with_fs(
+        "startup_unreadable_permanent",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+        fs,
+    );
+    assert!(h.journal.is_degraded());
+
+    // Even after filesystem reads recover, permanent startup degradation never clears.
+    h.fs.set_fail_reads(false);
+    h.pool.request_restore_with_followups(false);
+    h.pool.wait_idle_for_test();
+
+    assert!(h.journal.is_degraded());
+    assert!(!h.journal.try_reconcile_degraded(&h.logger));
+    assert_eq!(h.ddc.write_count(), 0);
+
+    let log_dir = h.log_dir.clone();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&log_dir);
+}
+
+#[test]
+fn issue571_return_during_the_outcome_backoff_turns_the_monitor_on() {
+    let h = make_harness(
+        "issue571_return_in_backoff",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.ddc.current_vcp_0xd6(MON_A) != Some(5) {
+        assert!(Instant::now() < deadline, "the Off was never written");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // The outcome is being saved again and again; the journal is not degraded yet.
+    assert!(!h.journal.is_degraded());
+    h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
+
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert!(!h.journal.is_degraded());
+    assert!(!h.pool.is_slot_degraded(MON_A));
+    assert!(h.journal.entries().is_empty());
+}
+
+#[test]
+fn issue571_one_more_refused_save_at_the_return_does_not_leave_the_monitor_dark() {
+    let h = make_harness(
+        "issue571_reconcile_retries",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert!(h.journal.is_degraded());
+
+    h.fs.queue_write_failures(&[true, false]);
+    h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+}
+
+#[test]
+fn issue571_a_late_failure_mark_does_not_outlive_the_repaired_journal() {
+    let h = make_harness(
+        "issue571_late_mark",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+
+    // The coordinator repaired the journal between the worker's failed save and its mark.
+    assert!(!h.journal.is_degraded());
+    crate::workers::worker::mark_slot_degraded(&h.pool.shared, &MonitorWorkerPool::key(MON_A));
+    assert!(!h.pool.is_slot_degraded(MON_A));
+}
+
+/// B is off and recorded; A was just turned off and its outcome is refused for about a second.
+fn off_with_one_outcome_being_retried(name: &str) -> Harness {
+    let h = make_harness(
+        name,
+        &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_B);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(5));
+    opt_in(&h.pool, MON_A);
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // A's own outcome takes the refusals: B's restore must not use them up.
+    while !h.fs.ops().iter().any(|op| op.starts_with("write_fail")) {
+        assert!(Instant::now() < deadline, "the outcome was never refused");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    h
+}
+
+#[test]
+fn issue571_one_refused_outcome_never_leaves_another_monitor_dark_at_the_return() {
+    // The two workers race for the journal, so one run alone proves little.
+    let runs: Vec<_> = (0..8)
+        .map(|run| {
+            std::thread::spawn(move || {
+                let h = off_with_one_outcome_being_retried(&format!("issue571_two_monitors_{run}"));
+                h.pool.request_restore_owned(false);
+                h.pool.wait_idle_for_test();
+                assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+                assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
+            })
+        })
+        .collect();
+    for run in runs {
+        run.join().expect("both monitors on");
+    }
+}
+
+#[test]
+fn issue571_quit_during_the_outcome_backoff_turns_every_monitor_on() {
+    let h = off_with_one_outcome_being_retried("issue571_quit_two_monitors");
+    let outcome = h.pool.quit_restore_with_budget(8_000);
+    assert_eq!(outcome.restoration, crate::quit::Restoration::Complete);
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
+}
+
+#[test]
+fn issue571_one_refused_restore_intent_does_not_leave_the_monitor_dark() {
+    let h = make_harness(
+        "issue571_restore_intent_retries",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    h.fs.queue_write_failures(&[true]);
+    h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
 }

@@ -23,7 +23,58 @@ pub struct MonitorWorkerPool {
     pub(super) shared: Arc<PoolShared>,
 }
 
+impl PoolShared {
+    fn is_quitting(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .quitting
+    }
+
+    /// Saves the records again after a refused save (ADR 0005 §2), then lets the monitors go on.
+    /// Never on the window thread: it waits for the disk.
+    pub(super) fn reconcile_degraded_journal(&self) {
+        if !self.journal.is_degraded() || self.journal.try_reconcile_degraded(&self.logger) {
+            self.clear_degraded_slots();
+        }
+    }
+
+    /// A slot is held back only while the journal is degraded. One whose worker could not start
+    /// is marked again if the next start fails too.
+    fn clear_degraded_slots(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.journal.is_degraded() {
+            for slot in state.slots.values_mut() {
+                slot.degraded = false;
+            }
+            // The console may have come back while the journal could not say what was given up.
+            let lifted = self.lift_console_yield(&mut state);
+            drop(state);
+            self.console_yield_lifted(lifted);
+        }
+    }
+}
+
 impl MonitorWorkerPool {
+    /// Same save on its own thread, waiting for it only until `deadline`. Returns whether the
+    /// journal is healthy again.
+    fn reconcile_degraded_journal_until(&self, deadline: Instant) -> bool {
+        let (done, saved) = std::sync::mpsc::channel();
+        let shared = Arc::clone(&self.shared);
+        let started = std::thread::Builder::new()
+            .name("pt-journal-save".into())
+            .spawn(move || {
+                shared.reconcile_degraded_journal();
+                drop(shared);
+                let _ = done.send(());
+            });
+        started.is_ok()
+            && saved
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .is_ok()
+            && !self.shared.journal.is_degraded()
+    }
+
     /// Registers a callback invoked whenever a DDC restore succeeds or ends `restore_unverified`.
     #[cfg(any(windows, test))]
     pub fn set_on_restore_succeeded(&self, cb: RestoreCallback) {
@@ -393,6 +444,12 @@ impl MonitorWorkerPool {
     fn request_restore(&self, at_lock_screen: bool, followups: bool) {
         self.supersede_unrecorded_offs(at_lock_screen);
         let entries = self.shared.journal.entries();
+        // Quit runs on the window thread and bounds this save itself.
+        if self.shared.is_quitting() {
+            self.shared.clear_degraded_slots();
+        } else {
+            self.shared.reconcile_degraded_journal();
+        }
         let mut seen = HashSet::new();
         for entry in entries {
             let key = Self::key(&entry.resource_id);
@@ -663,8 +720,15 @@ impl MonitorWorkerPool {
                 }
             }
         }
+        let deadline = Instant::now() + Duration::from_millis(wait_ms);
+        let was_degraded = journal.is_degraded();
         self.request_restore_owned(false);
-        let quiesced = self.wait_all_workers_until(Instant::now() + Duration::from_millis(wait_ms));
+        if (was_degraded || journal.is_degraded())
+            && self.reconcile_degraded_journal_until(deadline)
+        {
+            self.request_restore_owned(false);
+        }
+        let quiesced = self.wait_all_workers_until(deadline);
         // A worker may finish just after the deadline. Keep the missed deadline
         // visible even if the journal has already been cleared by that worker.
         let workers_in_flight = self.shared.active_workers.load(Ordering::SeqCst);

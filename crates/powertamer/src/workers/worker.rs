@@ -63,6 +63,8 @@ pub(super) fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
                 );
             }
             WorkerIntent::Restore(intent) => {
+                // The save refused just before this restore may work again by now.
+                shared.reconcile_degraded_journal();
                 let mut saw_present = false;
                 execute_restore_command(
                     shared,
@@ -1441,6 +1443,10 @@ fn execute_restore_command(
             }
         };
 
+        // Another monitor's save may have failed while this one was listed or waited for the bus.
+        if shared.journal.is_degraded() {
+            shared.reconcile_degraded_journal();
+        }
         let recheck_before_intent = {
             let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
             check_restore_preconditions(shared, &state, key, cmd)
@@ -1477,14 +1483,22 @@ fn execute_restore_command(
                 .collect();
             // The console may have been lost since the check above. A record already marked
             // `relinquished` must not authorize a write again (ADR 0005 §1).
-            let saved = shared
-                .journal
-                .persist_intents_if(&intents, &shared.logger, |current| {
-                    !current.iter().any(|entry| {
-                        entry.phase == EntryPhase::Relinquished
-                            && intents.iter().any(|i| i.record_id == entry.record_id)
+            let save = || {
+                shared
+                    .journal
+                    .persist_intents_if(&intents, &shared.logger, |current| {
+                        !current.iter().any(|entry| {
+                            entry.phase == EntryPhase::Relinquished
+                                && intents.iter().any(|i| i.record_id == entry.record_id)
+                        })
                     })
-                });
+            };
+            let mut saved = save();
+            if saved == Err(crate::journal::store::JournalWriteError::Degraded) {
+                // Another monitor's save failed while this one waited its turn.
+                shared.reconcile_degraded_journal();
+                saved = save();
+            }
             if saved != Ok(true) {
                 let reason = if saved.is_err() {
                     "intent_persist_failed"
@@ -2000,13 +2014,25 @@ fn finish_restore_command(
     }
 }
 
-fn mark_slot_degraded(shared: &PoolShared, key: &str) {
+pub(super) fn mark_slot_degraded(shared: &PoolShared, key: &str) {
     let callback = {
         let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        // The coordinator may have saved the records since the failure, and then nothing would
+        // ever clear this mark.
+        if !shared.journal.is_degraded() {
+            return;
+        }
         let Some(slot) = state.slots.get_mut(key) else {
             return;
         };
         slot.degraded = true;
+        if matches!(
+            slot.pending.as_ref().map(|cmd| &cmd.intent),
+            Some(WorkerIntent::Restore(_))
+        ) {
+            // The user came back during the failed save: the worker tries the save again first.
+            return;
+        }
         slot.pending = None;
         slot.followups
             .take()
