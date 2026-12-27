@@ -936,7 +936,13 @@ impl JournalWriter {
                 return Err(JournalWriteError::Degraded);
             }
         }
-        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
+        // A loss of ownership left unsaved would let a restart restore a monitor given up.
+        let save = if keep_unsaved {
+            persist_with_backoff
+        } else {
+            persist_entries
+        };
+        match save(&*self.fs, &self.path, &self.tmp_path, &candidate) {
             Ok(()) => {
                 let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                 state.entries = candidate;

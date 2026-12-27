@@ -507,3 +507,50 @@ fn issue571_ownership_given_up_while_already_degraded_never_authorizes_a_later_w
     assert_eq!(h.ddc.write_count(), writes);
     assert_eq!(h.journal.entries()[0].phase, EntryPhase::Relinquished);
 }
+
+#[test]
+fn issue571_one_refused_save_at_the_console_loss_still_reaches_the_disk() {
+    let h = one_monitor("issue571_yield_retries");
+    lock_off(&h);
+    h.fs.queue_write_failures(&[true]);
+    h.pool.update_auth(LOST);
+    assert!(!h.journal.is_degraded());
+    let saved =
+        h.fs.read_raw(&PathBuf::from("journal").join("session-1.json"))
+            .expect("journal file");
+    let saved = crate::journal::codec::parse_journal(&saved).expect("valid json");
+    assert_eq!(saved.entries[0].phase, EntryPhase::Relinquished);
+}
+
+#[test]
+fn issue571_a_lit_monitor_is_protected_again_after_an_unsaved_console_loss() {
+    let h = make_harness(
+        "issue571_yield_lifted",
+        &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
+        QUIRKS_TABLE,
+    );
+    // B was turned off and on once, so it is known; only A is off when the console is lost.
+    opt_in(&h.pool, MON_B);
+    off_and_restored(&h);
+    h.pool.set_instance_settings(
+        MON_B,
+        MonitorInstanceSettings {
+            opted_in: false,
+            wake_at_lock_screen: true,
+        },
+    );
+    opt_in(&h.pool, MON_A);
+    lock_off(&h);
+    opt_in(&h.pool, MON_B);
+
+    h.fs.set_fail_all_writes(true);
+    h.pool.update_auth(LOST);
+    h.fs.set_fail_all_writes(false);
+    h.pool.update_auth(auth_console(1));
+    h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
+    assert!(!h.journal.is_degraded());
+
+    lock_off(&h);
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(5));
+}

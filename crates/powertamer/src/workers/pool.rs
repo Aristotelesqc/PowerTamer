@@ -47,6 +47,10 @@ impl PoolShared {
             for slot in state.slots.values_mut() {
                 slot.degraded = false;
             }
+            // The console may have come back while the journal could not say what was given up.
+            let lifted = self.lift_console_yield(&mut state);
+            drop(state);
+            self.console_yield_lifted(lifted);
         }
     }
 }
@@ -681,7 +685,9 @@ impl MonitorWorkerPool {
         let deadline = Instant::now() + Duration::from_millis(wait_ms);
         let was_degraded = journal.is_degraded();
         self.request_restore_owned(false);
-        if was_degraded && self.reconcile_degraded_journal_until(deadline) {
+        if (was_degraded || journal.is_degraded())
+            && self.reconcile_degraded_journal_until(deadline)
+        {
             self.request_restore_owned(false);
         }
         let quiesced = self.wait_all_workers_until(deadline);

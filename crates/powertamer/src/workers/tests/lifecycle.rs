@@ -1719,3 +1719,53 @@ fn issue571_a_late_failure_mark_does_not_outlive_the_repaired_journal() {
     crate::workers::worker::mark_slot_degraded(&h.pool.shared, &MonitorWorkerPool::key(MON_A));
     assert!(!h.pool.is_slot_degraded(MON_A));
 }
+
+/// B is off and recorded; A was just turned off and its outcome is refused for about a second.
+fn off_with_one_outcome_being_retried(name: &str) -> Harness {
+    let h = make_harness(
+        name,
+        &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_B);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(5));
+    opt_in(&h.pool, MON_A);
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.ddc.current_vcp_0xd6(MON_A) != Some(5) {
+        assert!(Instant::now() < deadline, "the Off was never written");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    h
+}
+
+#[test]
+fn issue571_one_refused_outcome_never_leaves_another_monitor_dark_at_the_return() {
+    // The two workers race for the journal, so one run alone proves little.
+    let runs: Vec<_> = (0..8)
+        .map(|run| {
+            std::thread::spawn(move || {
+                let h = off_with_one_outcome_being_retried(&format!("issue571_two_monitors_{run}"));
+                h.pool.request_restore_owned(false);
+                h.pool.wait_idle_for_test();
+                assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+                assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
+            })
+        })
+        .collect();
+    for run in runs {
+        run.join().expect("both monitors on");
+    }
+}
+
+#[test]
+fn issue571_quit_during_the_outcome_backoff_turns_every_monitor_on() {
+    let h = off_with_one_outcome_being_retried("issue571_quit_two_monitors");
+    let outcome = h.pool.quit_restore_with_budget(8_000);
+    assert_eq!(outcome.restoration, crate::quit::Restoration::Complete);
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
+}

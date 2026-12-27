@@ -1468,14 +1468,22 @@ fn execute_restore_command(
                 .collect();
             // The console may have been lost since the check above. A record already marked
             // `relinquished` must not authorize a write again (ADR 0005 §1).
-            let saved = shared
-                .journal
-                .persist_intents_if(&intents, &shared.logger, |current| {
-                    !current.iter().any(|entry| {
-                        entry.phase == EntryPhase::Relinquished
-                            && intents.iter().any(|i| i.record_id == entry.record_id)
+            let save = || {
+                shared
+                    .journal
+                    .persist_intents_if(&intents, &shared.logger, |current| {
+                        !current.iter().any(|entry| {
+                            entry.phase == EntryPhase::Relinquished
+                                && intents.iter().any(|i| i.record_id == entry.record_id)
+                        })
                     })
-                });
+            };
+            let mut saved = save();
+            if saved == Err(crate::journal::store::JournalWriteError::Degraded) {
+                // Another monitor's save failed while this one waited its turn.
+                shared.reconcile_degraded_journal();
+                saved = save();
+            }
             if saved != Ok(true) {
                 let reason = if saved.is_err() {
                     "intent_persist_failed"
