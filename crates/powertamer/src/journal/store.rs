@@ -3,7 +3,7 @@
 use crate::clock::Clock;
 use crate::gate::GateLease;
 use crate::journal::codec::{CodecError, parse_journal, serialize_journal};
-use crate::journal::model::{EntryPhase, JournalEntry, JournalFile, resource_hash};
+use crate::journal::model::{EntryPhase, JournalEntry, JournalFile, Operation, resource_hash};
 use crate::log::{FieldValue, Logger};
 use crate::paths::session_journal_path;
 use std::io;
@@ -722,7 +722,13 @@ impl JournalWriter {
         for entry in entries {
             upsert_entry(&mut candidate, entry.clone());
         }
-        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
+        // One refused save must not keep a monitor dark. An Off can simply wait for its next turn.
+        let save = if entries[0].operation == Operation::Restore {
+            persist_with_backoff
+        } else {
+            persist_entries
+        };
+        match save(&*self.fs, &self.path, &self.tmp_path, &candidate) {
             Ok(()) => {
                 let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                 state.entries = candidate;
@@ -1323,7 +1329,7 @@ mod tests {
     use crate::clock::test_support::FakeClock;
     use crate::gate::MutationGate;
     use crate::gate::test_support::FakeGate;
-    use crate::journal::model::{Confidence, EntryPhase, MutationKind, Operation, PolicyLayer};
+    use crate::journal::model::{Confidence, EntryPhase, MutationKind, PolicyLayer};
     use test_support::FakeJournalFs;
 
     fn test_logger(name: &str) -> (Logger, PathBuf) {

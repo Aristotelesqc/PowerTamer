@@ -1735,8 +1735,9 @@ fn off_with_one_outcome_being_retried(name: &str) -> Harness {
     h.fs.queue_write_failures(&[false, true, true, true, true]);
     h.pool.request_off_managed(OffTrigger::DisplayOff);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while h.ddc.current_vcp_0xd6(MON_A) != Some(5) {
-        assert!(Instant::now() < deadline, "the Off was never written");
+    // A's own outcome takes the refusals: B's restore must not use them up.
+    while !h.fs.ops().iter().any(|op| op.starts_with("write_fail")) {
+        assert!(Instant::now() < deadline, "the outcome was never refused");
         std::thread::sleep(Duration::from_millis(1));
     }
     h
@@ -1768,4 +1769,20 @@ fn issue571_quit_during_the_outcome_backoff_turns_every_monitor_on() {
     assert_eq!(outcome.restoration, crate::quit::Restoration::Complete);
     assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
     assert_eq!(h.ddc.current_vcp_0xd6(MON_B), Some(1));
+}
+
+#[test]
+fn issue571_one_refused_restore_intent_does_not_leave_the_monitor_dark() {
+    let h = make_harness(
+        "issue571_restore_intent_retries",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    h.fs.queue_write_failures(&[true]);
+    h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
 }

@@ -1432,6 +1432,10 @@ fn execute_restore_command(
             }
         };
 
+        // Another monitor's save may have failed while this one was listed or waited for the bus.
+        if shared.journal.is_degraded() {
+            shared.reconcile_degraded_journal();
+        }
         let recheck_before_intent = {
             let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
             check_restore_preconditions(shared, &state, key, cmd)
