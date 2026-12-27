@@ -801,7 +801,7 @@ Function ${UN}PtFileHolders
         StrCpy $5 0
         StrCpy $6 0
         StrCpy $3 -1
-        System::Call 'rstrtmgr::RmGetList(i r2, *i r4 .r4, *i r5 .r5, p 0, *i r6 .r6) i .r3'
+        System::Call 'rstrtmgr::RmGetList(i r2, *i .r4, *i r5, p 0, *i .r6) i .r3'
         StrCpy $PtRmDiag "list1=$3/$4"
         ${For} $R5 0 2
           ${If} $3 != "234" ; ERROR_MORE_DATA
@@ -821,8 +821,19 @@ Function ${UN}PtFileHolders
             StrCpy $PtRmDiag "alloc2"
             ${Break}
           ${EndIf}
+          System::Alloc 4
+          Pop $R6
+          ${If} $R6 P= 0
+            System::Free $R1
+            StrCpy $R1 0
+            StrCpy $PtRmDiag "alloc3"
+            ${Break}
+          ${EndIf}
+          System::Call '*$R6(i r5)'
           StrCpy $3 -1
-          System::Call 'rstrtmgr::RmGetList(i r2, *i r4 .r4, *i r5 .r5, p r11, *i r6 .r6) i .r3'
+          System::Call 'rstrtmgr::RmGetList(i r2, *i .r4, p r16, p r11, *i .r6) i .r3'
+          System::Call '*$R6(i .r5)'
+          System::Free $R6
           StrCpy $PtRmDiag "list2=$3/$4/$5"
           ${If} $3 == "0"
             ${Break}
