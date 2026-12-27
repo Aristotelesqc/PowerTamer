@@ -793,3 +793,266 @@ fn quit_restore_fences_off_writes_keeps_journal_until_commit_and_resumes_on_refu
             .is_none()
     );
 }
+
+struct ReadGate {
+    mu: Mutex<(bool, bool)>,
+    cv: Condvar,
+}
+
+impl ReadGate {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            mu: Mutex::new((false, false)),
+            cv: Condvar::new(),
+        })
+    }
+
+    fn hook(self: &Arc<Self>) -> Box<dyn FnOnce() + Send> {
+        let gate = Arc::clone(self);
+        Box::new(move || {
+            let mut g = gate.mu.lock().unwrap_or_else(|p| p.into_inner());
+            g.0 = true;
+            gate.cv.notify_all();
+            while !g.1 {
+                g = gate.cv.wait(g).unwrap_or_else(|p| p.into_inner());
+            }
+        })
+    }
+
+    fn wait_entered(&self) {
+        let mut g = self.mu.lock().unwrap_or_else(|p| p.into_inner());
+        while !g.0 {
+            g = self.cv.wait(g).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    fn release(&self) {
+        let mut g = self.mu.lock().unwrap_or_else(|p| p.into_inner());
+        g.1 = true;
+        self.cv.notify_all();
+    }
+}
+
+#[test]
+fn issue570_display_on_during_off_preparation_keeps_monitor_on_with_no_followups() {
+    let h = make_harness(
+        "issue570_display_on_prep",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+
+    let gate = ReadGate::new();
+    h.ddc.before_next_read(gate.hook());
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    gate.wait_entered();
+    assert!(h.journal.entries().is_empty());
+
+    h.pool.request_restore_with_followups(false);
+    gate.release();
+    h.pool.wait_idle_for_test();
+
+    assert_eq!(h.ddc.write_count(), 0);
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert!(h.journal.entries().is_empty());
+    assert_eq!(h.pool.next_restore_followup_delay(), None);
+}
+
+#[test]
+fn issue570_lock_screen_wake_with_wake_disabled_keeps_off_in_preparation() {
+    let h = make_harness(
+        "issue570_lock_wake_off",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    h.pool.set_instance_settings(
+        MON_A,
+        MonitorInstanceSettings {
+            opted_in: true,
+            wake_at_lock_screen: false,
+        },
+    );
+
+    let gate = ReadGate::new();
+    h.ddc.before_next_read(gate.hook());
+    h.pool.request_off_managed(OffTrigger::LockDeadline);
+    gate.wait_entered();
+    assert!(h.journal.entries().is_empty());
+
+    h.pool.request_restore_with_followups(true);
+    gate.release();
+    h.pool.wait_idle_for_test();
+
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+    assert_eq!(h.journal.entries().len(), 1);
+    let sets: Vec<Option<u32>> = h
+        .ddc
+        .calls()
+        .into_iter()
+        .filter(|c| c.kind == "set")
+        .map(|c| c.value)
+        .collect();
+    assert_eq!(sets, vec![Some(5)]);
+}
+
+#[test]
+fn issue570_quit_during_off_preparation_inside_budget_cancels_off() {
+    use crate::quit::Restoration;
+
+    let h = make_harness(
+        "issue570_quit_prep_inside",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+
+    let gate = ReadGate::new();
+    h.ddc.before_next_read(gate.hook());
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    gate.wait_entered();
+    assert!(h.journal.entries().is_empty());
+
+    let gate_bg = Arc::clone(&gate);
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        gate_bg.release();
+    });
+
+    let outcome = h.pool.quit_restore_with_budget(5_000);
+    releaser.join().expect("join releaser");
+
+    assert_eq!(outcome.restoration, Restoration::NoneOwned);
+    assert_eq!(outcome.workers_in_flight, 0);
+    assert_eq!(outcome.unresolved_records, 0);
+    assert_eq!(h.ddc.write_count(), 0);
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert!(h.journal.entries().is_empty());
+}
+
+#[test]
+fn issue570_quit_during_off_preparation_after_short_budget_cancels_off() {
+    use crate::quit::Restoration;
+
+    let h = make_harness(
+        "issue570_quit_prep_short",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+
+    let gate = ReadGate::new();
+    h.ddc.before_next_read(gate.hook());
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    gate.wait_entered();
+    assert!(h.journal.entries().is_empty());
+
+    let outcome = h.pool.quit_restore_with_budget(100);
+    assert_eq!(outcome.restoration, Restoration::Incomplete);
+    assert_eq!(outcome.workers_in_flight, 1);
+
+    gate.release();
+    h.pool.wait_idle_for_test();
+
+    assert_eq!(h.ddc.write_count(), 0);
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert!(h.journal.entries().is_empty());
+}
+
+#[test]
+fn issue570_refused_quit_does_not_replay_superseded_off() {
+    use crate::quit::Restoration;
+
+    let h = make_harness(
+        "issue570_refused_quit",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+
+    let gate = ReadGate::new();
+    h.ddc.before_next_read(gate.hook());
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    gate.wait_entered();
+
+    let outcome = h.pool.quit_restore_with_budget(100);
+    assert_eq!(outcome.restoration, Restoration::Incomplete);
+    h.pool.resume_after_quit_refusal();
+
+    gate.release();
+    h.pool.wait_idle_for_test();
+
+    assert_eq!(h.ddc.write_count(), 0);
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert!(h.journal.entries().is_empty());
+}
+
+#[test]
+fn issue570_return_and_quit_while_off_in_flight_converge_to_on() {
+    use crate::quit::Restoration;
+
+    // 1. User returns (request_restore_with_followups) while Off is blocked inside set_vcp.
+    let h1 = make_harness(
+        "issue570_return_inflight",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h1.pool, MON_A);
+
+    h1.ddc.block_writes_for(MON_A);
+    h1.pool.request_off_managed(OffTrigger::DisplayOff);
+    h1.ddc.wait_until_write_entered(MON_A);
+    assert!(h1.pool.is_worker_running(MON_A));
+
+    h1.pool.request_restore_with_followups(false);
+    h1.ddc.release_writes_for(MON_A);
+    h1.pool.wait_idle_for_test();
+
+    assert_eq!(h1.ddc.max_concurrent_observed(), 1);
+    assert_eq!(h1.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert!(h1.journal.entries().is_empty());
+    let sets1: Vec<Option<u32>> = h1
+        .ddc
+        .calls()
+        .into_iter()
+        .filter(|c| c.kind == "set")
+        .map(|c| c.value)
+        .collect();
+    assert_eq!(sets1, vec![Some(5), Some(1)]);
+
+    // 2. Quit (quit_restore_with_budget) while Off is blocked inside set_vcp.
+    let h2 = make_harness(
+        "issue570_quit_inflight",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h2.pool, MON_A);
+
+    h2.ddc.block_writes_for(MON_A);
+    h2.pool.request_off_managed(OffTrigger::DisplayOff);
+    h2.ddc.wait_until_write_entered(MON_A);
+    assert!(h2.pool.is_worker_running(MON_A));
+
+    let ddc_bg = Arc::clone(&h2.ddc);
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        ddc_bg.release_writes_for(MON_A);
+    });
+
+    let outcome = h2.pool.quit_restore_with_budget(5_000);
+    releaser.join().expect("join releaser");
+
+    assert_eq!(outcome.restoration, Restoration::Complete);
+    assert_eq!(outcome.workers_in_flight, 0);
+    assert_eq!(outcome.unresolved_records, 0);
+    assert_eq!(h2.ddc.max_concurrent_observed(), 1);
+    assert_eq!(h2.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert!(h2.journal.entries().is_empty());
+    let sets2: Vec<Option<u32>> = h2
+        .ddc
+        .calls()
+        .into_iter()
+        .filter(|c| c.kind == "set")
+        .map(|c| c.value)
+        .collect();
+    assert_eq!(sets2, vec![Some(5), Some(1)]);
+}

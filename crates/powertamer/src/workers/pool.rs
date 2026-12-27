@@ -353,7 +353,33 @@ impl MonitorWorkerPool {
         self.request_restore(at_lock_screen, true);
     }
 
+    fn supersede_unrecorded_offs(&self, at_lock_screen: bool) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        let settings = state.instance_settings.clone();
+        for (key, slot) in &mut state.slots {
+            if !slot.worker_running
+                || !matches!(slot.latest_intent, Some(DesiredIntent::Off { .. }))
+            {
+                continue;
+            }
+            if at_lock_screen
+                && !Self::effective_wake_at_lock_screen(&settings, self.shared.quirks, key)
+            {
+                continue;
+            }
+            slot.generation = slot.generation.saturating_add(1);
+            slot.latest_intent = Some(DesiredIntent::On);
+            if matches!(
+                slot.pending.as_ref().map(|cmd| &cmd.intent),
+                Some(WorkerIntent::Off { .. })
+            ) {
+                slot.pending = None;
+            }
+        }
+    }
+
     fn request_restore(&self, at_lock_screen: bool, followups: bool) {
+        self.supersede_unrecorded_offs(at_lock_screen);
         let entries = self.shared.journal.entries();
         let mut seen = HashSet::new();
         for entry in entries {
