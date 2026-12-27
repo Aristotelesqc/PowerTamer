@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::client::{Client, ClientError, LoadOutcome, Timeouts, valid_capture_name};
+use super::client::{
+    Client, ClientError, LoadOutcome, Timeouts, valid_capture_name, valid_profile_name,
+};
 use super::config::LightingConfig;
 use super::resolve::{Controller, Observed};
 use crate::events::DisplayState;
@@ -324,8 +326,9 @@ fn may_have_sent(err: &ClientError) -> bool {
     )
 }
 
-/// A missing journal owes nothing. One that exists but cannot be read or parsed, or that has
-/// another schema, is an error: the caller treats it as a debt (fail safe).
+/// A missing journal owes nothing. One that exists but cannot be read or parsed, that has
+/// another schema, or that names an invalid owed profile, is an error: the caller treats it as
+/// a debt (fail safe).
 fn load_state(path: &Path) -> Result<OwedState, ()> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -334,7 +337,10 @@ fn load_state(path: &Path) -> Result<OwedState, ()> {
     };
     serde_json::from_str::<OwedState>(&text)
         .ok()
-        .filter(|state| state.schema_version == STATE_SCHEMA)
+        .filter(|state| {
+            state.schema_version == STATE_SCHEMA
+                && state.owed_base.as_deref().is_none_or(valid_profile_name)
+        })
         .ok_or(())
 }
 
@@ -418,6 +424,12 @@ impl<B: Backend> Engine<B> {
         let Ok(json) = serde_json::to_string(&state) else {
             return false;
         };
+        if let Some(parent) = self.state_path.parent()
+            && !parent.as_os_str().is_empty()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return false;
+        }
         write_atomic_replace_file(
             &self.state_path,
             &temp_path_for(&self.state_path),
@@ -692,14 +704,20 @@ impl<B: Backend> Engine<B> {
             }
             Ok(outcome) => {
                 self.controller.record_loaded(target, &self.config);
-                if is_base && self.write_state(None) {
-                    self.pending_restore = None;
+                if is_base {
+                    if self.write_state(None) {
+                        self.pending_restore = None;
+                    } else if owed_before || self.pending_restore.is_some() {
+                        self.log("lighting_load", "journal_clear_failed");
+                    }
                 }
                 let code = outcome_code(&outcome);
                 let active = active_after(&outcome, target);
                 self.log("lighting_load", code);
                 // A base load whose journal could not be cleared still owes the base.
-                let owed = self.controller.restore_owed() || self.pending_restore.is_some();
+                let owed = self.controller.restore_owed()
+                    || self.pending_restore.is_some()
+                    || self.journal_owes();
                 self.update(|status| {
                     status.server = "reachable";
                     status.last_load = Some(code);
@@ -1575,5 +1593,83 @@ mod tests {
         engine.on_display(DisplayState::On);
         assert_eq!(*calls.borrow(), vec!["Nuit", "Jour"]);
         assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn failed_journal_clear_on_base_load_keeps_restore_owed_until_retry_clears_it() {
+        let (mut engine, (calls, _), state, status) = engine("failed-clear-base");
+        let tmp = temp_path_for(&state);
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+
+        engine.on_display(DisplayState::Off);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        assert!(status.borrow().restore_owed);
+
+        // Obstruct atomic replacement by putting a directory at the temp file path.
+        std::fs::create_dir_all(&tmp).unwrap();
+        engine.on_display(DisplayState::On);
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Jour"]);
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        assert!(status.borrow().restore_owed);
+
+        std::fs::remove_dir_all(&tmp).unwrap();
+        engine.retry();
+        assert_eq!(*calls.borrow(), vec!["Nuit", "Jour", "Jour"]);
+        assert_eq!(read_state(&state).owed_base, None);
+        assert!(!status.borrow().restore_owed);
+    }
+
+    #[test]
+    fn base_load_with_no_owed_debt_does_not_invent_debt_when_write_fails() {
+        let (mut engine, _, state, status) = engine("base-no-debt-write-fail");
+        let tmp = temp_path_for(&state);
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // Missing state file: no debt existed before or after the failed write.
+        engine.apply("Jour");
+        assert!(!status.borrow().restore_owed);
+
+        // Explicit cleared state file: still no debt after the failed write.
+        std::fs::write(&state, r#"{"schema_version":1,"owed_base":null}"#).unwrap();
+        engine.apply("Jour");
+        assert!(!status.borrow().restore_owed);
+
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn load_state_rejects_invalid_owed_base() {
+        let (_, _, state, _) = engine("invalid-owed-base");
+        for bad in [
+            r#"{"schema_version":1,"owed_base":""}"#.to_owned(),
+            r#"{"schema_version":1,"owed_base":"bad\nname"}"#.to_owned(),
+            r#"{"schema_version":1,"owed_base":"bad\u0000name"}"#.to_owned(),
+            format!(
+                r#"{{"schema_version":1,"owed_base":"{}"}}"#,
+                "x".repeat(crate::lighting::client::MAX_NAME_BYTES + 1)
+            ),
+        ] {
+            std::fs::write(&state, bad).unwrap();
+            assert_eq!(load_state(&state), Err(()));
+        }
+        std::fs::write(&state, r#"{"schema_version":1,"owed_base":"Jour"}"#).unwrap();
+        assert_eq!(read_state(&state).owed_base.as_deref(), Some("Jour"));
+        std::fs::write(&state, r#"{"schema_version":1,"owed_base":null}"#).unwrap();
+        assert_eq!(read_state(&state).owed_base, None);
+    }
+
+    #[test]
+    fn write_state_creates_missing_parent_directory() {
+        let (mut engine, _, state, _) = engine("write-creates-parent");
+        let base_dir = state.parent().unwrap().join("missing").join("nested");
+        let _ = std::fs::remove_dir_all(state.parent().unwrap().join("missing"));
+        let nested_state = base_dir.join("lighting-state.json");
+        engine.state_path = nested_state.clone();
+        assert!(engine.write_state(Some("Jour")));
+        assert_eq!(read_state(&nested_state).owed_base.as_deref(), Some("Jour"));
+        let _ = std::fs::remove_dir_all(state.parent().unwrap().join("missing"));
     }
 }

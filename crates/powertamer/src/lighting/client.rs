@@ -17,6 +17,8 @@ const PROFILE_MIN_VERSION: u32 = 2;
 /// The active profile query is treated as available from protocol 6 (to verify, ADR 0032).
 const ACTIVE_PROFILE_MIN_VERSION: u32 = 6;
 const MAX_PAYLOAD: u32 = 1 << 20;
+const MAX_VERSION_PAYLOAD: u32 = 4;
+const MAX_ACTIVE_PROFILE_PAYLOAD: u32 = 512;
 const MAX_SKIPPED_PACKETS: usize = 16;
 const MAX_PROFILES: usize = 1024;
 pub const MAX_NAME_BYTES: usize = 255;
@@ -195,7 +197,7 @@ impl Client {
             Packet::ProtocolVersion,
             &CLIENT_PROTOCOL_VERSION.to_le_bytes(),
         )?;
-        let payload = client.expect(Packet::ProtocolVersion)?;
+        let payload = client.expect(Packet::ProtocolVersion, MAX_VERSION_PAYLOAD)?;
         let server: [u8; 4] = payload
             .as_slice()
             .try_into()
@@ -256,7 +258,7 @@ impl Client {
     }
 
     /// Reads packets until one has `id`, skipping a bounded number of unrelated notifications.
-    fn expect(&mut self, packet_kind: Packet) -> Result<Vec<u8>, ClientError> {
+    fn expect(&mut self, packet_kind: Packet, max_payload: u32) -> Result<Vec<u8>, ClientError> {
         let id = packet_kind.id();
         // One deadline for the whole reply: a server that trickles notifications cannot hold
         // the worker for longer than one io timeout.
@@ -269,14 +271,25 @@ impl Client {
             }
             let packet_id = u32::from_le_bytes(header[8..12].try_into().unwrap_or_default());
             let size = u32::from_le_bytes(header[12..16].try_into().unwrap_or_default());
-            if size > MAX_PAYLOAD {
+            if packet_id != id {
+                if size > MAX_PAYLOAD {
+                    return Err(ClientError::Protocol("payload_too_large"));
+                }
+                let mut remaining = size as usize;
+                let mut discard = [0u8; 1024];
+                while remaining > 0 {
+                    let take = remaining.min(discard.len());
+                    self.read_exact_by(&mut discard[..take], deadline)?;
+                    remaining -= take;
+                }
+                continue;
+            }
+            if size > max_payload {
                 return Err(ClientError::Protocol("payload_too_large"));
             }
             let mut payload = vec![0u8; size as usize];
             self.read_exact_by(&mut payload, deadline)?;
-            if packet_id == id {
-                return Ok(payload);
-            }
+            return Ok(payload);
         }
         Err(ClientError::Protocol("reply_not_found"))
     }
@@ -284,7 +297,7 @@ impl Client {
     /// Returns the profile names the server offers.
     pub fn profile_list(&mut self) -> Result<Vec<String>, ClientError> {
         self.send(Packet::GetProfileList, &[])?;
-        parse_profile_list(&self.expect(Packet::GetProfileList)?)
+        parse_profile_list(&self.expect(Packet::GetProfileList, MAX_PAYLOAD)?)
     }
 
     /// Returns the active profile name when the server can say.
@@ -293,12 +306,17 @@ impl Client {
             return Ok(None);
         }
         self.send(Packet::GetActiveProfile, &[])?;
-        let payload = self.expect(Packet::GetActiveProfile)?;
+        let payload = self.expect(Packet::GetActiveProfile, MAX_ACTIVE_PROFILE_PAYLOAD)?;
         let text = payload.split(|byte| *byte == 0).next().unwrap_or_default();
-        Ok(std::str::from_utf8(text)
-            .ok()
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned))
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let name =
+            std::str::from_utf8(text).map_err(|_| ClientError::Protocol("bad_active_profile"))?;
+        if !valid_profile_name(name) {
+            return Err(ClientError::Protocol("bad_active_profile"));
+        }
+        Ok(Some(name.to_owned()))
     }
 
     /// Loads `name` after checking that the server lists it. OpenRGB replies to nothing here.
@@ -633,5 +651,113 @@ mod tests {
         ] {
             assert!(!valid_capture_name(name), "{name:?}");
         }
+    }
+
+    fn write_packet(stream: &mut TcpStream, id: u32, body: &[u8]) {
+        let mut packet = MAGIC.to_vec();
+        packet.extend(0u32.to_le_bytes());
+        packet.extend(id.to_le_bytes());
+        packet.extend((body.len() as u32).to_le_bytes());
+        packet.extend(body);
+        let _ = stream.write_all(&packet);
+    }
+
+    #[test]
+    fn protocol_version_rejects_oversized_payload_before_reading_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                // Header claims 5 bytes (> MAX_VERSION_PAYLOAD = 4) without sending a body.
+                let mut header = MAGIC.to_vec();
+                header.extend(0u32.to_le_bytes());
+                header.extend(Packet::ProtocolVersion.id().to_le_bytes());
+                header.extend(5u32.to_le_bytes());
+                let _ = stream.write_all(&header);
+            }
+        });
+        assert!(matches!(
+            Client::connect(port, Timeouts::default()),
+            Err(ClientError::Protocol("payload_too_large"))
+        ));
+    }
+
+    #[test]
+    fn active_profile_rejects_oversized_and_invalid_replies() {
+        let spawn_active_reply = |body: Vec<u8>, header_only_len: Option<u32>| -> u16 {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    for _ in 0..3 {
+                        let mut header = [0u8; HEADER_LEN];
+                        if stream.read_exact(&mut header).is_err() {
+                            return;
+                        }
+                        let id = u32::from_le_bytes(header[8..12].try_into().unwrap());
+                        let size = u32::from_le_bytes(header[12..16].try_into().unwrap());
+                        let mut req = vec![0u8; size as usize];
+                        if stream.read_exact(&mut req).is_err() {
+                            return;
+                        }
+                        match id {
+                            40 => write_packet(&mut stream, 40, &6u32.to_le_bytes()),
+                            156 => {
+                                if let Some(len) = header_only_len {
+                                    let mut hdr = MAGIC.to_vec();
+                                    hdr.extend(0u32.to_le_bytes());
+                                    hdr.extend(156u32.to_le_bytes());
+                                    hdr.extend(len.to_le_bytes());
+                                    let _ = stream.write_all(&hdr);
+                                } else {
+                                    write_packet(&mut stream, 156, &body);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            });
+            port
+        };
+
+        // Header claims > 512 B: rejected before allocating/reading body.
+        let port = spawn_active_reply(Vec::new(), Some(MAX_ACTIVE_PROFILE_PAYLOAD + 1));
+        let mut client = Client::connect(port, Timeouts::default()).unwrap();
+        assert!(matches!(
+            client.active_profile(),
+            Err(ClientError::Protocol("payload_too_large"))
+        ));
+
+        // Control character in profile name.
+        let port = spawn_active_reply(b"bad\nname\0".to_vec(), None);
+        let mut client = Client::connect(port, Timeouts::default()).unwrap();
+        assert!(matches!(
+            client.active_profile(),
+            Err(ClientError::Protocol("bad_active_profile"))
+        ));
+
+        // Name longer than MAX_NAME_BYTES inside the 512 B packet cap.
+        let mut long_name = vec![b'x'; MAX_NAME_BYTES + 1];
+        long_name.push(0);
+        let port = spawn_active_reply(long_name, None);
+        let mut client = Client::connect(port, Timeouts::default()).unwrap();
+        assert!(matches!(
+            client.active_profile(),
+            Err(ClientError::Protocol("bad_active_profile"))
+        ));
+
+        // Invalid UTF-8 bytes.
+        let port = spawn_active_reply(b"\xff\xfe\0".to_vec(), None);
+        let mut client = Client::connect(port, Timeouts::default()).unwrap();
+        assert!(matches!(
+            client.active_profile(),
+            Err(ClientError::Protocol("bad_active_profile"))
+        ));
+
+        // Empty string stays Ok(None).
+        let port = spawn_active_reply(b"\0".to_vec(), None);
+        let mut client = Client::connect(port, Timeouts::default()).unwrap();
+        assert_eq!(client.active_profile().unwrap(), None);
     }
 }
