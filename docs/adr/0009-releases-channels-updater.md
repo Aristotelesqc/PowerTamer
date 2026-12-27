@@ -130,6 +130,14 @@ signed update, automatic or confirmed, keeps every §3 rule: it never accepts an
 never sends `WM_CLOSE` and never terminates the core. Automatic checks and installs stay off on
 `local`.*
 
+*Amended by [ADR 0047](0047-background-source-preparation.md#1-bundled-pt-buildexe-and-windows-safe-managed-internal-git-mirror) §1
+(2026-12-27): in §3, `tools\pt-build.exe`, present in `local` and `dev` builds only, runs from the
+install folder without taking `update.lock`. Instead, an active build is cancelled and its process
+tree has ended before a signed update, a source update, a manual install or an uninstall replaces or
+removes any file, and no build starts again before the end. If the tree has not ended after 5 s, the
+core refuses the update and changes no file. Every other §3 rule, including the exclusive lock and
+the hard safety gates, stands.*
+
 ## Decision
 
 ### 1. Versioning and build identity

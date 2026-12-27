@@ -58,6 +58,12 @@ folder of files built by `pt-build`, whose own manifest lists the files in place
 deletes it after any result. The install folder, its checks, `.prev`, `DisplayVersion` and the ZIP
 of a signed update do not change.*
 
+*Amended by [ADR 0047](0047-background-source-preparation.md#1-bundled-pt-buildexe-and-windows-safe-managed-internal-git-mirror) §1
+(2026-12-27): §2's `files[]` may also name `tools\pt-build.exe`, on `local` and `dev` builds only,
+with the same path, size and `SHA-256` checks as `cli\pwrtmr.exe`. `pr` and `stable` builds never
+carry it, and CI checks it. An active build is ended before an update, a manual install or an
+uninstall replaces or removes any file. Every other rule stands.*
+
 ## Decision
 
 ### 1. The install folder is the one the installer recorded

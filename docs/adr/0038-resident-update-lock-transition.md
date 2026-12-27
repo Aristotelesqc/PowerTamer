@@ -15,6 +15,13 @@ repeats the checks and starts the supervisor in the place of the core. In §5, t
 `WM_CLOSE` and termination belongs to that script, never to the updater. The two-lock separation, the
 supervisor's ACK and recovery, and every rule for a signed update stand.*
 
+*Amended by [ADR 0047](0047-background-source-preparation.md#1-bundled-pt-buildexe-and-windows-safe-managed-internal-git-mirror) §1
+(2026-12-27): in §1, `tools\pt-build.exe` runs from the install folder without holding
+`update.lock`. In §§3 and 5, before an update replaces any file, the core also ends an active source
+build, and refuses the update if its process tree has not ended after 5 s. The updater still never
+sends `WM_CLOSE` to or terminates the core or `powertamer-ui.exe`. The two-lock separation, the
+supervisor's ACK and recovery, and every other rule stand.*
+
 ## Context
 
 On Windows, `updates\update.lock` uses `CreateFileW` share modes (`dwShareMode = 0` for exclusive vs `FILE_SHARE_READ | FILE_SHARE_WRITE` for shared) so an exclusive lease can be inherited gap-free across `CreateProcessW` into the known-good supervisor ([ADR 0009 §3](0009-releases-channels-updater.md#3-signed-native-auto-updater)). Neither `CreateFileW` nor `LockFileEx` supports atomic in-place promotion of an open handle from shared to exclusive.

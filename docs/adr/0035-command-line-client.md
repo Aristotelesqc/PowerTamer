@@ -66,6 +66,17 @@ or an open installed mock when the core answers, and never ends a running superv
 (§13) applies to it as to the installer. The updater itself still never uses `WM_CLOSE` or
 termination.*
 
+*Amended by [ADR 0047](0047-background-source-preparation.md#1-bundled-pt-buildexe-and-windows-safe-managed-internal-git-mirror) §1
+(2026-12-27): in §§5 and 11, for a manual install or an uninstall, the installer hook also ends an
+active source build, core running or not. After it has stopped the core, it asks the build to stop
+and waits up to 5 s. Under `escalate` it then terminates what remains; under the other
+`install_stop` values it aborts with code 2 before it changes any file. The hook's checks, the order
+of its steps for the core, and its restart rule stand.*
+
+*Extended by [ADR 0047](0047-background-source-preparation.md#5-day-one-pwrtmr-cli-parity-host-safety-and-564-independence) §5
+(2026-12-27): §14's parity covers every source-preparation setting, trigger, status, cancellation,
+**Discard** and **Update and restart**, from the first day.*
+
 ## Context
 
 The owner wants a complete, documented command line that can replace most actions of the
