@@ -29,8 +29,9 @@ use serde::Deserialize;
 
 use super::check::MANIFEST_MAX_BYTES;
 use super::install_env::path_is_inside;
-use super::manifest::{CLI_PATH, SchemaCeilings, UpdateError, valid_sha256};
+use super::manifest::{CLI_PATH, SchemaCeilings, UpdateError, valid_sha256, valid_timestamp};
 use super::schemas::DiskSchemas;
+use super::semver::SemVer;
 use super::sha256::{self, Sha256};
 use super::stage::is_symlink_or_reparse;
 use super::tx::join_rel;
@@ -41,6 +42,12 @@ pub(crate) const SOURCE_PACKAGE_SCHEMA_VERSION: u32 = 1;
 pub(crate) const SOURCE_PACKAGE_CHANNEL: &str = "local";
 /// Only architecture accepted for a source package.
 pub(crate) const SOURCE_PACKAGE_ARCH: &str = "x64";
+/// Oldest source-install path version whose build can read the transaction of its own install.
+/// `pt-build` writes 0 until #300 slice 5 completes the path, so every package is refused until
+/// then.
+pub(crate) const MIN_SOURCE_INSTALL: u32 = 1;
+/// Maximum character length allowed for human-facing `commit_subject` display metadata.
+const MAX_COMMIT_SUBJECT_CHARS: usize = 200;
 /// Exact allowlist of payload files (ADR 0034 §2, ADR 0035 §11, `tools/pt-build/src/package.rs`).
 pub(crate) const ALLOWED_FILES: [&str; 3] = ["powertamer.exe", "powertamer-ui.exe", CLI_PATH];
 /// Expected `recipe.target` when present in `manifest.json`.
@@ -148,6 +155,8 @@ pub(crate) enum SourcePackageError {
     UnsupportedChannel(String),
     /// `arch` is not `"x64"`.
     UnsupportedArch(String),
+    /// The packaged build does not know the source-install path, so its first start would fail.
+    UnsupportedSourceInstall(u32),
     /// A commit SHA-40 or SHA-256 digest (manifest or expected identity) is malformed.
     InvalidIdentityFormat { field: &'static str },
     /// Package `commit` or `source_digest` does not match [`ExpectedSourceIdentity`].
@@ -193,6 +202,7 @@ impl SourcePackageError {
             | Self::UnsupportedSchemaVersion(_)
             | Self::UnsupportedChannel(_)
             | Self::UnsupportedArch(_)
+            | Self::UnsupportedSourceInstall(_)
             | Self::InvalidIdentityFormat { .. }
             | Self::IdentityMismatch { .. }
             | Self::InvalidLayout(_)
@@ -227,6 +237,12 @@ impl fmt::Display for SourcePackageError {
             }
             Self::UnsupportedArch(arch) => {
                 write!(f, "unsupported source package arch: {arch}")
+            }
+            Self::UnsupportedSourceInstall(version) => {
+                write!(
+                    f,
+                    "unsupported source package source_install version: {version}"
+                )
             }
             Self::InvalidIdentityFormat { field } => {
                 write!(f, "invalid hexadecimal identity format for {field}")
@@ -543,9 +559,14 @@ fn validate_manifest(
     if raw.arch != SOURCE_PACKAGE_ARCH {
         return Err(SourcePackageError::UnsupportedArch(raw.arch));
     }
-    if raw.version.trim().is_empty() || raw.version.contains('\0') {
+    if raw.source_install < MIN_SOURCE_INSTALL {
+        return Err(SourcePackageError::UnsupportedSourceInstall(
+            raw.source_install,
+        ));
+    }
+    if SemVer::parse(&raw.version).is_none() {
         return Err(SourcePackageError::ManifestMalformed(
-            "version must be a non-empty string".to_owned(),
+            "version is not a semantic version".to_owned(),
         ));
     }
     if !valid_sha40(&raw.commit) {
@@ -618,6 +639,17 @@ fn validate_manifest(
             "missing required manifest file entries: {}",
             missing.join(", ")
         )));
+    }
+
+    if let Some(date) = raw.commit_date.as_deref()
+        && !valid_timestamp(date)
+    {
+        return Err(SourcePackageError::ManifestMalformed(
+            "commit_date must be strict UTC YYYY-MM-DDTHH:MM:SSZ".to_owned(),
+        ));
+    }
+    if let Some(subject) = raw.commit_subject.as_deref() {
+        validate_commit_subject(subject)?;
     }
 
     let commit_date = raw
@@ -1042,6 +1074,27 @@ pub(crate) fn valid_sha40(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+fn validate_commit_subject(subject: &str) -> Result<(), SourcePackageError> {
+    if subject.chars().count() > MAX_COMMIT_SUBJECT_CHARS {
+        return Err(SourcePackageError::ManifestMalformed(format!(
+            "commit_subject exceeds {MAX_COMMIT_SUBJECT_CHARS} characters"
+        )));
+    }
+    if subject.chars().any(|c| {
+        c.is_control()
+            || matches!(
+                c,
+                '\u{061C}' | '\u{200E}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+            )
+    }) {
+        return Err(SourcePackageError::ManifestMalformed(
+            "commit_subject must not contain control or direction formatting characters"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Formats a Unix timestamp in seconds as strict UTC `YYYY-MM-DDTHH:MM:SSZ`.
 /// Returns `None` outside years `0000..=9999`.
 fn format_utc_epoch(epoch: i64) -> Option<String> {
@@ -1208,7 +1261,7 @@ mod tests {
                 "config": 1,
                 "journal": 1
             },
-            "source_install": 0,
+            "source_install": 1,
             "files": [
                 {
                     "path": "powertamer.exe",
@@ -1316,7 +1369,7 @@ mod tests {
                 journal: 1
             }
         );
-        assert_eq!(inspected.source_install, 0);
+        assert_eq!(inspected.source_install, 1);
         assert_eq!(inspected.files.len(), 3);
         assert_eq!(snapshot_tree(&pkg), before);
 
@@ -1870,6 +1923,74 @@ mod tests {
         assert_eq!(
             strip_trailing_separators(Path::new(r"\\?\C:\a\b\")),
             Path::new(r"\\?\C:\a\b")
+        );
+    }
+
+    #[test]
+    fn rejects_a_package_whose_build_does_not_know_the_source_install_path() {
+        let temp = TempDir::new("path-version");
+        let mut manifest = sample_manifest_value();
+        manifest["source_install"] = serde_json::json!(0);
+        let (package, _) = write_valid_package(&temp.0, &manifest);
+        assert_eq!(
+            verify_source_package(&package, &expected_identity()).unwrap_err(),
+            SourcePackageError::UnsupportedSourceInstall(0)
+        );
+        assert!(package.is_dir());
+    }
+
+    #[test]
+    fn validates_semver_and_human_facing_display_metadata() {
+        let temp = TempDir::new("display-meta");
+
+        let mut bad_version = sample_manifest_value();
+        bad_version["version"] = serde_json::json!("not-a-semver");
+        let (package, _) = write_valid_package(&temp.0.join("v"), &bad_version);
+        assert!(matches!(
+            verify_source_package(&package, &expected_identity()),
+            Err(SourcePackageError::ManifestMalformed(_))
+        ));
+
+        let mut bad_date = sample_manifest_value();
+        bad_date["commit_date"] = serde_json::json!("2026-12-26 16:00:00");
+        let (package, _) = write_valid_package(&temp.0.join("d"), &bad_date);
+        assert!(matches!(
+            verify_source_package(&package, &expected_identity()),
+            Err(SourcePackageError::ManifestMalformed(_))
+        ));
+
+        for (label, subject) in [
+            ("ctl", "fix\nspoof".to_owned()),
+            ("bidi", "fix\u{202E}exe".to_owned()),
+            ("long", "a".repeat(MAX_COMMIT_SUBJECT_CHARS + 1)),
+        ] {
+            let mut bad_subject = sample_manifest_value();
+            bad_subject["commit_subject"] = serde_json::json!(subject);
+            let (package, _) = write_valid_package(&temp.0.join(label), &bad_subject);
+            assert!(
+                matches!(
+                    verify_source_package(&package, &expected_identity()),
+                    Err(SourcePackageError::ManifestMalformed(_))
+                ),
+                "expected refusal for {label}"
+            );
+        }
+
+        let mut ok_meta = sample_manifest_value();
+        ok_meta["commit_date"] = serde_json::json!("2026-12-26T16:00:00Z");
+        ok_meta["commit_subject"] = serde_json::json!("é".repeat(MAX_COMMIT_SUBJECT_CHARS));
+        let (package, _) = write_valid_package(&temp.0.join("ok"), &ok_meta);
+        let verified = verify_source_package(&package, &expected_identity()).unwrap();
+        assert_eq!(
+            verified.commit_date.as_deref(),
+            Some("2026-12-26T16:00:00Z")
+        );
+        assert_eq!(
+            verified
+                .commit_subject
+                .as_deref()
+                .map(|s| s.chars().count()),
+            Some(MAX_COMMIT_SUBJECT_CHARS)
         );
     }
 }
