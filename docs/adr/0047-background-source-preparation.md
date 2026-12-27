@@ -232,8 +232,9 @@ preparation code lands.
     `other_session_active`, unclean drain, or user cancellation before Phase 2);
   - **preserves the last valid candidate** if a newer background build fails, is cancelled, or fails
     verification;
-  - is cleared only by an explicit **Discard** action, by its own successful install, or by a newer
-    valid candidate that takes its place. A signed update does not clear it.
+  - is cleared only by an explicit **Discard** action, by its own successful install, by a newer
+    valid candidate that takes its place, or by the core when a later verification finds the
+    candidate itself invalid (never for a temporary refusal). A signed update does not clear it.
 - **One owner for the slot.** The builder writes a candidate elsewhere, moves it in complete by
   renaming its folder, and records it in the preparation state. It never moves the pointer and never
   deletes a candidate. Only the core verifies a candidate and moves or clears the pointer, and only
