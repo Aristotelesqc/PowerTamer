@@ -2,9 +2,9 @@ use super::pool::{notify_worker_exited, try_start_slot_worker};
 use super::worker::{check_restore_preconditions, has_active_display_path};
 use super::{
     DesiredIntent, FollowupAuthorization, MonitorSlot, MonitorWorkerPool, PoolShared, PoolState,
-    RESTORE_FOLLOWUP_DELAYS_MS, RestoreCallback, RestoreFollowup, RestoreIntent,
-    SNAPSHOT_OUTPUTS_MAX_BYTES, SNAPSHOT_RECORD_ID_MAX_BYTES, TERMINAL_CHECK_GRACE_MS,
-    TerminalCheck, WorkerCommand, WorkerIntent,
+    RECONCILE_DDC_PERMIT_BUDGET_MS, RESTORE_FOLLOWUP_DELAYS_MS, RestoreCallback, RestoreFollowup,
+    RestoreIntent, SNAPSHOT_OUTPUTS_MAX_BYTES, SNAPSHOT_RECORD_ID_MAX_BYTES,
+    TERMINAL_CHECK_GRACE_MS, TerminalCheck, WorkerCommand, WorkerIntent,
 };
 use crate::events::DisplayState;
 use crate::journal::model::{Confidence, EntryPhase, JournalEntry, Operation, resource_hash};
@@ -468,7 +468,7 @@ impl MonitorWorkerPool {
         is_startup: bool,
         live_sessions: Option<&HashSet<u32>>,
     ) {
-        if !self.shared.journal.holds_gate() {
+        if !self.shared.journal.holds_gate() || self.shared.is_coordinator_abandoned() {
             return;
         }
         if is_startup {
@@ -517,7 +517,7 @@ impl MonitorWorkerPool {
         is_startup: bool,
         skip_keys: &HashSet<String>,
     ) {
-        if !self.shared.journal.holds_gate() {
+        if !self.shared.journal.holds_gate() || self.shared.is_coordinator_abandoned() {
             return;
         }
         let entries = self.shared.journal.entries();
@@ -557,6 +557,9 @@ impl MonitorWorkerPool {
         let now_utc = self.shared.clock.now_utc_rfc3339();
 
         for entry in entries {
+            if self.shared.is_coordinator_abandoned() {
+                return;
+            }
             let key = Self::key(&entry.resource_id);
             if skip_keys.contains(&key) {
                 continue;
@@ -639,14 +642,32 @@ impl MonitorWorkerPool {
                 && entry.phase != EntryPhase::Relinquished;
 
             let readback = if can_read_hw {
-                let _permit = self.shared.semaphore.acquire(&*self.shared.clock, None);
+                let deadline_ms = self
+                    .shared
+                    .clock
+                    .now_monotonic_ms()
+                    .saturating_add(RECONCILE_DDC_PERMIT_BUDGET_MS);
                 self.shared
-                    .ddc
-                    .get_vcp(&entry.resource_id, VCP_POWER_MODE)
-                    .ok()
+                    .semaphore
+                    .acquire_normal(&*self.shared.clock, Some(deadline_ms))
+                    .and_then(|_permit| {
+                        if self.shared.is_coordinator_abandoned() {
+                            return None;
+                        }
+                        self.shared
+                            .ddc
+                            .get_vcp(&entry.resource_id, VCP_POWER_MODE)
+                            .ok()
+                    })
             } else {
                 None
             };
+
+            // Re-check abandonment after any blocking DDC read so a coordinator abandoned at exit
+            // never mutates or removes journal records or enqueues follow-up restores.
+            if self.shared.is_coordinator_abandoned() {
+                return;
+            }
 
             let ctx = ReconcileContext {
                 auth: &auth,
@@ -834,8 +855,16 @@ impl MonitorWorkerPool {
             }
         }
 
-        if gate_held && !self.shared.journal.is_degraded() && !display_yielded && !shutting_down {
+        if gate_held
+            && !self.shared.journal.is_degraded()
+            && !display_yielded
+            && !shutting_down
+            && !self.shared.is_coordinator_abandoned()
+        {
             for resource_id in to_restore {
+                if self.shared.is_coordinator_abandoned() {
+                    return;
+                }
                 self.enqueue_restore(&resource_id, RestoreIntent::default());
             }
         }
@@ -866,7 +895,7 @@ impl MonitorWorkerPool {
 
     /// Checks reappeared monitors, retries pending allowed restores, and reconciles other entries.
     pub fn on_display_change(&self, locked: Option<bool>, display_state: DisplayState) {
-        if !self.shared.journal.holds_gate() {
+        if !self.shared.journal.holds_gate() || self.shared.is_coordinator_abandoned() {
             return;
         }
         let snapshot = match self.refresh_discovery_only() {

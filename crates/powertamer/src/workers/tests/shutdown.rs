@@ -40,6 +40,36 @@ fn shutdown_never_writes_while_display_yielded() {
     assert_eq!(h.journal.entries().len(), 1);
 }
 
+#[test]
+fn issue572_nothing_is_queued_once_the_coordinator_is_abandoned_at_exit() {
+    let h = make_harness(
+        "issue572_abandoned_admission",
+        &[(r"\\.\DISPLAY1", MON_A), (r"\\.\DISPLAY2", MON_B)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    opt_in(&h.pool, MON_B);
+    let writes = h.ddc.write_count();
+    let records = h.journal.entries();
+    assert_eq!(records.len(), 1);
+
+    // What a job can still run when its blocked Windows call returns after the exit gave up on it.
+    // Each call is given time to act: a later Off would cancel a queued restore and hide it.
+    h.pool.abandon_coordinator();
+    h.pool.request_restore_with_followups(false);
+    h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
+    h.pool.on_display_change(Some(false), DisplayState::On);
+    h.pool.wait_idle_for_test();
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+
+    assert_eq!(h.ddc.write_count(), writes);
+    assert_eq!(h.journal.entries(), records);
+}
+
 pub(super) struct BlockingJournalFs {
     inner: FakeJournalFs,
     stall_writes: std::sync::atomic::AtomicBool,
