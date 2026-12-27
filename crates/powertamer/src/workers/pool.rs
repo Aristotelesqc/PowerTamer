@@ -355,6 +355,17 @@ impl MonitorWorkerPool {
 
     fn request_restore(&self, at_lock_screen: bool, followups: bool) {
         let entries = self.shared.journal.entries();
+        if self.shared.journal.is_degraded()
+            && self
+                .shared
+                .journal
+                .try_reconcile_degraded(&self.shared.logger)
+        {
+            let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            for slot in state.slots.values_mut() {
+                slot.degraded = false;
+            }
+        }
         let mut seen = HashSet::new();
         for entry in entries {
             let key = Self::key(&entry.resource_id);

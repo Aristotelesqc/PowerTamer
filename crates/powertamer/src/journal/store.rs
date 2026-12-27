@@ -165,7 +165,9 @@ fn parse_set_aside_filename(file_name: &str, path: PathBuf) -> Option<SetAsideFi
 
 #[cfg(windows)]
 fn replace_file_durably(src: &Path, dst: &Path, allow_replace: bool) -> io::Result<()> {
-    use windows_sys::Win32::Foundation::{ERROR_SHARING_VIOLATION, GetLastError};
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, GetLastError,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
@@ -198,7 +200,9 @@ fn replace_file_durably(src: &Path, dst: &Path, allow_replace: bool) -> io::Resu
         }
         // SAFETY: GetLastError reads the MoveFileExW failure status.
         let err = unsafe { GetLastError() };
-        if err == ERROR_SHARING_VIOLATION && attempt + 1 < MAX_ATTEMPTS {
+        if matches!(err, ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+            && attempt + 1 < MAX_ATTEMPTS
+        {
             std::thread::sleep(std::time::Duration::from_millis(20));
             continue;
         }
@@ -268,6 +272,7 @@ pub enum JournalWriteError {
 struct JournalWriterInner {
     entries: Vec<JournalEntry>,
     degraded: bool,
+    degraded_permanent: bool,
     next_record_seq: u64,
 }
 
@@ -321,6 +326,7 @@ impl JournalWriter {
             state: Mutex::new(JournalWriterInner {
                 entries,
                 degraded: false,
+                degraded_permanent: false,
                 next_record_seq: 1,
             }),
         })
@@ -472,6 +478,7 @@ impl JournalWriter {
             state: Mutex::new(JournalWriterInner {
                 entries,
                 degraded,
+                degraded_permanent: degraded,
                 next_record_seq: 1,
             }),
         }
@@ -517,6 +524,7 @@ impl JournalWriter {
             state: Mutex::new(JournalWriterInner {
                 entries: Vec::new(),
                 degraded: true,
+                degraded_permanent: true,
                 next_record_seq: 1,
             }),
         }
@@ -555,12 +563,69 @@ impl JournalWriter {
             .degraded
     }
 
-    /// Marks the journal degraded (used when quarantine/migration encounters an unrecoverable error).
+    /// Marks the journal permanently degraded (used when quarantine/migration encounters an
+    /// unrecoverable error).
     pub fn mark_degraded(&self) {
-        self.state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .degraded = true;
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.degraded = true;
+        state.degraded_permanent = true;
+    }
+
+    /// Attempts to recover from a transient runtime degradation by re-persisting the last
+    /// committed in-memory snapshot.
+    ///
+    /// Returns `true` when the journal is healthy (already healthy or successfully reconciled),
+    /// and `false` when degradation is permanent (startup, quarantine, unavailable, or no gate)
+    /// or persisting fails again.
+    pub fn try_reconcile_degraded(&self, logger: &Logger) -> bool {
+        {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if !state.degraded {
+                return true;
+            }
+            if self.lease.is_none() || state.degraded_permanent {
+                return false;
+            }
+        }
+        let _io = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let entries = {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if !state.degraded {
+                return true;
+            }
+            if self.lease.is_none() || state.degraded_permanent {
+                return false;
+            }
+            state.entries.clone()
+        };
+        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &entries) {
+            Ok(()) => {
+                {
+                    let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                    if state.degraded_permanent {
+                        return false;
+                    }
+                    state.degraded = false;
+                }
+                drop(_io);
+                logger.info(
+                    "journal_degraded_reconciled",
+                    &[("entry_count", FieldValue::U64(entries.len() as u64))],
+                );
+                true
+            }
+            Err(err) => {
+                drop(_io);
+                logger.warn(
+                    "journal_degraded_reconcile_failed",
+                    &[(
+                        "os_error",
+                        FieldValue::I64(i64::from(err.raw_os_error().unwrap_or(-1))),
+                    )],
+                );
+                false
+            }
+        }
     }
 
     /// Returns a snapshot of all entries currently in the active session journal.
@@ -725,7 +790,7 @@ impl JournalWriter {
             }
             upsert_entry(&mut candidate, entry);
         }
-        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
+        match persist_outcome_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
             Ok(()) => {
                 let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                 state.entries = candidate;
@@ -921,6 +986,33 @@ fn upsert_entry(entries: &mut Vec<JournalEntry>, entry: JournalEntry) {
         *existing = entry;
     } else {
         entries.push(entry);
+    }
+}
+
+const OUTCOME_PERSIST_BACKOFF_MS: [u64; 3] = [50, 200, 750];
+
+fn persist_outcome_entries(
+    fs: &dyn JournalFs,
+    target: &Path,
+    tmp: &Path,
+    entries: &[JournalEntry],
+) -> io::Result<()> {
+    let doc = JournalFile {
+        schema_version: 1,
+        entries: entries.to_vec(),
+    };
+    let encoded = serialize_journal(&doc);
+    let mut backoff = OUTCOME_PERSIST_BACKOFF_MS.into_iter();
+    loop {
+        match fs.write_atomic_replace(target, tmp, encoded.as_bytes()) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                let Some(delay_ms) = backoff.next() else {
+                    return Err(err);
+                };
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+        }
     }
 }
 
@@ -1716,6 +1808,175 @@ mod tests {
             parse_journal(&on_disk).expect("valid json").entries.len(),
             1
         );
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    fn sample_intent(record_id: &str) -> JournalEntry {
+        JournalEntry {
+            record_id: record_id.to_string(),
+            resource_id:
+                r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+                    .to_string(),
+            kind: MutationKind::MonitorDdcPower,
+            policy_layer: PolicyLayer::TierPolicy,
+            operation: Operation::Off,
+            command_sent: 5,
+            value_before: Some(1),
+            observed_state: None,
+            phase: EntryPhase::Intent,
+            confidence: Confidence::Uncertain,
+            generation: 1,
+            updated_at_utc: "2024-02-29T12:34:56.789Z".to_string(),
+            missing_since_utc: None,
+            unseen_startups: 0,
+            connection: None,
+        }
+    }
+
+    #[test]
+    fn outcome_persist_retries_transient_failures_before_degrading() {
+        let (logger, log_dir) = test_logger("outcome_retry_ok");
+        let fs = Arc::new(FakeJournalFs::new());
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let jdir = PathBuf::from("journal");
+
+        let (_g, lease) = fake_lease();
+        let writer = JournalWriter::open(lease, jdir, Some(1), fs.clone(), clock, &logger);
+        let intent = sample_intent("rec-retry");
+        writer
+            .persist_intent(intent.clone(), &logger)
+            .expect("intent ok");
+
+        // 3 failures followed by 1 success (attempt 4) recovers without degrading.
+        fs.queue_write_failures(&[true, true, true, false]);
+        let mut applied = intent;
+        applied.phase = EntryPhase::Applied;
+        applied.confidence = Confidence::Presumed;
+        assert_eq!(writer.persist_outcome(applied, &logger), Ok(()));
+        assert!(!writer.is_degraded());
+        assert_eq!(writer.entries()[0].phase, EntryPhase::Applied);
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[test]
+    fn transient_degradation_reconciles_but_startup_and_quarantine_failures_stay_permanent() {
+        let (logger, log_dir) = test_logger("reconcile_permanence");
+        let jdir = PathBuf::from("journal");
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+
+        // 1. Runtime persist_outcome failure is transient and reconciles once writes work again.
+        let fs = Arc::new(FakeJournalFs::new());
+        let (_g, lease) = fake_lease();
+        let writer = JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            fs.clone(),
+            clock.clone(),
+            &logger,
+        );
+        let intent = sample_intent("rec-transient");
+        writer
+            .persist_intent(intent.clone(), &logger)
+            .expect("intent ok");
+        fs.queue_write_failures(&[true, true, true, true]);
+        let mut applied = intent;
+        applied.phase = EntryPhase::Applied;
+        assert_eq!(
+            writer.persist_outcome(applied, &logger),
+            Err(JournalWriteError::IoFailed)
+        );
+        assert!(writer.is_degraded());
+        assert!(writer.try_reconcile_degraded(&logger));
+        assert!(!writer.is_degraded());
+        assert_eq!(writer.entries()[0].phase, EntryPhase::Intent);
+
+        // 2. Startup read failure is permanent even after reads and writes succeed again.
+        let fs_unreadable = Arc::new(FakeJournalFs::new());
+        fs_unreadable.set_fail_reads(true);
+        let (_g2, lease2) = fake_lease();
+        let writer_unreadable = JournalWriter::open(
+            lease2,
+            jdir.clone(),
+            Some(2),
+            fs_unreadable.clone(),
+            clock.clone(),
+            &logger,
+        );
+        assert!(writer_unreadable.is_degraded());
+        fs_unreadable.set_fail_reads(false);
+        assert!(!writer_unreadable.try_reconcile_degraded(&logger));
+        assert!(writer_unreadable.is_degraded());
+
+        // 3. Quarantine failure is permanent even after quarantine is unblocked.
+        let fs_q = Arc::new(FakeJournalFs::new());
+        fs_q.seed_file(&jdir.join("session-3.json"), "{broken");
+        fs_q.set_fail_quarantine(true);
+        let (_g3, lease3) = fake_lease();
+        let writer_q =
+            JournalWriter::open(lease3, jdir, Some(3), fs_q.clone(), clock.clone(), &logger);
+        assert!(writer_q.is_degraded());
+        fs_q.set_fail_quarantine(false);
+        assert!(!writer_q.try_reconcile_degraded(&logger));
+        assert!(writer_q.is_degraded());
+
+        // 4. open_unavailable (no gate lease) is permanent.
+        let fs_unavail = Arc::new(FakeJournalFs::new());
+        let writer_unavail = JournalWriter::open_unavailable(Some(4), fs_unavail.clone(), clock);
+        assert!(!writer_unavail.try_reconcile_degraded(&logger));
+        assert!(writer_unavail.is_degraded());
+        assert!(fs_unavail.ops().is_empty());
+
+        logger.flush();
+        let log_contents =
+            std::fs::read_to_string(log_dir.join("core.log")).expect("read test log");
+        assert!(log_contents.contains(r#""event":"journal_degraded_reconciled""#));
+
+        drop(logger);
+        let _ = std::fs::remove_dir_all(&log_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replace_file_durably_retries_while_target_is_temporarily_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::sync::mpsc;
+        use std::time::Duration;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let (logger, log_dir) = test_logger("replace_retry_windows");
+        let jdir = log_dir.join("journal");
+        let fs = Arc::new(RealJournalFs);
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let (_g, lease) = fake_lease();
+        let writer = JournalWriter::open(lease, jdir.clone(), Some(1), fs, clock, &logger);
+        let target = jdir.join("session-1.json");
+        assert!(target.exists());
+
+        // Hold the target open without FILE_SHARE_DELETE so MoveFileExW hits ERROR_SHARING_VIOLATION.
+        let lock_handle = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&target)
+            .expect("open target with sharing lock");
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let releaser = std::thread::spawn(move || {
+            let _ = ready_tx.send(());
+            std::thread::sleep(Duration::from_millis(30));
+            drop(lock_handle);
+        });
+        ready_rx.recv().expect("releaser ready");
+
+        writer
+            .persist_intent(sample_intent("rec-win-retry"), &logger)
+            .expect("replace succeeds after sharing lock clears");
+        releaser.join().expect("join releaser");
+        assert!(!writer.is_degraded());
+        assert_eq!(writer.entries().len(), 1);
 
         drop(logger);
         let _ = std::fs::remove_dir_all(&log_dir);
