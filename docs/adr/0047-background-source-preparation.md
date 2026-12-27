@@ -1,7 +1,8 @@
 # ADR 0047: Opt-in background source preparation, bundled build tool, and durable source candidate
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-26
+- Accepted: 2026-12-27
 - Partially supersedes: [ADR 0044](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that) §1 (a prepared candidate is kept in its own durable slot after a refusal or a failure; the core's internal copy under `updates\source\` is still deleted) and [§2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names) (split preparation approval vs explicit installation confirmation, for builds of merged `dev` commits prepared through the core, in the background or by hand); [ADR 0029](0029-pr-mock-preview-launcher.md#3-preview-manager-cfgpowertamer_mock--developer_mode-298-299) §3 ("Never auto-compile" and normal-quit preview-build draining), §2 step 5 and §4 (Gate 1 and "No silent approval inheritance": the approval of each build), for opt-in upstream `dev` source preparation only
 - Amends: [ADR 0034](0034-update-in-installer-folder.md#2-the-swap-touches-only-the-program-files) §2 (`files[]` allowlist for bundled `tools\pt-build.exe` on `local` and `dev` channels, and worker cancellation on updates/uninstalls); [ADR 0029](0029-pr-mock-preview-launcher.md#2-build-manager-toolspt-build-297) §§2, [4](0029-pr-mock-preview-launcher.md#4-honest-cooperative-trust-model-anti-toctou-admission-and-mock-only-execution), [5](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57) (managed internal Git mirror, bundled tool provenance, and `General -> Updates` daily source-prep flow); [ADR 0046](0046-source-install-gates.md#1-packaged-host-refusal-entry-point-and-trial-timing) §1 (virtualization probe scope, agent-initiated updates through the running core, trial (a)/(b) split, and `expected_package_digest`); [ADR 0044](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that) §1 (Limits: a build prepared through the core runs the bundled `pt-build.exe`, not one from a verified checkout) and [§4](0044-source-install-through-core.md#4-when-the-clean-stop-fails-the-steps-of-decision-5c) (the script also ends an active build before the swap that follows a forced stop); [ADR 0035](0035-command-line-client.md#5-quit) §§5, [11](0035-command-line-client.md#11-packaging-and-reaching-pwrtmr) (the installer hook also ends an active build); [ADR 0009](0009-releases-channels-updater.md#3-signed-native-auto-updater) §3 and [ADR 0038](0038-resident-update-lock-transition.md#1-two-lock-separation) §1 (`tools\pt-build.exe` runs from the install folder without `update.lock`); ADR 0038 §§[3](0038-resident-update-lock-transition.md#3-two-phase-resident-install-transition), [5](0038-resident-update-lock-transition.md#5-unchanged-invariants) (before an update replaces any file, the core also ends an active build, and refuses if it does not end)
 - Extends: [ADR 0035](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature) §14 (day-one `pwrtmr` CLI parity for all source-prep settings, triggers, status, cancellation, and installation actions)
@@ -41,8 +42,7 @@ caller-agnostic `#300` slices 3 and 4:
 
 Owner direction from `#565` and `#300` (2026-12-26) calls for explicit opt-in background
 check/download/compile of merged `dev` commits, full day-one `pwrtmr` parity, and keeping `#564`
-independent. This proposed ADR defines that design for owner review before any `#565` background
-preparation code lands.
+independent. This ADR defines that design, before any `#565` background preparation code lands.
 
 ## Decision
 
@@ -338,8 +338,8 @@ downloads, or compiles:
 
 ## Owner decisions
 
-*Choices recorded on 2026-12-26 following the review of `fb56757a`. The ADR remains `proposed`
-until the owner reviews the revised text and formally accepts it.*
+The owner accepted this ADR on 2026-12-27, with the choices below, recorded on 2026-12-26 after the
+review of `fb56757a`.
 
 | # | Question | Owner choice (2026-12-26) | Other options (not taken) |
 |---|---|---|---|
@@ -378,20 +378,18 @@ until the owner reviews the revised text and formally accepts it.*
 
 ## Consequences
 
-- **On acceptance (not yet applied):** Add dated `Partially superseded by` / `Amended by` /
-  `Extended by` back-notes in
-  [ADR 0044](0044-source-install-through-core.md) (§§1–2, 4),
-  [ADR 0046](0046-source-install-gates.md) (§1),
-  [ADR 0029](0029-pr-mock-preview-launcher.md) (§§2–5),
-  [ADR 0034](0034-update-in-installer-folder.md) (§2),
+- **On acceptance (applied on 2026-12-27):** Add dated `Partially superseded by` / `Amended by` /
+  `Extended by` back-notes in [ADR 0044](0044-source-install-through-core.md) (§§1–2, 4),
+  [ADR 0046](0046-source-install-gates.md) (§1), [ADR 0029](0029-pr-mock-preview-launcher.md)
+  (§§2–5), [ADR 0034](0034-update-in-installer-folder.md) (§2),
   [ADR 0035](0035-command-line-client.md) (§§5, 11, 14),
   [ADR 0009](0009-releases-channels-updater.md) (§3), and
   [ADR 0038](0038-resident-update-lock-transition.md) (§§1, 3, 5); append to `AGENTS.md` (after "Do
   not work around the host's containment from inside the session."): *"One exception: when the owner
-  asks for it, the session may ask the running core to update PowerTamer through `pwrtmr` (ADR 0047
-  §5), and reports only the result that the core gives."*; update [docs/adr/README.md](README.md) and
-  [docs/adr/DECISIONS.md](DECISIONS.md) to move ADR 0047 into force; and align `docs/spec.md`
-  where needed.
+  asks for it, the session may ask the running core to update PowerTamer through `pwrtmr`
+  (ADR 0047 §5), and reports only the result that the core gives."*; update
+  [docs/adr/README.md](README.md) and [docs/adr/DECISIONS.md](DECISIONS.md) to move ADR 0047 into
+  force; and align `docs/spec.md` where needed.
 - **Trial timing (amends ADR 0046 §1):**
   - **Trial (a)** (Explorer double-click `.cmd` window reaching real `AppData`, locating build
     tools, and letting a child outlive the window) gates **`#300` slices 5 and 6** alone.
@@ -433,10 +431,11 @@ until the owner reviews the revised text and formally accepts it.*
   - failed newer build preserving the previous valid candidate, explicit **Discard**, pointer moves
     and candidate cleanup by the core alone (never by the worker, without `staging.lock`, or while
     `update-tx.json` exists), and a candidate added during that cleanup surviving it;
-  - strict separation from ADR 0036 `updates\staged\`, plus cancellation and tree-exit before
-    signed updates, **Update and restart**, manual installs, uninstalls, and the script's swap
-    after a forced stop, with and without a running core (preserving build cache), each `install_stop` value, a refused update that changes
-    no file when the tree does not end in time, and no build starting before the end;
+  - strict separation from ADR 0036 `updates\staged\`, plus cancellation and tree-exit before signed
+    updates, **Update and restart**, manual installs, uninstalls, and the script's swap after a
+    forced stop, with and without a running core (preserving build cache), each `install_stop`
+    value, a refused update that changes no file when the tree does not end in time, and no build
+    starting before the end;
   - Windows-safe Git isolation (empty environment, `GIT_CONFIG_NOSYSTEM=1`, disabled user/global
     config blocking `filter.*`, `diff.*.textconv`, `core.fsmonitor`, `core.sshCommand`,
     `include.*`, `includeIf.*`, `alias.*`, `url.*.insteadOf`; `GIT_ALLOW_PROTOCOL=https`;

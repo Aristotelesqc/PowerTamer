@@ -112,6 +112,15 @@ A first `-FromSource` install, with nothing installed, stays as ADR 0029 §5 and
 that runs as the same user can already replace files in the install folder, which that user owns,
 so this path gives it no new right (ADR 0006 §2 makes the same statement about the pipe).
 
+*Amended by [ADR 0047](0047-background-source-preparation.md#1-bundled-pt-buildexe-and-windows-safe-managed-internal-git-mirror) §1
+(2026-12-27): in §1, Limits, a build prepared through the core runs the `tools\pt-build.exe` bundled
+in the install folder, not one from a verified checkout. The other limits stand: the commit is
+already merged, no update mode or schedule ever installs, and the build reports `local`.*
+
+*Partially superseded by [ADR 0047](0047-background-source-preparation.md#3-durable-prepared-candidate-slot-and-independent-worker-lifecycle) §3
+(2026-12-27): a prepared candidate is kept after a refusal or a failure; see the note at the end of
+§2.*
+
 ### 2. One approval, bound to what it names
 
 One message, shown after the source is sealed and before any of its code runs, covers both the
@@ -141,6 +150,16 @@ those exact identity values, re-approval if any bound value changes before the c
 refusing a package whose commit or source digest is not the approved one, the human-only agent
 boundary (never autonomous approval, never from a packaged MSIX host), and the two approvals of a
 preview stay in force until a separate follow-up ADR amends §§1–2.*
+
+*Partially superseded by [ADR 0047](0047-background-source-preparation.md#2-revocable-preparation-consent-vs-explicit-installation-confirmation) §§2,
+3 and 5 (2026-12-27), for builds of merged `dev` commits prepared through the core, in the
+background or by hand, only. In §1, a prepared candidate is kept in its own slot,
+`updates\source-candidates\`, after a refusal or a failure; the core's internal copy under
+`updates\source\` is still deleted after every result. In §2, one approval no longer covers both the
+build and the replacement: preparing has its own approval, or the revocable background consent, and
+**Update and restart** is the explicit approval to replace, bound to the commit, the source digest,
+the package digest, the installed build and the recipe. An agent passes on the person's answer to
+each step. `install.ps1 -FromSource` keeps the single approval above.*
 
 ### 3. Developer mode, a live stream and an open mock
 
@@ -260,6 +279,13 @@ forced stop and before any forced step (differing deliberately from ordinary NSI
 ordered four-step stop and `install_stop` levels, never acting during a swap or ending a
 supervisor, forced-stop disclosures and kept recovery records, installed-core supervision of the
 swap (never the new build), and the rule that a signed update never uses steps 2 to 4 all stand.*
+
+*Amended by [ADR 0047](0047-background-source-preparation.md#1-bundled-pt-buildexe-and-windows-safe-managed-internal-git-mirror) §1
+(2026-12-27): when the script goes past the clean stop, it also ends an active source build before
+its swap, although `tools\pt-build.exe` is in a subfolder. It asks the build to stop and waits up to
+5 s, then follows `install_stop`: under `escalate` it terminates what remains; otherwise it stops
+there, changes no file and starts the installed core again. The limit of step 4 stands for every
+other program.*
 
 ### 5. Going back from a source build
 

@@ -151,6 +151,20 @@ exercised on the reference PC today.
   [ADR 0035 §4](0035-command-line-client.md#4-launching-powertamerexe-from-pwrtmr)) is tried again
   at slice 6 acceptance.
 
+*Amended by [ADR 0047](0047-background-source-preparation.md#5-day-one-pwrtmr-cli-parity-host-safety-and-564-independence) §§1–3
+and 5 (2026-12-27). The separate ADR that this section waits for is accepted: background preparation
+is opt-in and off by default, and a prepared candidate is kept. When a person asks for it, any
+agent, packaged (MSIX) or not, may ask the running core through `pwrtmr` to prepare or install an
+update; from a packaged host it still never starts the script, `install-from-source.cmd`,
+`pt-build.exe`, an installer or PowerTamer itself. Before the first use from a packaged host, a
+real-PC check confirms that `pwrtmr` reaches the core. When no core answers, the agent stops and
+says so. The virtualization probe covers the programs that
+build, write or replace files themselves (`install.ps1 -FromSource`, the builder, and the core
+before `updates.install_source`), not a `pwrtmr` command that only asks the running core.
+`updates.install_source` also takes `expected_package_digest`. Trial (a) gates `#300` slices 5 and 6
+alone, and trial (b) gates only the independent build worker. An agent still never approves in the
+person's place, the probe has no bypass, and every other rule of this section stands.*
+
 ### 2. Smart App Control gate timing
 
 - The real-PC Smart App Control verification moves from "before #300 is written" to **before the

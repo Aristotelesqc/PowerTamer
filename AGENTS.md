@@ -192,7 +192,9 @@ local correctness, green checks and cross-model agreement do not establish produ
   report an `HKCU` or `AppData` change as applied and never take a read from them as the
   machine's state: give the owner the command to run in an unpackaged shell and confirm the result
   from outside the package, for example in the Windows event log. Do not work around the host's
-  containment from inside the session.
+  containment from inside the session. One exception: when the owner asks for it, the session may
+  ask the running core to update PowerTamer through `pwrtmr` (ADR 0047 §5), and reports only the
+  result that the core gives.
 
 ## Pull requests
 

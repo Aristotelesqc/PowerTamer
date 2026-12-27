@@ -42,6 +42,21 @@ and the startup rollback of §5 stand. The two approvals of a preview, the first
 install, the default signed mode and the `local` to signed transition do not change, and automatic
 updates stay off on `local`.*
 
+*Partially superseded by [ADR 0047](0047-background-source-preparation.md#2-revocable-preparation-consent-vs-explicit-installation-confirmation) §§2–3
+(2026-12-27), for opt-in background preparation of merged upstream `dev` commits only: §3's "Never
+auto-compile" and its draining of builds on a normal quit, §2 step 5 and §4 (Gate 1 and "No silent
+approval inheritance"), the approval of each build. One revocable consent, off by default, covers
+those builds. Nothing is ever installed without a separate explicit approval. Previews keep their
+two approvals, their mock-only launch and their fencing.*
+
+*Amended by [ADR 0047](0047-background-source-preparation.md#1-bundled-pt-buildexe-and-windows-safe-managed-internal-git-mirror) §§1–2
+(2026-12-27): in §§2, 4 and 5, `pt-build.exe` may also come bundled in the install folder of a
+`local` or `dev` build. It then uses a bare Git mirror that PowerTamer manages under `build-cache\`,
+with the Git isolation of ADR 0047 §1, and `General -> Updates` may prepare a source update in
+advance or by hand. The sealed snapshot with zero candidate code executed, the trusted origin of
+`pt-build`, ordinary user privileges, the refusal of arbitrary pull requests in the real core,
+`install.ps1 -FromSource`, and automatic updates off on `local` all stand.*
+
 ## Context
 
 [ADR 0028](0028-in-app-mock-launcher.md) lets developers and the owner launch isolated
