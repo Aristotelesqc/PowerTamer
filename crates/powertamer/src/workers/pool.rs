@@ -702,6 +702,9 @@ impl MonitorWorkerPool {
         let mut spawn_failed = false;
         let outcome: Option<(&'static str, bool)> = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            if self.shared.is_coordinator_abandoned() {
+                return;
+            }
             if state.quitting {
                 Some(("quitting", false))
             } else {
@@ -776,6 +779,11 @@ impl MonitorWorkerPool {
         let mut unknown = Vec::new();
         let (failure, timer_callback) = {
             let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+            // A job of a coordinator abandoned at exit resumed after its blocked call: every
+            // restore that exit wanted has already been requested.
+            if self.shared.is_coordinator_abandoned() {
+                return;
+            }
             if authorization.is_some_and(|authorization| {
                 super::reconcile::check_followup_authorization(
                     &self.shared,

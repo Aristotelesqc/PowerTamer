@@ -854,7 +854,8 @@ impl MonitorRuntime {
             self.pool.abandon_coordinator();
             drop(handle);
             if !ending_session {
-                self.logger.warn("coordinator_abandoned_at_exit", &[]);
+                // Never wait for a held log here: this path exists to bound the exit.
+                self.logger.try_warn("coordinator_abandoned_at_exit", &[]);
             }
             self.shutdown_result = Some(false);
             false
@@ -3865,5 +3866,41 @@ mod tests {
         drop(journal);
         drop(logger);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shutdown_false_does_not_wait_for_a_held_log() {
+        use std::time::{Duration, Instant};
+
+        let mut fixture = setup_hung_coordinator_fixture("shutdown_false_held_log");
+        let logger = Arc::clone(&fixture.logger);
+        let (held, wait_held) = std::sync::mpsc::channel();
+        let (release, wait_release) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _log = logger.lock_for_test();
+            held.send(()).expect("report the held log");
+            let _ = wait_release.recv_timeout(Duration::from_secs(8));
+        });
+        wait_held.recv().expect("log held");
+
+        let t0 = Instant::now();
+        let clean = fixture.runtime.shutdown(false);
+        let elapsed = t0.elapsed();
+        let _ = release.send(());
+        holder.join().expect("join the log holder");
+        assert!(!clean);
+        assert!(
+            elapsed < COORDINATOR_SHUTDOWN_TIMEOUT + Duration::from_secs(2),
+            "shutdown(false) waited for the log: {elapsed:?}"
+        );
+
+        let (mu, cv) = &*fixture.gate;
+        *mu.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        cv.notify_all();
+        fixture
+            .released_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("read released");
     }
 }
