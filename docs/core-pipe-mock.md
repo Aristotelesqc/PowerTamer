@@ -187,7 +187,9 @@ verified package to `updates\source\<package_digest>\` (separate from signed `up
 cleans up only that internal copy on completion, refusal or failure, and never deletes or modifies
 the caller's `package_path`. The most recent outcome is exposed in
 `observed_context.updates.last_source_install` (`null` until a source install runs, otherwise
-`{ outcome, version, commit, source_digest, package_digest, error_code, completed_at_utc }`).
+`{ outcome, version, commit, source_digest, package_digest, error_code, reason, completed_at_utc }`,
+where `version` and `package_digest` are `null` when an early refusal happened before package
+verification and `reason` is an optional structured snake_case token).
 Failed source first-starts are tracked by package digest, never by version, leaving signed channel
 high-water marks and `failed_auto_version` untouched.
 A configured resident checks at startup in Ask and Automatic. Manual schedules no check. The UI never decides eligibility itself (ADR 0006): it shows

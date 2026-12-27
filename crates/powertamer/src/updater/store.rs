@@ -112,29 +112,49 @@ impl StoredBuildRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StoredSourceInstallResult {
     pub(crate) outcome: String,
-    pub(crate) version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) version: Option<String>,
     pub(crate) commit: String,
     pub(crate) source_digest: String,
-    pub(crate) package_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) package_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
     pub(crate) completed_at_utc: String,
 }
 
 impl StoredSourceInstallResult {
     fn is_valid(&self) -> bool {
-        matches!(
+        let outcome_ok = matches!(
             self.outcome.as_str(),
             "committed" | "rolled_back" | "failed" | "refused"
-        ) && !self.version.trim().is_empty()
-            && !self.version.contains('\0')
+        );
+        let identities_present =
+            self.outcome == "refused" || (self.version.is_some() && self.package_digest.is_some());
+        let version_ok = self
+            .version
+            .as_deref()
+            .is_none_or(|version| SemVer::parse(version).is_some());
+        let package_digest_ok = self.package_digest.as_deref().is_none_or(valid_sha256);
+        let reason_ok = self.reason.as_deref().is_none_or(|reason| {
+            !reason.is_empty()
+                && reason
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        });
+        outcome_ok
+            && identities_present
+            && version_ok
             && source_package::valid_sha40(&self.commit)
             && valid_sha256(&self.source_digest)
-            && valid_sha256(&self.package_digest)
+            && package_digest_ok
             && self
                 .error_code
                 .as_deref()
                 .is_none_or(|code| !code.is_empty())
+            && reason_ok
             && valid_timestamp(&self.completed_at_utc)
     }
 }
@@ -530,15 +550,49 @@ mod tests {
         state.failed_source_digest = Some(pkg.clone());
         state.last_source_install = Some(StoredSourceInstallResult {
             outcome: "rolled_back".into(),
-            version: "0.1.0-local".into(),
+            version: Some("0.1.0-local".into()),
             commit: commit.into(),
             source_digest: digest.clone(),
-            package_digest: pkg.clone(),
+            package_digest: Some(pkg.clone()),
             error_code: Some("update_rollback_triggered".into()),
+            reason: None,
             completed_at_utc: "2026-12-26T22:00:00Z".into(),
         });
         save(&path, &state).unwrap();
         assert_eq!(load(&path).unwrap(), state);
+
+        // Early refusals may omit version and package_digest and carry a structured reason.
+        let mut early_refusal = sample();
+        early_refusal.last_source_install = Some(StoredSourceInstallResult {
+            outcome: "refused".into(),
+            version: None,
+            commit: commit.into(),
+            source_digest: digest.clone(),
+            package_digest: None,
+            error_code: Some("update_archive_invalid".into()),
+            reason: Some("unsupported_source_install".into()),
+            completed_at_utc: "2026-12-26T22:05:00Z".into(),
+        });
+        save(&path, &early_refusal).unwrap();
+        assert_eq!(load(&path).unwrap(), early_refusal);
+
+        let mut bad_non_refusal = state.clone();
+        bad_non_refusal
+            .last_source_install
+            .as_mut()
+            .unwrap()
+            .version = None;
+        assert!(matches!(
+            save(&path, &bad_non_refusal),
+            Err(StoreError::Malformed)
+        ));
+
+        let mut bad_reason = state.clone();
+        bad_reason.last_source_install.as_mut().unwrap().reason = Some("Bad-Reason".into());
+        assert!(matches!(
+            save(&path, &bad_reason),
+            Err(StoreError::Malformed)
+        ));
 
         let mut bad_digest = sample();
         bad_digest.failed_source_digest = Some("short".into());

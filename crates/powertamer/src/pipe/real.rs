@@ -319,6 +319,7 @@ impl Pipe {
         let thread = std::thread::Builder::new()
             .name("section-pipe".into())
             .spawn(move || {
+                let service_logger = Arc::clone(&logger);
                 let (result, ending_session) = runtime.block_on(async {
                     match race(
                         async move {
@@ -335,7 +336,9 @@ impl Pipe {
                                     RealStore::new(config, observations, refresh, window);
                                 store.stopping = worker_stopping;
                                 store.lighting = lighting;
-                                store.updater = resident.map(Service::deferred);
+                                store.updater = resident.map(|resident| {
+                                    Service::deferred_with_logger(resident, Some(service_logger))
+                                });
                                 store
                             })
                             .await?;

@@ -19,6 +19,7 @@ use super::{
 use crate::{
     build_info,
     clock::{Clock, SystemClock},
+    log::{FieldValue, Logger},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -177,6 +178,7 @@ fn source_result_json(result: Option<&StoredSourceInstallResult>) -> Value {
             "source_digest": r.source_digest,
             "package_digest": r.package_digest,
             "error_code": r.error_code,
+            "reason": r.reason,
             "completed_at_utc": r.completed_at_utc,
         }),
         None => Value::Null,
@@ -188,19 +190,20 @@ fn persist_source_refusal(
     expected: &ExpectedSourceIdentity,
     verified: Option<&VerifiedSourcePackage>,
     error: UpdateError,
-) -> Option<StoredSourceInstallResult> {
-    let pkg = verified?;
+    reason: Option<&str>,
+) -> StoredSourceInstallResult {
     let completed_at_utc = {
         let now = SystemClock::new().now_utc_rfc3339();
         format!("{}Z", &now[..19])
     };
     let result = StoredSourceInstallResult {
         outcome: "refused".to_owned(),
-        version: pkg.version.clone(),
+        version: verified.map(|pkg| pkg.version.clone()),
         commit: expected.commit.clone(),
         source_digest: expected.source_digest.clone(),
-        package_digest: pkg.package_digest.clone(),
+        package_digest: verified.map(|pkg| pkg.package_digest.clone()),
         error_code: Some(error.code().to_owned()),
+        reason: reason.map(str::to_owned),
         completed_at_utc,
     };
     let lock = UpdateLock::open(data);
@@ -211,7 +214,7 @@ fn persist_source_refusal(
             let _ = store::save(&path, &persisted);
         }
     }
-    Some(result)
+    result
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Request {
@@ -605,6 +608,7 @@ pub(crate) struct Service {
     worker: Option<Worker>,
     source_install: Result<SourceInstallReady, &'static str>,
     last_source_install: Option<StoredSourceInstallResult>,
+    logger: Option<Arc<Logger>>,
     busy: bool,
     pub(crate) view: Value,
     pub(crate) events: watch::Receiver<Value>,
@@ -616,7 +620,16 @@ impl Service {
     /// Creates an inert updater service that touches no lock, state file or network until
     /// [`Service::activate`] runs after `--update-verify` commits and the shared `update.lock`
     /// lease is held.
+    #[cfg(test)]
     pub(crate) fn deferred(resident: Arc<Resident>) -> Self {
+        Self::deferred_with_logger(resident, None)
+    }
+
+    /// Creates an inert updater service wired to the resident diagnostic logger.
+    pub(crate) fn deferred_with_logger(
+        resident: Arc<Resident>,
+        logger: Option<Arc<Logger>>,
+    ) -> Self {
         let mut view = crate::section_settings::running_updates_context();
         view["unavailable_reason"] = json!("update_in_progress");
         let (progress, events) = watch::channel(view.clone());
@@ -626,6 +639,7 @@ impl Service {
             worker: None,
             source_install: Err("update_in_progress"),
             last_source_install: None,
+            logger,
             busy: false,
             view,
             events,
@@ -727,6 +741,7 @@ impl Service {
             worker: Some(worker),
             source_install: Err("not_installed"),
             last_source_install: None,
+            logger: None,
             busy: false,
             view,
             events,
@@ -747,6 +762,7 @@ impl Service {
             worker: None,
             source_install: Ok(ready),
             last_source_install: None,
+            logger: None,
             busy: false,
             view,
             events,
@@ -803,6 +819,7 @@ impl Service {
         }
         self.busy = true;
         self.view["refusal_code"] = Value::Null;
+        let logger = self.logger.clone();
         let done = self.done.clone();
         tokio::task::spawn_blocking(move || {
             let expected = params.expected_identity();
@@ -832,16 +849,28 @@ impl Service {
                     exiting: true,
                 },
                 Err(err) => {
-                    let (refusal, verified) = *err;
+                    let err = *err;
+                    if let Some(logger) = logger.as_deref() {
+                        let mut fields: Vec<(&str, FieldValue<'_>)> =
+                            vec![("error_code", FieldValue::Str(err.refusal.error.code()))];
+                        if let Some(reason) = err.reason {
+                            fields.push(("reason", FieldValue::Str(reason)));
+                        }
+                        if let Some(detail) = err.detail.as_deref() {
+                            fields.push(("detail", FieldValue::Str(detail)));
+                        }
+                        logger.warn("source_install_refused", &fields);
+                    }
                     let last = persist_source_refusal(
                         &ready.data,
                         &expected,
-                        verified.as_ref(),
-                        refusal.error,
+                        err.verified.as_ref(),
+                        err.refusal.error,
+                        err.reason,
                     );
                     Completion::Source {
-                        refusal: Some(Box::new(refusal)),
-                        last_source_install: last.map(Box::new),
+                        refusal: Some(Box::new(err.refusal)),
+                        last_source_install: Some(Box::new(last)),
                         exiting: false,
                     }
                 }
@@ -1407,11 +1436,12 @@ mod tests {
         // Source completion updates `last_source_install`, `refusal_code`, and `blocked_by`.
         let last = StoredSourceInstallResult {
             outcome: "refused".into(),
-            version: "0.1.0-local".into(),
+            version: Some("0.1.0-local".into()),
             commit: commit.into(),
             source_digest: "a".repeat(64),
-            package_digest: "b".repeat(64),
+            package_digest: Some("b".repeat(64)),
             error_code: Some("update_mock_running".into()),
+            reason: Some("mock_running".into()),
             completed_at_utc: "2026-12-26T22:00:00Z".into(),
         };
         service.complete(Completion::Source {
@@ -1426,7 +1456,46 @@ mod tests {
         assert_eq!(service.view["refusal_code"], "update_mock_running");
         assert_eq!(service.view["blocked_by"], json!(["lease"]));
         assert_eq!(service.view["last_source_install"]["outcome"], "refused");
+        assert_eq!(
+            service.view["last_source_install"]["reason"],
+            "mock_running"
+        );
         assert_eq!(service.reason("updates.install_source"), None);
+
+        // Early refusal without verified package overwrites a prior `committed` result.
+        let committed = StoredSourceInstallResult {
+            outcome: "committed".into(),
+            version: Some("0.1.0-local".into()),
+            commit: commit.into(),
+            source_digest: "a".repeat(64),
+            package_digest: Some("b".repeat(64)),
+            error_code: None,
+            reason: None,
+            completed_at_utc: "2026-12-26T22:00:00Z".into(),
+        };
+        let mut initial = store::PersistedState::default();
+        initial.last_source_install = Some(committed);
+        store::save(&store::state_path(&data), &initial).unwrap();
+        let expected = ExpectedSourceIdentity {
+            commit: commit.into(),
+            source_digest: "a".repeat(64),
+        };
+        let persisted = persist_source_refusal(
+            &data,
+            &expected,
+            None,
+            UpdateError::ArchiveInvalid,
+            Some("unsupported_source_install"),
+        );
+        assert_eq!(persisted.outcome, "refused");
+        assert_eq!(persisted.version, None);
+        assert_eq!(persisted.package_digest, None);
+        assert_eq!(
+            persisted.reason.as_deref(),
+            Some("unsupported_source_install")
+        );
+        let reloaded = store::load(&store::state_path(&data)).unwrap();
+        assert_eq!(reloaded.last_source_install, Some(persisted));
         let _ = fs::remove_dir_all(data);
     }
 }

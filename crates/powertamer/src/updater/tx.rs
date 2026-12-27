@@ -706,6 +706,21 @@ pub(crate) fn cleanup_source_stage_dir(dir: &Path) {
     }
 }
 
+/// Removes all internal source package copies under `updates\source\` without touching signed
+/// `updates\staged\` (ADR 0036 §2, ADR 0044 §1) or any caller folder.
+pub(crate) fn cleanup_all_source_stages(data_dir: &Path) -> io::Result<()> {
+    let root = source_root_dir(data_dir);
+    match fs::symlink_metadata(&root) {
+        Ok(meta) if is_link(&meta) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "updates/source must not be a link or reparse point",
+        )),
+        Ok(_) => remove_dir_if_present(&root),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
 /// Completes cleanup after a committed update (`phase == Committed`).
 #[allow(dead_code, reason = "Used by post-commit cleanup in milestone 2")]
 pub(crate) fn cleanup_committed(tx: &Transaction, tx_file: &Path) {
@@ -1478,5 +1493,27 @@ mod tests {
         assert_eq!(fs::read(install.join("powertamer.exe")).unwrap(), OLD_CORE);
         assert!(!source_stage.exists());
         assert!(signed_stage.join("keep-signed").exists());
+    }
+
+    #[test]
+    fn cleanup_all_source_stages_sweeps_orphans_without_touching_signed_staged() {
+        let dir = TempDir::new("cleanup-all-src");
+        let data = dir.0.join("data");
+        let signed_stage = data.join("updates").join("staged").join("0.2.0-dev.9");
+        let orphan_a = source_stage_dir(&data, &"a".repeat(64));
+        let orphan_b = source_stage_dir(&data, &"b".repeat(64));
+        fs::create_dir_all(&signed_stage).unwrap();
+        fs::create_dir_all(&orphan_a).unwrap();
+        fs::create_dir_all(&orphan_b).unwrap();
+        fs::write(signed_stage.join("keep"), b"signed").unwrap();
+        fs::write(orphan_a.join("stale"), b"a").unwrap();
+        fs::write(orphan_b.join("stale"), b"b").unwrap();
+
+        cleanup_all_source_stages(&data).unwrap();
+        assert!(!source_root_dir(&data).exists());
+        assert!(signed_stage.join("keep").exists());
+
+        // Calling again when `updates\source\` is absent is a no-op.
+        cleanup_all_source_stages(&data).unwrap();
     }
 }

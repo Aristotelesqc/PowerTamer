@@ -673,17 +673,19 @@ fn source_result_for_tx(
     tx: &Transaction,
     outcome: &str,
     error_code: Option<&str>,
+    reason: Option<&str>,
 ) -> Option<StoredSourceInstallResult> {
     if tx.channel != TxChannel::Local {
         return None;
     }
     Some(StoredSourceInstallResult {
         outcome: outcome.to_owned(),
-        version: tx.to_version.clone(),
+        version: Some(tx.to_version.clone()),
         commit: tx.to_commit.clone()?,
         source_digest: tx.source_digest.clone()?,
-        package_digest: tx.package_digest.clone()?,
+        package_digest: Some(tx.package_digest.clone()?),
         error_code: error_code.map(str::to_owned),
+        reason: reason.map(str::to_owned),
         completed_at_utc: utc_now_sec(),
     })
 }
@@ -700,15 +702,16 @@ fn update_state_after_commit(data_dir: &Path, tx: &Transaction) {
             label: tx.from_label.clone(),
             channel: previous_channel.to_owned(),
         });
-    } else if tx.channel == TxChannel::Local {
-        // ADR 0044 §5: replacing an unsigned build leaves no signed revert target.
+    } else {
+        // ADR 0044 §5: replacing an unsigned build leaves no signed revert target, whether the
+        // new build is local or signed.
         persisted.previous = None;
     }
     if tx.channel == TxChannel::Local {
         if persisted.failed_source_digest.as_deref() == tx.package_digest.as_deref() {
             persisted.failed_source_digest = None;
         }
-        persisted.last_source_install = source_result_for_tx(tx, "committed", None);
+        persisted.last_source_install = source_result_for_tx(tx, "committed", None, None);
     } else {
         persisted.failed_auto_version = None;
     }
@@ -728,6 +731,7 @@ fn update_state_after_rollback(data_dir: &Path, tx: &Transaction) {
             tx,
             "rolled_back",
             Some(UpdateError::RollbackTriggered.code()),
+            None,
         );
     } else if SemVer::parse(&tx.to_version).is_some() {
         persisted.failed_auto_version = Some(tx.to_version.clone());
@@ -735,7 +739,12 @@ fn update_state_after_rollback(data_dir: &Path, tx: &Transaction) {
     let _ = store::save(&path, &persisted);
 }
 
-fn update_state_after_source_swap_failure(data_dir: &Path, tx: &Transaction, code: UpdateError) {
+pub(crate) fn update_state_after_source_swap_failure(
+    data_dir: &Path,
+    tx: &Transaction,
+    code: UpdateError,
+    reason: Option<&str>,
+) {
     if tx.channel != TxChannel::Local {
         return;
     }
@@ -743,7 +752,7 @@ fn update_state_after_source_swap_failure(data_dir: &Path, tx: &Transaction, cod
     let Ok(mut persisted) = store::load(&path) else {
         return;
     };
-    persisted.last_source_install = source_result_for_tx(tx, "failed", Some(code.code()));
+    persisted.last_source_install = source_result_for_tx(tx, "failed", Some(code.code()), reason);
     let _ = store::save(&path, &persisted);
 }
 
@@ -777,6 +786,12 @@ pub(crate) fn execute_supervisor(
         return SupervisorOutcome::RollbackFailed;
     }
     if !ops.wait_parent_exit(parent_pid, config.parent_exit_timeout) {
+        update_state_after_source_swap_failure(
+            data_dir,
+            &tx,
+            UpdateError::InProgress,
+            Some("parent_exit_timeout"),
+        );
         tx::cleanup_source_stage_if_local(&tx);
         let _ = fs::remove_file(tx_file);
         #[cfg(windows)]
@@ -788,7 +803,7 @@ pub(crate) fn execute_supervisor(
     match tx::swap_in(&mut tx, tx_file) {
         Ok(()) => {}
         Err(SwapError::BeforeSwap(code)) | Err(SwapError::RolledBack(code)) => {
-            update_state_after_source_swap_failure(data_dir, &tx, code);
+            update_state_after_source_swap_failure(data_dir, &tx, code, None);
             tx::cleanup_source_stage_if_local(&tx);
             #[cfg(windows)]
             drop(keep_awake.take());
@@ -2848,6 +2863,134 @@ mod tests {
             assert_eq!(err.refusal.error, UpdateError::ChecksumMismatch);
             drop(err.exclusive_lock);
             assert!(ext_pkg.is_dir());
+        }
+
+        #[test]
+        fn source_parent_timeout_records_failed_and_signed_replacing_local_clears_previous() {
+            struct TimeoutOps;
+            impl SupervisorOps for TimeoutOps {
+                fn wait_parent_exit(&self, _parent_pid: u32, _timeout: Duration) -> bool {
+                    false
+                }
+                fn launch_and_verify(
+                    &self,
+                    _install_dir: &Path,
+                    _tx_id: &str,
+                    _timeout: Duration,
+                ) -> VerifyResult {
+                    panic!("must not launch after parent timeout");
+                }
+                fn relaunch_previous(
+                    &self,
+                    _install_dir: &Path,
+                    _rolled_back: bool,
+                ) -> io::Result<()> {
+                    Ok(())
+                }
+            }
+
+            let root = TempDir::new("src-timeout-prev");
+            let install = root.0.join("install");
+            let data = root.0.join("data");
+            fs::create_dir_all(&install).unwrap();
+            let exe = install.join("powertamer.exe");
+            fs::write(&exe, b"old-core").unwrap();
+
+            let mut state = store::PersistedState::default();
+            state.previous = Some(StoredBuildRef {
+                version: "0.2.0-dev.5".into(),
+                label: "v0.2.0-dev.5".into(),
+                channel: "dev".into(),
+            });
+            store::save(&store::state_path(&data), &state).unwrap();
+
+            let ext_pkg = root.0.join("ext");
+            let (expected, pkg_digest) = source_package::write_test_package(
+                &ext_pkg,
+                "0.1.0-local",
+                "1111111111111111111111111111111111111111",
+                &"2".repeat(64),
+                b"new-core",
+                b"new-ui",
+                b"new-cli",
+                1,
+                1,
+            );
+            let internal_stage = tx::source_stage_dir(&data, &pkg_digest);
+            source_package::copy_and_verify_source_package(&ext_pkg, &internal_stage, &expected)
+                .unwrap();
+
+            let lock = UpdateLock::open(&data);
+            let prepared = prepare_source_install_with_exclusive_lock(
+                lock.acquire_exclusive().unwrap(),
+                SourcePrepareInputs {
+                    gates: GateInputs::CLEAR,
+                    current_exe: &exe,
+                    install_dir: &install,
+                    data_dir: &data,
+                    from_channel: "local",
+                    from_version: "0.1.0-local",
+                    from_label: "v0.1.0-local",
+                    tx_id: "src-timeout",
+                    internal_stage_dir: &internal_stage,
+                    expected: &expected,
+                    expected_package_digest: &pkg_digest,
+                },
+                |_| false,
+            )
+            .ok()
+            .expect("source prepare must succeed");
+
+            let reg = FakeRegistry::default();
+            let outcome = execute_supervisor(
+                &install,
+                &data,
+                exited_parent_pid(),
+                prepared.exclusive_lock,
+                false,
+                SupervisorConfig {
+                    parent_exit_timeout: Duration::from_secs(1),
+                    verify_timeout: Duration::from_secs(1),
+                },
+                &TimeoutOps,
+                &reg,
+            );
+            assert_eq!(outcome, SupervisorOutcome::ParentTimedOut);
+            assert!(!internal_stage.exists());
+            assert!(ext_pkg.is_dir());
+            let after_timeout = store::load(&store::state_path(&data)).unwrap();
+            let last = after_timeout.last_source_install.as_ref().unwrap();
+            assert_eq!(last.outcome, "failed");
+            assert_eq!(last.error_code.as_deref(), Some("update_in_progress"));
+            assert_eq!(last.reason.as_deref(), Some("parent_exit_timeout"));
+
+            // Signed `dev` replacing `local` clears `previous` (ADR 0044 §5).
+            let signed_tx = Transaction {
+                schema_version: tx::TX_SCHEMA_VERSION,
+                tx_id: "signed-over-local".into(),
+                channel: TxChannel::Dev,
+                from_channel: Some("local".into()),
+                from_version: "0.1.0-local".into(),
+                from_label: "v0.1.0-local".into(),
+                to_version: "0.2.0-dev.10".into(),
+                to_label: "v0.2.0-dev.10".into(),
+                package_digest: None,
+                to_commit: None,
+                source_digest: None,
+                install_dir: install.clone(),
+                staged_dir: stage::staged_build_dir(&data, "0.2.0-dev.10"),
+                prev_dir: tx::prev_dir(&data),
+                supervisor_path: tx::supervisor_exe_path(&data),
+                config_backup_path: None,
+                old_files: Vec::new(),
+                new_files: Vec::new(),
+                phase: tx::TxPhase::Committed,
+                recovery_disposition: tx::RecoveryDisposition::ContinueCommit,
+                keep_awake_handoff: false,
+            };
+            update_state_after_commit(&data, &signed_tx);
+            let after_signed = store::load(&store::state_path(&data)).unwrap();
+            assert_eq!(after_signed.previous, None);
         }
     }
 }

@@ -211,6 +211,30 @@ impl SourcePackageError {
         }
     }
 
+    /// Returns a stable snake_case reason code describing why verification or copying failed.
+    pub(crate) fn reason_code(&self) -> &'static str {
+        match self {
+            Self::ManifestMissing => "manifest_missing",
+            Self::ManifestOversized { .. } => "manifest_oversized",
+            Self::ManifestMalformed(_) => "manifest_malformed",
+            Self::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
+            Self::UnsupportedChannel(_) => "unsupported_channel",
+            Self::UnsupportedArch(_) => "unsupported_arch",
+            Self::UnsupportedSourceInstall(_) => "unsupported_source_install",
+            Self::InvalidIdentityFormat { .. } => "invalid_identity_format",
+            Self::IdentityMismatch { .. } => "identity_mismatch",
+            Self::InvalidLayout(_) => "invalid_layout",
+            Self::UnsafeFilesystemEntry(_) => "unsafe_filesystem_entry",
+            Self::ChecksumMismatch { .. } => "checksum_mismatch",
+            Self::SchemaCeilingExceeded { .. } => "newer_data_on_disk",
+            Self::Io {
+                kind: io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded,
+                ..
+            } => "disk_full",
+            Self::Io { .. } => "io_error",
+        }
+    }
+
     fn io(error: io::Error) -> Self {
         Self::Io {
             kind: error.kind(),

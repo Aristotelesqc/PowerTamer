@@ -554,6 +554,15 @@ fn resolve_unacked_supervisor(
     }
 }
 
+/// Typed failure returned by [`Resident::install_source`] and [`Resident::install_source_with`].
+#[derive(Debug)]
+pub(crate) struct SourceInstallError {
+    pub(crate) refusal: InstallRefusal,
+    pub(crate) reason: Option<&'static str>,
+    pub(crate) detail: Option<String>,
+    pub(crate) verified: Option<VerifiedSourcePackage>,
+}
+
 /// Do not extend monitor or journal lease lifetimes through a background task.
 pub(crate) struct Resident {
     pool: Weak<MonitorWorkerPool>,
@@ -757,7 +766,7 @@ impl Resident {
         from_version: &str,
         from_label: &str,
         tx_id: &str,
-    ) -> Result<VerifiedSourcePackage, Box<(InstallRefusal, Option<VerifiedSourcePackage>)>> {
+    ) -> Result<VerifiedSourcePackage, Box<SourceInstallError>> {
         self.install_source_with(
             package_path,
             expected,
@@ -787,68 +796,163 @@ impl Resident {
         from_label: &str,
         tx_id: &str,
         other_session_check: impl FnOnce(&Path) -> bool,
-    ) -> Result<VerifiedSourcePackage, Box<(InstallRefusal, Option<VerifiedSourcePackage>)>> {
-        let refused = |error, blocked, pkg: Option<VerifiedSourcePackage>| {
-            Err(Box::new((
-                InstallRefusal {
+    ) -> Result<VerifiedSourcePackage, Box<SourceInstallError>> {
+        let refused = |error,
+                       blocked,
+                       reason: Option<&'static str>,
+                       detail: Option<String>,
+                       verified: Option<VerifiedSourcePackage>| {
+            Err(Box::new(SourceInstallError {
+                refusal: InstallRefusal {
                     error,
                     blocked_by: blocked,
                     quit_outcome: None,
                 },
-                pkg,
-            )))
+                reason,
+                detail,
+                verified,
+            }))
         };
         let Some(handoff_ctx) = &self.handoff else {
-            return refused(UpdateError::InProgress, blocked_by(gates), None);
+            return refused(
+                UpdateError::InProgress,
+                blocked_by(gates),
+                Some("not_installed"),
+                None,
+                None,
+            );
         };
         if !self.installed_default {
-            return refused(UpdateError::InProgress, blocked_by(gates), None);
+            return refused(
+                UpdateError::InProgress,
+                blocked_by(gates),
+                Some("not_installed"),
+                None,
+                None,
+            );
         }
         // Phase 1: acquire exclusive staging.lock WITHOUT taking a second update.lock handle.
         let staging_lease = match UpdateLock::open(data_dir).acquire_staging_only(data_dir) {
             Ok(lease) => lease,
-            Err(error) => return refused(error, blocked_by(gates), None),
+            Err(error) => {
+                return refused(error, blocked_by(gates), Some("staging_locked"), None, None);
+            }
         };
         if let Err(refusal) = install::admit_gates(InstallPolicy::UserConfirmed, gates) {
-            return Err(Box::new((refusal, None)));
+            return Err(Box::new(SourceInstallError {
+                refusal,
+                reason: Some("hard_gate_blocked"),
+                detail: None,
+                verified: None,
+            }));
         }
         if other_session_check(install_dir) {
             let mut next = gates;
             next.other_session_active = true;
-            return refused(UpdateError::OtherSessionActive, blocked_by(next), None);
+            return refused(
+                UpdateError::OtherSessionActive,
+                blocked_by(next),
+                Some("other_session_active"),
+                None,
+                None,
+            );
         }
         // Closed before reading the package or draining (ADR 0038 §3 Phase 1 step 3, ADR 0044 §3).
         #[cfg(powertamer_mock)]
         let mock_launches = match (handoff_ctx.close_mock_launches)() {
             Some(closed) => closed,
-            None => return refused(UpdateError::MockRunning, blocked_by(gates), None),
+            None => {
+                return refused(
+                    UpdateError::MockRunning,
+                    blocked_by(gates),
+                    Some("mock_running"),
+                    None,
+                    None,
+                );
+            }
         };
         if tx::validate_roots(data_dir, install_dir).is_err() {
-            return refused(UpdateError::FileError, blocked_by(gates), None);
+            return refused(
+                UpdateError::FileError,
+                blocked_by(gates),
+                Some("invalid_roots"),
+                None,
+                None,
+            );
         }
         match tx::load_tx(data_dir, install_dir) {
             Ok(None) => {}
-            Ok(Some(_)) => return refused(UpdateError::InProgress, blocked_by(gates), None),
-            Err(_) => return refused(UpdateError::FileError, blocked_by(gates), None),
+            Ok(Some(_)) => {
+                return refused(
+                    UpdateError::InProgress,
+                    blocked_by(gates),
+                    Some("tx_in_progress"),
+                    None,
+                    None,
+                );
+            }
+            Err(_) => {
+                return refused(
+                    UpdateError::FileError,
+                    blocked_by(gates),
+                    Some("tx_unreadable"),
+                    None,
+                    None,
+                );
+            }
+        }
+        // Safe because no transaction is active and we hold exclusive `staging.lock`.
+        if tx::cleanup_all_source_stages(data_dir).is_err() {
+            return refused(
+                UpdateError::FileError,
+                blocked_by(gates),
+                Some("cleanup_failed"),
+                None,
+                None,
+            );
         }
         let verified = match source_package::verify_source_package(package_path, expected) {
             Ok(pkg) => pkg,
-            Err(err) => return refused(err.update_error(), blocked_by(gates), None),
+            Err(err) => {
+                return refused(
+                    err.update_error(),
+                    blocked_by(gates),
+                    Some(err.reason_code()),
+                    Some(err.to_string()),
+                    None,
+                );
+            }
         };
         let disk_schemas = match DiskSchemas::read(data_dir) {
             Ok(disk) => disk,
-            Err(error) => return refused(error, blocked_by(gates), Some(verified)),
+            Err(error) => {
+                return refused(
+                    error,
+                    blocked_by(gates),
+                    Some("disk_schemas_unreadable"),
+                    None,
+                    Some(verified),
+                );
+            }
         };
         if let Err(err) = verified.check_schema_compatibility(&disk_schemas) {
-            return refused(err.update_error(), blocked_by(gates), Some(verified));
+            return refused(
+                err.update_error(),
+                blocked_by(gates),
+                Some(err.reason_code()),
+                Some(err.to_string()),
+                Some(verified),
+            );
         }
         let internal_stage_dir = tx::source_stage_dir(data_dir, &verified.package_digest);
         if tx::check_under_root(&updates_dir(data_dir), &internal_stage_dir).is_err() {
-            return refused(UpdateError::FileError, blocked_by(gates), Some(verified));
-        }
-        if fs::symlink_metadata(&internal_stage_dir).is_ok() {
-            // Safe because no transaction is active and we hold exclusive `staging.lock`.
-            tx::cleanup_source_stage_dir(&internal_stage_dir);
+            return refused(
+                UpdateError::FileError,
+                blocked_by(gates),
+                Some("invalid_roots"),
+                None,
+                Some(verified),
+            );
         }
         let copied = match source_package::copy_and_verify_source_package(
             package_path,
@@ -856,15 +960,37 @@ impl Resident {
             expected,
         ) {
             Ok(pkg) => pkg,
-            Err(err) => return refused(err.update_error(), blocked_by(gates), Some(verified)),
+            Err(err) => {
+                return refused(
+                    err.update_error(),
+                    blocked_by(gates),
+                    Some(err.reason_code()),
+                    Some(err.to_string()),
+                    Some(verified),
+                );
+            }
         };
         let stage_guard = SourceStageGuard::new(internal_stage_dir.clone());
         let disk_after_copy = match DiskSchemas::read(data_dir) {
             Ok(disk) => disk,
-            Err(error) => return refused(error, blocked_by(gates), Some(copied)),
+            Err(error) => {
+                return refused(
+                    error,
+                    blocked_by(gates),
+                    Some("disk_schemas_unreadable"),
+                    None,
+                    Some(copied),
+                );
+            }
         };
         if let Err(err) = copied.check_schema_compatibility(&disk_after_copy) {
-            return refused(err.update_error(), blocked_by(gates), Some(copied));
+            return refused(
+                err.update_error(),
+                blocked_by(gates),
+                Some(err.reason_code()),
+                Some(err.to_string()),
+                Some(copied),
+            );
         }
         let (reply_tx, reply_rx) = oneshot::channel();
         let (pool, journal, installed_default) = (
@@ -900,12 +1026,28 @@ impl Resident {
             mock_launches,
         };
         if let Err(refusal) = handoff_ctx.trigger.request_updater_quit(pending) {
-            return Err(Box::new((refusal, Some(copied))));
+            return Err(Box::new(SourceInstallError {
+                refusal,
+                reason: Some("drain_refused"),
+                detail: None,
+                verified: Some(copied),
+            }));
         }
         match reply_rx.blocking_recv() {
             Ok(HandoffResult::CommittedAndExiting) => Ok(copied),
-            Ok(HandoffResult::Refused(refusal)) => Err(Box::new((refusal, Some(copied)))),
-            Err(_) => refused(UpdateError::InProgress, blocked_by(gates), Some(copied)),
+            Ok(HandoffResult::Refused(refusal)) => Err(Box::new(SourceInstallError {
+                refusal,
+                reason: Some("phase2_refused"),
+                detail: None,
+                verified: Some(copied),
+            })),
+            Err(_) => refused(
+                UpdateError::InProgress,
+                blocked_by(gates),
+                Some("drain_refused"),
+                None,
+                Some(copied),
+            ),
         }
     }
 
@@ -1828,7 +1970,7 @@ mod tests {
         };
         let mut lease_gates = GateInputs::CLEAR;
         lease_gates.lease_active = true;
-        let (refusal, _) = *resident
+        let err = *resident
             .install_source_with(
                 &ext_pkg,
                 &expected,
@@ -1843,17 +1985,22 @@ mod tests {
                 |_| false,
             )
             .unwrap_err();
-        assert_eq!(refusal.error, UpdateError::InProgress);
+        assert_eq!(err.refusal.error, UpdateError::InProgress);
+        assert_eq!(err.reason, Some("hard_gate_blocked"));
         assert!(ext_pkg.is_dir());
         assert!(!internal_stage.exists());
         assert!(signed_stage.join("keep-signed").exists());
 
-        // 2. Permanent refusal (mismatched commit) leaves external folder intact.
+        // 2. Permanent refusal (mismatched commit) sweeps orphan `updates\source\*` dirs, leaves
+        //    signed staged and external folders intact, and reports `identity_mismatch`.
+        let orphan = tx::source_stage_dir(&data, &"9".repeat(64));
+        fs::create_dir_all(&orphan).unwrap();
+        fs::write(orphan.join("stale"), b"orphan").unwrap();
         let wrong = ExpectedSourceIdentity {
             commit: "ffffffffffffffffffffffffffffffffffffffff".into(),
             source_digest: expected.source_digest.clone(),
         };
-        let (refusal, _) = *resident
+        let err = *resident
             .install_source_with(
                 &ext_pkg,
                 &wrong,
@@ -1868,9 +2015,54 @@ mod tests {
                 |_| false,
             )
             .unwrap_err();
-        assert_eq!(refusal.error, UpdateError::ArchiveInvalid);
+        assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
+        assert_eq!(err.reason, Some("identity_mismatch"));
+        assert!(err.verified.is_none());
+        assert!(err.detail.is_some());
+        assert!(!orphan.exists());
         assert!(ext_pkg.is_dir());
         assert!(!internal_stage.exists());
+        assert!(signed_stage.join("keep-signed").exists());
+
+        // 2b. A package with `source_install: 0` is refused before core stop and leaves the
+        //     external folder untouched.
+        let old_pkg = root.join("old-source-pkg");
+        let (old_expected, _) = source_package::write_test_package(
+            &old_pkg,
+            "0.1.0-local",
+            "0123456789abcdef0123456789abcdef01234567",
+            &"a".repeat(64),
+            b"core-v0",
+            b"ui-v0",
+            b"cli-v0",
+            1,
+            1,
+        );
+        let manifest_path = old_pkg.join("manifest.json");
+        let manifest_text = fs::read_to_string(&manifest_path)
+            .unwrap()
+            .replace("\"source_install\": 1", "\"source_install\": 0");
+        fs::write(&manifest_path, manifest_text).unwrap();
+        let err = *resident
+            .install_source_with(
+                &old_pkg,
+                &old_expected,
+                GateInputs::CLEAR,
+                &exe,
+                &install,
+                &data,
+                "local",
+                "0.1.0-local",
+                "v0.1.0-local",
+                "src-2b",
+                |_| false,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
+        assert_eq!(err.reason, Some("unsupported_source_install"));
+        assert!(err.verified.is_none());
+        assert!(old_pkg.is_dir());
+        assert!(!tx::source_root_dir(&data).exists());
 
         // 3. Refusal after copying into `updates\source\<digest>` deletes internal copy via Drop
         //    guard and preserves external folder and signed staged folder.
@@ -1894,7 +2086,7 @@ mod tests {
                 close_mock_launches: no_mocks(),
             }),
         };
-        let (refusal, verified) = *refusing_resident
+        let err = *refusing_resident
             .install_source_with(
                 &ext_pkg,
                 &expected,
@@ -1909,8 +2101,9 @@ mod tests {
                 |_| false,
             )
             .unwrap_err();
-        assert_eq!(refusal.error, UpdateError::InProgress);
-        assert_eq!(verified.unwrap().package_digest, pkg_digest);
+        assert_eq!(err.refusal.error, UpdateError::InProgress);
+        assert_eq!(err.reason, Some("phase2_refused"));
+        assert_eq!(err.verified.unwrap().package_digest, pkg_digest);
         assert!(!internal_stage.exists());
         assert!(ext_pkg.is_dir());
         assert!(signed_stage.join("keep-signed").exists());
@@ -2031,7 +2224,7 @@ mod tests {
             }),
         };
         let open_mock = gate.begin_launch().unwrap();
-        let (refusal, _) = *resident
+        let err = *resident
             .install_source_with(
                 &ext_pkg,
                 &expected,
@@ -2046,7 +2239,8 @@ mod tests {
                 |_| false,
             )
             .unwrap_err();
-        assert_eq!(refusal.error, UpdateError::MockRunning);
+        assert_eq!(err.refusal.error, UpdateError::MockRunning);
+        assert_eq!(err.reason, Some("mock_running"));
         assert!(ext_pkg.is_dir());
         drop(open_mock);
         drop(resident);
