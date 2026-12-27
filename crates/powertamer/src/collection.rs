@@ -213,19 +213,6 @@ impl<T> Source<T> {
         self.generation += 1;
     }
 
-    /// Freshness for `demand`: telemetry demands (`Owner::Connection(_)`) stay fresh for at
-    /// least twice the source's current floor so a budget slowdown never marks readings stale
-    /// every cycle (ADR 0037 §4; ADR 0040 §4). Core demands keep their own freshness unchanged
-    /// (ADR 0004 §§2–5; ADR 0040 §4).
-    fn fresh_for(&self, demand: &Demand) -> Duration {
-        match (demand.owner, demand.cadence) {
-            (Owner::Connection(_), Cadence::Every(_)) => {
-                demand.fresh_for.max(self.floor.saturating_mul(2))
-            }
-            _ => demand.fresh_for,
-        }
-    }
-
     /// The latest reading if it covers `signals`.
     fn covering(&self, signals: Signals) -> Option<&Reading<T>> {
         self.latest
@@ -682,7 +669,7 @@ impl<T: Sample> Collection<T> {
                         let stale = reading
                             .value
                             .is_ok()
-                            .then(|| reading.at.checked_add(source.fresh_for(&entry.demand)))
+                            .then(|| reading.at.checked_add(self.fresh_for(&entry.demand)))
                             .flatten();
                         return Some(stale.map_or(at, |stale| stale.min(at)));
                     }
@@ -694,7 +681,7 @@ impl<T: Sample> Collection<T> {
                                 && !(number == reading.acquisition.number
                                     && kind == Delivered::Stale) =>
                         {
-                            reading.at.checked_add(source.fresh_for(&entry.demand))
+                            reading.at.checked_add(self.fresh_for(&entry.demand))
                         }
                         (Some(_), _) => None,
                         // No reading yet: the call's timeout ends the wait with `source_timeout`.
@@ -850,7 +837,7 @@ impl<T: Sample> Collection<T> {
         };
         match &reading.value {
             // Only a value ages into `stale`; a failure stays unavailable (ADR 0037 §3).
-            Ok(_) if now.saturating_duration_since(reading.at) >= source.fresh_for(demand) => {
+            Ok(_) if now.saturating_duration_since(reading.at) >= self.fresh_for(demand) => {
                 Observation::Stale { at: reading.at }
             }
             Ok(value) => Observation::Fresh {
@@ -985,10 +972,38 @@ impl<T: Sample> Collection<T> {
             .min_by_key(|&(id, due, _)| (due, id))
     }
 
+    /// How often the source is really read for its periodic demands: the fastest period asked,
+    /// no faster than the source's current floor (ADR 0040 §4). `None` without one.
+    fn acquisition_interval(&self, source: SourceId) -> Option<Duration> {
+        let fastest = self
+            .demands
+            .values()
+            .filter(|entry| entry.demand.source == source)
+            .filter_map(|entry| match entry.demand.cadence {
+                Cadence::Every(period) => Some(period),
+                Cadence::Once { .. } => None,
+            })
+            .min()?;
+        Some(fastest.max(self.sources.get(&source)?.floor))
+    }
+
+    /// Age at which a reading turns stale for `demand`. Periodic telemetry: twice the interval
+    /// the source is read at, whatever the subscriber asked for (ADR 0040 §4). Core consumers
+    /// and one-shots keep the freshness they gave (ADR 0004 §§2-5).
+    fn fresh_for(&self, demand: &Demand) -> Duration {
+        match (demand.owner, demand.cadence) {
+            (Owner::Connection(_), Cadence::Every(_)) => self
+                .acquisition_interval(demand.source)
+                .map_or(demand.fresh_for, |interval| interval.saturating_mul(2)),
+            _ => demand.fresh_for,
+        }
+    }
+
+    /// For a one-shot: whether the latest reading already answers it.
     fn has_fresh_reading(demand: &Demand, source: &Source<T>, now: Instant) -> bool {
-        source.covering(demand.signals).is_some_and(|reading| {
-            now.saturating_duration_since(reading.at) < source.fresh_for(demand)
-        })
+        source
+            .covering(demand.signals)
+            .is_some_and(|reading| now.saturating_duration_since(reading.at) < demand.fresh_for)
     }
 
     /// Releases expired one-shots, except one whose `source_timeout` is not delivered yet.

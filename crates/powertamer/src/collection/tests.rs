@@ -124,16 +124,19 @@ fn overlapping_consumers_share_reads_and_keep_independent_delivery_and_detail() 
     collection.release(fast);
     let slowed = next + ms(1_000);
     // The slow subscriber may take the newer reading one second after its last delivery,
-    // which wakes the driver; that reading then turns stale (800 ms after it) before the
-    // slow subscriber's next read.
+    // which wakes the driver. The source is now read once a second, so the next read comes
+    // before that reading turns stale (2 s after it, ADR 0040 §4).
     let paced = now + ms(1_000);
     assert_eq!(collection.next_wake(next), Some(paced));
     assert!(collection.delivered(slow, paced));
-    let stale = next + ms(800);
-    assert_eq!(collection.next_wake(paced), Some(stale));
-    assert!(collection.delivered(slow, stale));
-    assert_eq!(collection.next_wake(stale), Some(slowed));
+    assert_eq!(collection.next_wake(paced), Some(slowed));
     assert_eq!(collection.start_due(slowed).unwrap().signals, SUMMARY);
+    let stale = next + ms(2_000);
+    assert_eq!(collection.next_wake(slowed), Some(stale));
+    assert_eq!(
+        collection.observe(slow, stale),
+        Observation::Stale { at: next }
+    );
 }
 
 #[test]
@@ -769,4 +772,57 @@ fn replace_connection_with_one_shot_drops_unowned_history_ring() {
         collection.observe(live, now),
         Observation::Fresh { .. }
     ));
+}
+
+#[test]
+fn telemetry_turns_stale_at_twice_the_interval_the_source_is_really_read_at() {
+    let mut collection = Collection::default();
+    collection.register(CPU, ms(1_000)).unwrap();
+    let t0 = Instant::now();
+    let demand = |connection, interval| Demand {
+        source: CPU,
+        owner: Owner::Connection(connection),
+        cadence: Cadence::Every(ms(interval)),
+        signals: SUMMARY,
+        fresh_for: ms(2_000),
+    };
+    let slow = collection.request(demand(1, 5_000), t0).unwrap();
+    let fast = collection.request(demand(2, 1_000), t0).unwrap();
+    let first = collection.start_due(t0).unwrap();
+    assert!(collection.finish(first, t0, t0, Some(CpuSample)));
+    assert!(collection.delivered(slow, t0));
+
+    // Read every second for the fast client: stale at 2 s for both (the example of ADR 0040 §4).
+    let fresh = |collection: &Collection<CpuSample>, at| {
+        matches!(collection.observe(slow, at), Observation::Fresh { .. })
+    };
+    assert!(fresh(&collection, t0 + ms(1_999)));
+    assert!(!fresh(&collection, t0 + ms(2_000)));
+
+    // Alone, the slow client has the source read every 5 s: one normal cycle is never stale.
+    assert_eq!(collection.replace_connection(2, &[], t0), Ok(Vec::new()));
+    assert_eq!(collection.observe(fast, t0), Observation::Absent);
+    let due = t0 + ms(5_000);
+    assert!(fresh(&collection, t0 + ms(2_000)));
+    assert_eq!(collection.next_wake(t0), Some(due));
+    assert!(fresh(&collection, due));
+    let _blocked = collection.start_due(due).unwrap();
+    assert_eq!(collection.next_wake(due), Some(t0 + ms(10_000)));
+    assert!(fresh(&collection, t0 + ms(9_999)));
+    assert!(!fresh(&collection, t0 + ms(10_000)));
+
+    // A fast client comes back: the source is read every second again.
+    collection.request(demand(3, 1_000), due).unwrap();
+    assert!(!fresh(&collection, due));
+
+    // A one-shot does not change how often the source is read.
+    collection.disconnect(3);
+    let once = Demand {
+        cadence: Cadence::Once {
+            deadline: due + ms(500),
+        },
+        ..demand(4, 1_000)
+    };
+    collection.request(once, due).unwrap();
+    assert!(fresh(&collection, due));
 }
