@@ -94,7 +94,7 @@ each option serves, and drop any option that has none.
 
 Put each setting at the simplest level that fits:
 
-- **Normal, then advanced** (fine adjustment): always visible in the settings.
+- **Normal, then advanced** (fine adjustment): available in the settings, whatever the mode.
 - **Developer:** visible in the app only while developer mode is on
   ([ADR 0027](docs/adr/0027-developer-mode-gates-channel-switching.md)), like the developer options
   of Android. These settings help someone who works on PowerTamer or looks for a bug; neither an
@@ -107,7 +107,9 @@ ADRs 0032, 0035, 0036 and 0041, and the ADR planned in #380, call the file-only 
 "advanced". Those stay file only; they do not move to the advanced level above.
 
 Never place in developer mode a setting that an ordinary user may need. When developer mode is
-turned off, its settings return to their defaults or stay visible; none keeps acting unseen.
+turned off
+([ADR 0027 §4](docs/adr/0027-developer-mode-gates-channel-switching.md#4-turning-it-off)), its
+settings are hidden and return to their defaults, so none keeps acting unseen.
 
 This never makes a safety, recovery or security mechanism optional, and does not replace an ADR
 or the owner's direction where one is required.
