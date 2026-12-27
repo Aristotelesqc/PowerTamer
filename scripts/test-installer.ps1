@@ -392,10 +392,10 @@ Assert-Restarted $first
 $first = Get-Core
 
 Write-Host '7. An install that fails during the copy starts PowerTamer again, and the next one repairs it.'
-# Remove powertamer-ui.exe so PtPrepare passes, then deny adding files to the install folder so
-# Tauri fails while copying it without blocking logs\, updates\ or cli\.
+# Remove powertamer-ui.exe so PtPrepare passes, then deny adding files (WD) to the install folder so
+# Tauri fails while copying it without blocking existing files or logs\, updates\ and cli\.
 Remove-Item -LiteralPath $window -Force
-icacls $app /deny '*S-1-1-0:(AD)' | Out-Null
+icacls $app /deny '*S-1-1-0:(WD)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not block creating files in the install folder.' }
 try {
     Install 2
