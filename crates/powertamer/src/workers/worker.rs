@@ -176,7 +176,7 @@ fn execute_off_command(
 
     // 2. Hardware pre-check (GetVCPFeatureAndVCPFeatureReply).
     let pre_read = {
-        let _permit = shared.semaphore.acquire(&*shared.clock, None);
+        let _permit = shared.semaphore.acquire_normal(&*shared.clock, None);
         shared.ddc.get_vcp(resource_id, VCP_POWER_MODE).ok()
     };
     let value_before = match evaluate_off_hardware_precheck(pre_read, trigger, &quirk) {
@@ -282,7 +282,7 @@ fn execute_off_command(
         }
 
         let res = {
-            let permit = shared.semaphore.acquire(&*shared.clock, None);
+            let permit = shared.semaphore.acquire_normal(&*shared.clock, None);
             let recheck = {
                 let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
                 check_off_preconditions(shared, &state, key, resource_id, generation, &quirk)
@@ -375,7 +375,7 @@ fn execute_off_command(
     }
 
     let post_read = {
-        let _permit = shared.semaphore.acquire(&*shared.clock, None);
+        let _permit = shared.semaphore.acquire_normal(&*shared.clock, None);
         shared.ddc.get_vcp(resource_id, VCP_POWER_MODE).ok()
     };
 
@@ -647,7 +647,7 @@ fn verify_fallback_wake(
             }
             clock.sleep_ms(FALLBACK_VERIFY_INTERVAL_MS);
         }
-        let Some(permit) = shared.semaphore.acquire(clock, Some(deadline)) else {
+        let Some(permit) = shared.semaphore.acquire_restore(clock, Some(deadline)) else {
             break;
         };
         // A native DDC call is synchronous. Start and accept reads only inside the budget.
@@ -676,7 +676,7 @@ fn read_exact_power(
     authorize()?;
     let permit = shared
         .semaphore
-        .acquire(&*shared.clock, cmd.deadline_ms)
+        .acquire_restore(&*shared.clock, cmd.deadline_ms)
         .ok_or("ddc_permit_unavailable")?;
     authorize()?;
     let result = shared.ddc.get_vcp(resource_id, VCP_POWER_MODE);
@@ -1359,7 +1359,10 @@ fn execute_restore_command(
             break;
         }
 
-        let Some(_permit) = shared.semaphore.acquire(&*shared.clock, cmd.deadline_ms) else {
+        let Some(_permit) = shared
+            .semaphore
+            .acquire_restore(&*shared.clock, cmd.deadline_ms)
+        else {
             write_err = Some(DdcError::ApiError {
                 op: "shutdown_budget",
                 code: 0,
@@ -1693,7 +1696,7 @@ fn execute_restore_command(
     {
         shared
             .semaphore
-            .acquire(&*shared.clock, cmd.deadline_ms)
+            .acquire_restore(&*shared.clock, cmd.deadline_ms)
             .and_then(|_permit| {
                 let result = shared.ddc.get_vcp(resource_id, VCP_POWER_MODE);
                 log_followup_read(shared, resource_id, cmd, &result);

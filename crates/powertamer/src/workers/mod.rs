@@ -44,8 +44,15 @@ const SNAPSHOT_RECORD_ID_MAX_BYTES: usize = 128;
 #[cfg(any(windows, test))]
 pub const END_SESSION_BUDGET_MS: u64 = 1_500;
 
+const RECONCILE_DDC_PERMIT_BUDGET_MS: u64 = 2_000;
+
+struct DdcSemaphoreState {
+    permits: usize,
+    waiting_restore: usize,
+}
+
 struct DdcSemaphore {
-    permits: Mutex<usize>,
+    state: Mutex<DdcSemaphoreState>,
     cv: Condvar,
 }
 
@@ -55,25 +62,103 @@ struct SemaphorePermit<'a> {
 
 impl Drop for SemaphorePermit<'_> {
     fn drop(&mut self) {
-        let mut count = self.sem.permits.lock().unwrap_or_else(|p| p.into_inner());
-        *count = count.saturating_add(1);
-        self.sem.cv.notify_one();
+        let mut state = self.sem.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.permits = state.permits.saturating_add(1);
+        self.sem.cv.notify_all();
+    }
+}
+
+struct RestoreWaiterGuard<'a> {
+    sem: &'a DdcSemaphore,
+    active: bool,
+}
+
+impl Drop for RestoreWaiterGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let mut state = self.sem.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.waiting_restore = state.waiting_restore.saturating_sub(1);
+            if state.waiting_restore == 0 && state.permits > 0 {
+                self.sem.cv.notify_all();
+            }
+        }
     }
 }
 
 impl DdcSemaphore {
     fn new(max_permits: usize) -> Self {
         Self {
-            permits: Mutex::new(max_permits.max(1)),
+            state: Mutex::new(DdcSemaphoreState {
+                permits: max_permits.max(1),
+                waiting_restore: 0,
+            }),
             cv: Condvar::new(),
         }
     }
 
+    #[cfg(test)]
     fn acquire(&self, clock: &dyn Clock, deadline_ms: Option<u64>) -> Option<SemaphorePermit<'_>> {
-        let mut count = self.permits.lock().unwrap_or_else(|p| p.into_inner());
+        self.acquire_normal(clock, deadline_ms)
+    }
+
+    fn acquire_restore(
+        &self,
+        clock: &dyn Clock,
+        deadline_ms: Option<u64>,
+    ) -> Option<SemaphorePermit<'_>> {
+        // Declared before `state` so on unwind the mutex releases before `waiter` drops.
+        let mut waiter = RestoreWaiterGuard {
+            sem: self,
+            active: false,
+        };
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.permits > 0 {
+            state.permits -= 1;
+            return Some(SemaphorePermit { sem: self });
+        }
+        state.waiting_restore = state.waiting_restore.saturating_add(1);
+        waiter.active = true;
         loop {
-            if *count > 0 {
-                *count -= 1;
+            if state.permits > 0 {
+                state.permits -= 1;
+                waiter.active = false;
+                state.waiting_restore = state.waiting_restore.saturating_sub(1);
+                if state.waiting_restore == 0 && state.permits > 0 {
+                    self.cv.notify_all();
+                }
+                return Some(SemaphorePermit { sem: self });
+            }
+            if let Some(deadline) = deadline_ms {
+                let now = clock.now_monotonic_ms();
+                if now >= deadline {
+                    waiter.active = false;
+                    state.waiting_restore = state.waiting_restore.saturating_sub(1);
+                    if state.waiting_restore == 0 && state.permits > 0 {
+                        self.cv.notify_all();
+                    }
+                    return None;
+                }
+                let slice = (deadline - now).min(25);
+                let (next, _) = self
+                    .cv
+                    .wait_timeout(state, Duration::from_millis(slice))
+                    .unwrap_or_else(|p| p.into_inner());
+                state = next;
+            } else {
+                state = self.cv.wait(state).unwrap_or_else(|p| p.into_inner());
+            }
+        }
+    }
+
+    fn acquire_normal(
+        &self,
+        clock: &dyn Clock,
+        deadline_ms: Option<u64>,
+    ) -> Option<SemaphorePermit<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if state.permits > 0 && state.waiting_restore == 0 {
+                state.permits -= 1;
                 return Some(SemaphorePermit { sem: self });
             }
             if let Some(deadline) = deadline_ms {
@@ -84,11 +169,11 @@ impl DdcSemaphore {
                 let slice = (deadline - now).min(25);
                 let (next, _) = self
                     .cv
-                    .wait_timeout(count, Duration::from_millis(slice))
+                    .wait_timeout(state, Duration::from_millis(slice))
                     .unwrap_or_else(|p| p.into_inner());
-                count = next;
+                state = next;
             } else {
-                count = self.cv.wait(count).unwrap_or_else(|p| p.into_inner());
+                state = self.cv.wait(state).unwrap_or_else(|p| p.into_inner());
             }
         }
     }
@@ -246,6 +331,7 @@ struct PoolShared {
     restore_observations: Mutex<RestoreObservations>,
     active_workers: Arc<AtomicUsize>,
     done: Arc<WorkerDone>,
+    coordinator_abandoned: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     fail_worker_spawn: std::sync::atomic::AtomicBool,
 }
@@ -331,10 +417,25 @@ impl MonitorWorkerPool {
                     mu: Mutex::new(()),
                     cv: Condvar::new(),
                 }),
+                coordinator_abandoned: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 fail_worker_spawn: std::sync::atomic::AtomicBool::new(false),
             }),
         }
+    }
+
+    /// Marks the coordinator thread as abandoned at exit (lock-free fence).
+    #[cfg(any(windows, test))]
+    pub(crate) fn abandon_coordinator(&self) {
+        self.shared
+            .coordinator_abandoned
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Returns whether the coordinator thread has been abandoned at exit.
+    #[cfg(any(windows, test))]
+    pub(crate) fn is_coordinator_abandoned(&self) -> bool {
+        self.shared.is_coordinator_abandoned()
     }
 
     fn key(resource_id: &str) -> String {
@@ -522,6 +623,11 @@ impl PoolShared {
 }
 
 impl PoolShared {
+    fn is_coordinator_abandoned(&self) -> bool {
+        self.coordinator_abandoned
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Whether automatic writes to this monitor are blocked, by a yield of this session or by a
     /// `relinquished` record (ADR 0005 §1). Only reads the journal, so it may run under the pool
     /// lock.
@@ -582,3 +688,93 @@ impl PoolShared {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod ddc_semaphore_tests {
+    use super::DdcSemaphore;
+    use crate::clock::test_support::FakeClock;
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn restore_waiter_acquires_before_normal_waiter_on_release() {
+        let clock = Arc::new(FakeClock::new(1_000));
+        let sem = Arc::new(DdcSemaphore::new(1));
+        let order = Arc::new(Mutex::new(Vec::new()));
+
+        // Hold the sole permit so both waiters block.
+        let permit = sem.acquire_normal(&*clock, None).expect("initial permit");
+
+        let (normal_started_tx, normal_started_rx) = mpsc::channel();
+        let normal_sem = Arc::clone(&sem);
+        let normal_clock = Arc::clone(&clock);
+        let normal_order = Arc::clone(&order);
+        let normal_thread = std::thread::spawn(move || {
+            normal_started_tx.send(()).expect("signal normal start");
+            let _p = normal_sem
+                .acquire_normal(&*normal_clock, None)
+                .expect("normal permit");
+            normal_order.lock().unwrap().push("normal");
+        });
+        normal_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("normal started");
+        std::thread::sleep(Duration::from_millis(25));
+
+        let (restore_acquired_tx, restore_acquired_rx) = mpsc::channel();
+        let (restore_release_tx, restore_release_rx) = mpsc::channel();
+        let restore_sem = Arc::clone(&sem);
+        let restore_clock = Arc::clone(&clock);
+        let restore_order = Arc::clone(&order);
+        let restore_thread = std::thread::spawn(move || {
+            let _p = restore_sem
+                .acquire_restore(&*restore_clock, None)
+                .expect("restore permit");
+            restore_order.lock().unwrap().push("restore");
+            restore_acquired_tx
+                .send(())
+                .expect("signal restore acquired");
+            restore_release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("wait restore release");
+        });
+
+        let wait_deadline = Instant::now() + Duration::from_secs(5);
+        while sem.state.lock().unwrap().waiting_restore == 0 {
+            assert!(
+                Instant::now() < wait_deadline,
+                "restore waiter did not register"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Release the sole permit: restore must acquire before normal.
+        drop(permit);
+        restore_acquired_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("restore acquired");
+        assert_eq!(*order.lock().unwrap(), ["restore"]);
+        assert_eq!(sem.state.lock().unwrap().waiting_restore, 0);
+
+        restore_release_tx.send(()).expect("release restore");
+        restore_thread.join().expect("join restore");
+        normal_thread.join().expect("join normal");
+        assert_eq!(*order.lock().unwrap(), ["restore", "normal"]);
+    }
+
+    #[test]
+    fn restore_waiter_deadline_clears_priority_counter() {
+        use crate::clock::Clock as _;
+        let clock = FakeClock::new(1_000);
+        let now = clock.now_monotonic_ms();
+        let sem = DdcSemaphore::new(1);
+        let permit = sem.acquire_normal(&clock, None).expect("initial permit");
+
+        // Expired deadline returns None and does not leave waiting_restore stuck.
+        assert!(sem.acquire_restore(&clock, Some(now)).is_none());
+        assert_eq!(sem.state.lock().unwrap().waiting_restore, 0);
+
+        drop(permit);
+        assert!(sem.acquire_normal(&clock, Some(now + 50)).is_some());
+    }
+}

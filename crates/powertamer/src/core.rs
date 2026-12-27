@@ -719,10 +719,15 @@ enum CoordinatorJob {
 }
 
 #[cfg(windows)]
+const COORDINATOR_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[cfg(windows)]
 struct MonitorRuntime {
     pool: std::sync::Arc<crate::workers::MonitorWorkerPool>,
     tx: std::sync::mpsc::Sender<CoordinatorJob>,
     handle: Option<std::thread::JoinHandle<()>>,
+    finished: std::sync::mpsc::Receiver<()>,
+    shutdown_result: Option<bool>,
     notifier: Option<crate::platform::window::WindowNotifier>,
     logger: std::sync::Arc<Logger>,
     clock: std::sync::Arc<dyn crate::clock::Clock>,
@@ -752,16 +757,28 @@ impl MonitorRuntime {
         logger: std::sync::Arc<Logger>,
     ) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<CoordinatorJob>();
+        let (finished_tx, finished) = std::sync::mpsc::channel::<()>();
         let worker_pool = std::sync::Arc::clone(&pool);
         let coord_logger = std::sync::Arc::clone(&logger);
         let handle = std::thread::Builder::new()
             .name("powertamer-coord".to_string())
-            .spawn(move || coordinator_loop(worker_pool, own_session_id, &coord_logger, rx))
+            .spawn(move || {
+                struct FinishedGuard(std::sync::mpsc::Sender<()>);
+                impl Drop for FinishedGuard {
+                    fn drop(&mut self) {
+                        let _ = self.0.send(());
+                    }
+                }
+                let _finished = FinishedGuard(finished_tx);
+                coordinator_loop(worker_pool, own_session_id, &coord_logger, rx);
+            })
             .ok();
         Self {
             pool,
             tx,
             handle,
+            finished,
+            shutdown_result: None,
             notifier: None,
             logger,
             clock,
@@ -787,10 +804,13 @@ impl MonitorRuntime {
         logger: std::sync::Arc<Logger>,
         lock_timeout_reader: LockTimeoutReader,
     ) -> Self {
+        let (_finished_tx, finished) = std::sync::mpsc::channel::<()>();
         Self {
             pool,
             tx,
             handle: None,
+            finished,
+            shutdown_result: None,
             notifier: None,
             logger,
             clock,
@@ -804,6 +824,40 @@ impl MonitorRuntime {
             lighting: None,
             mutations_allowed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             update_draining: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    /// Stops the coordinator thread with bounded waiting.
+    ///
+    /// Returns `true` when the coordinator exited and was joined cleanly, or `false` when it was
+    /// abandoned and detached so exit does not block behind a stalled monitor driver. Idempotent.
+    pub(crate) fn shutdown(&mut self, ending_session: bool) -> bool {
+        let Some(handle) = self.handle.take() else {
+            return self.shutdown_result.unwrap_or(true);
+        };
+        if ending_session {
+            self.pool.abandon_coordinator();
+        }
+        let _ = self.tx.send(CoordinatorJob::Shutdown);
+        let exited = if ending_session {
+            self.finished.try_recv().is_ok()
+        } else {
+            self.finished
+                .recv_timeout(COORDINATOR_SHUTDOWN_TIMEOUT)
+                .is_ok()
+        };
+        if exited {
+            let _ = handle.join();
+            self.shutdown_result = Some(true);
+            true
+        } else {
+            self.pool.abandon_coordinator();
+            drop(handle);
+            if !ending_session {
+                self.logger.warn("coordinator_abandoned_at_exit", &[]);
+            }
+            self.shutdown_result = Some(false);
+            false
         }
     }
 
@@ -935,9 +989,8 @@ impl MonitorRuntime {
 #[cfg(windows)]
 impl Drop for MonitorRuntime {
     fn drop(&mut self) {
-        let _ = self.tx.send(CoordinatorJob::Shutdown);
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
+        if self.handle.is_some() {
+            let _ = self.shutdown(false);
         }
     }
 }
@@ -953,6 +1006,9 @@ fn coordinator_loop(
     use crate::platform::wts;
 
     while let Ok(job) = rx.recv() {
+        if pool.is_coordinator_abandoned() {
+            break;
+        }
         match job {
             CoordinatorJob::StartupReconcile {
                 locked,
@@ -2007,6 +2063,7 @@ pub fn run(
         // A night-time restart must not turn the lights on: the debt is paid at the next start.
         runtime.keep_lighting_debt_for_next_start();
     }
+    let coordinator_clean = runtime.shutdown(ending_session);
     drop(runtime);
     drop(pool);
     if ending_session {
@@ -2015,7 +2072,7 @@ pub fn run(
         drop(journal);
         guard.release_quiet();
     } else {
-        if mutations_allowed.load(std::sync::atomic::Ordering::Acquire) {
+        if coordinator_clean && mutations_allowed.load(std::sync::atomic::Ordering::Acquire) {
             journal.close_clean(&logger);
         }
         drop(config_lock_lease);
@@ -3551,6 +3608,261 @@ mod tests {
             assert_eq!(obs.user_quit, expect_user_quit);
         }
 
+        drop(logger);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    struct HungCoordinatorFixture {
+        dir: PathBuf,
+        jdir: PathBuf,
+        logger: Arc<Logger>,
+        journal: Arc<crate::journal::store::JournalWriter>,
+        pool: Arc<crate::workers::MonitorWorkerPool>,
+        _ddc: Arc<crate::monitors::ddc::test_support::FakeDdcBackend>,
+        runtime: MonitorRuntime,
+        gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+        released_rx: std::sync::mpsc::Receiver<()>,
+    }
+
+    #[cfg(windows)]
+    fn setup_hung_coordinator_fixture(name: &str) -> HungCoordinatorFixture {
+        use crate::clock::test_support::FakeClock;
+        use crate::gate::MutationGate as _;
+        use crate::gate::test_support::FakeGate;
+        use crate::journal::store::{JournalWriter, RealJournalFs};
+        use crate::monitors::ddc::test_support::{FakeDdcBackend, FakeMonitorBehavior};
+        use crate::monitors::discovery::test_support::FakeDiscovery;
+        use crate::monitors::identity::DiscoverySnapshot;
+        use crate::monitors::policy::{MonitorInstanceSettings, OffTrigger, SessionAuth};
+        use crate::monitors::quirks::QUIRKS_TABLE;
+        use crate::workers::{DEFAULT_MAX_CONCURRENT_DDC, MonitorWorkerPool};
+        use std::sync::{Condvar, Mutex, mpsc};
+
+        const MON_A: &str =
+            r"\\?\DISPLAY#AUS2700#5&00000001&0&UID0001#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+        let dir = temp_test_dir(name);
+        let jdir = dir.join("journal");
+        let logger = Arc::new(Logger::open(&dir).expect("open logger"));
+        let clock = Arc::new(FakeClock::new(1_709_210_096_789));
+        let gate = FakeGate::new();
+        let lease = gate.try_acquire().expect("acquire fake gate");
+        let journal = Arc::new(JournalWriter::open(
+            lease,
+            jdir.clone(),
+            Some(1),
+            Arc::new(RealJournalFs),
+            Arc::clone(&clock) as Arc<dyn crate::clock::Clock>,
+            &logger,
+        ));
+        let ddc = Arc::new(FakeDdcBackend::new());
+        ddc.set_monitor(MON_A, FakeMonitorBehavior::default());
+        let discovery = Arc::new(FakeDiscovery::new(DiscoverySnapshot {
+            monitors: vec![FakeDiscovery::make_monitor(r"\\.\DISPLAY1", MON_A)],
+            ambiguous: Vec::new(),
+        }));
+        let auth = SessionAuth {
+            own_session_id: Some(1),
+            active_console_session_id: Some(1),
+            remote_or_disconnected: false,
+            foreign_console_unreadable: false,
+        };
+        let pool = Arc::new(MonitorWorkerPool::with_options(
+            auth,
+            Arc::clone(&journal),
+            Arc::clone(&ddc) as Arc<dyn crate::monitors::ddc::DdcBackend>,
+            discovery,
+            Arc::clone(&clock) as Arc<dyn crate::clock::Clock>,
+            Arc::clone(&logger),
+            DEFAULT_MAX_CONCURRENT_DDC,
+            QUIRKS_TABLE,
+            0,
+        ));
+        pool.set_instance_settings(
+            MON_A,
+            MonitorInstanceSettings {
+                opted_in: true,
+                wake_at_lock_screen: true,
+            },
+        );
+        let _ = pool.refresh_discovery_only();
+        pool.request_off_managed(OffTrigger::DisplayOff);
+        pool.wait_idle_for_test();
+        assert_eq!(journal.entries().len(), 1);
+
+        // Return VCP_POWER_ON once the hung read is released so we verify abandonment fences
+        // reconcile_with_snapshot from removing the journal entry.
+        ddc.set_monitor(
+            MON_A,
+            FakeMonitorBehavior {
+                read_result_override: Some(Ok(crate::monitors::VCP_POWER_ON)),
+                ..FakeMonitorBehavior::default()
+            },
+        );
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (released_tx, released_rx) = mpsc::channel();
+        let gate_pair = Arc::new((Mutex::new(false), Condvar::new()));
+        let hook_gate = Arc::clone(&gate_pair);
+        ddc.before_next_read(Box::new(move || {
+            let _ = entered_tx.send(());
+            let (mu, cv) = &*hook_gate;
+            let mut released = mu.lock().unwrap_or_else(|p| p.into_inner());
+            while !*released {
+                released = cv.wait(released).unwrap_or_else(|p| p.into_inner());
+            }
+            let _ = released_tx.send(());
+        }));
+
+        let runtime = MonitorRuntime::new(
+            Arc::clone(&pool),
+            Some(1),
+            Some(false),
+            Arc::clone(&clock) as Arc<dyn crate::clock::Clock>,
+            Arc::clone(&logger),
+        );
+        runtime.send(CoordinatorJob::DisplayChangeReconcile {
+            locked: Some(false),
+            display_state: DisplayState::On,
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("coordinator entered hung DDC read");
+
+        HungCoordinatorFixture {
+            dir,
+            jdir,
+            logger,
+            journal,
+            pool,
+            _ddc: ddc,
+            runtime,
+            gate: gate_pair,
+            released_rx,
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shutdown_false_bounds_stalled_coordinator_and_preserves_journal() {
+        use crate::journal::codec::parse_journal;
+        use std::time::{Duration, Instant};
+
+        let HungCoordinatorFixture {
+            dir,
+            jdir,
+            logger,
+            journal,
+            pool,
+            _ddc,
+            mut runtime,
+            gate,
+            released_rx,
+        } = setup_hung_coordinator_fixture("shutdown_false_hung_coord");
+
+        let t0 = Instant::now();
+        let clean = runtime.shutdown(false);
+        let elapsed = t0.elapsed();
+
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "shutdown(false) blocked behind hung DDC read: {elapsed:?}"
+        );
+        assert!(!clean);
+        assert!(pool.is_coordinator_abandoned());
+
+        // Calling shutdown again is idempotent and does not log a duplicate warning.
+        assert!(!runtime.shutdown(false));
+
+        logger.flush();
+        let log_txt = fs::read_to_string(dir.join("core.log")).expect("read log");
+        assert_eq!(
+            log_txt.matches("coordinator_abandoned_at_exit").count(),
+            1,
+            "expected exactly one coordinator_abandoned_at_exit warning: {log_txt}"
+        );
+
+        let journal_txt = fs::read_to_string(jdir.join("session-1.json")).expect("read journal");
+        let parsed = parse_journal(&journal_txt).expect("valid journal json");
+        assert_eq!(parsed.entries.len(), 1);
+
+        // Unblock the hung DDC read returning On and confirm the fenced coordinator leaves the
+        // journal record intact.
+        {
+            let (mu, cv) = &*gate;
+            *mu.lock().unwrap_or_else(|p| p.into_inner()) = true;
+            cv.notify_all();
+        }
+        released_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("read released");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(journal.entries().len(), 1);
+        let journal_txt = fs::read_to_string(jdir.join("session-1.json")).expect("read journal");
+        let parsed = parse_journal(&journal_txt).expect("valid journal json");
+        assert_eq!(parsed.entries.len(), 1);
+
+        drop(runtime);
+        drop(pool);
+        drop(journal);
+        drop(logger);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shutdown_true_returns_promptly_without_blocking_on_hung_coordinator() {
+        use crate::journal::codec::parse_journal;
+        use std::time::{Duration, Instant};
+
+        let HungCoordinatorFixture {
+            dir,
+            jdir,
+            logger,
+            journal,
+            pool,
+            _ddc,
+            mut runtime,
+            gate,
+            released_rx,
+        } = setup_hung_coordinator_fixture("shutdown_true_hung_coord");
+
+        let (clean, elapsed) = {
+            let _held_log = logger.lock_for_test();
+            let t0 = Instant::now();
+            let clean = runtime.shutdown(true);
+            (clean, t0.elapsed())
+        };
+
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "shutdown(true) blocked behind hung DDC read: {elapsed:?}"
+        );
+        assert!(!clean);
+        assert!(pool.is_coordinator_abandoned());
+
+        logger.flush();
+        let log_txt = fs::read_to_string(dir.join("core.log")).expect("read log");
+        assert!(!log_txt.contains("coordinator_abandoned_at_exit"));
+
+        let journal_txt = fs::read_to_string(jdir.join("session-1.json")).expect("read journal");
+        let parsed = parse_journal(&journal_txt).expect("valid journal json");
+        assert_eq!(parsed.entries.len(), 1);
+
+        {
+            let (mu, cv) = &*gate;
+            *mu.lock().unwrap_or_else(|p| p.into_inner()) = true;
+            cv.notify_all();
+        }
+        released_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("read released");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(journal.entries().len(), 1);
+
+        drop(runtime);
+        drop(pool);
+        drop(journal);
         drop(logger);
         let _ = fs::remove_dir_all(&dir);
     }
