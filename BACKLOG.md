@@ -25,10 +25,10 @@ Areas: [core](#area-core) · [monitors](#area-monitors) · [cpu](#area-cpu) · [
 | Priority | Open issues |
 | --- | ---: |
 | [p0](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap0) | 18 |
-| [p1](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap1) | 50 |
-| [p2](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap2) | 27 |
+| [p1](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap1) | 51 |
+| [p2](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap2) | 28 |
 | [p3](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3Ap3) | 11 |
-| none | 149 |
+| none | 147 |
 
 ## Workstreams
 
@@ -155,6 +155,7 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#352](https://github.com/Aristotelesqc/PowerTamer/issues/352) Updater: check and download over WinHTTP with verification · in-progress · no priority
   - [#353](https://github.com/Aristotelesqc/PowerTamer/issues/353) Updater: install, swap and rollback · in-progress · no priority
   - [#354](https://github.com/Aristotelesqc/PowerTamer/issues/354) Updater actions in the settings window · in-progress · no priority
+  - [#585](https://github.com/Aristotelesqc/PowerTamer/issues/585) Installer: replacing the programs sometimes fails, and the log does not say which file · backlog · p1
   - [#355](https://github.com/Aristotelesqc/PowerTamer/issues/355) Signed update publication in CI · backlog · no priority
   - [#366](https://github.com/Aristotelesqc/PowerTamer/issues/366) Updater setting: replace a waiting update with a newer one · backlog · no priority
   - [#391](https://github.com/Aristotelesqc/PowerTamer/issues/391) Updater setting: check certificate revocation (advanced, off by default) · backlog · no priority
@@ -165,7 +166,6 @@ Parent issues and their open sub-issues (one level deep). The counts come from G
   - [#487](https://github.com/Aristotelesqc/PowerTamer/issues/487) Installer in English and French · backlog · no priority
   - [#514](https://github.com/Aristotelesqc/PowerTamer/issues/514) Automatic update mode downloads but never installs · backlog · no priority
   - [#516](https://github.com/Aristotelesqc/PowerTamer/issues/516) Build identity: finish what ADR 0009 describes · backlog · no priority
-  - [#585](https://github.com/Aristotelesqc/PowerTamer/issues/585) Installer: replacing the programs sometimes fails, and the log does not say which file · backlog · no priority
 
 - [#59](https://github.com/Aristotelesqc/PowerTamer/issues/59) Composable profiles and meta-profile orchestration · backlog · p1 · 0/1 sub-issues closed
   - [#150](https://github.com/Aristotelesqc/PowerTamer/issues/150) Derived precedence and ownership guide with fixture references · backlog · p1
@@ -341,6 +341,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#573](https://github.com/Aristotelesqc/PowerTamer/issues/573) A core started during a recovery command stays without monitor protection | backlog | p2 | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | bug |
 | [#574](https://github.com/Aristotelesqc/PowerTamer/issues/574) Small hardening items from the review of \#568 | backlog | p2 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | enhancement |
 | [#575](https://github.com/Aristotelesqc/PowerTamer/issues/575) pwrtmr status over SSH says that PowerTamer is not running | backlog | p2 | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) | — | bug |
+| [#584](https://github.com/Aristotelesqc/PowerTamer/issues/584) Developer settings section in Settings, shown only in developer mode | backlog | p2 | — | — | enhancement |
 | [#65](https://github.com/Aristotelesqc/PowerTamer/issues/65) Startup audit: inventory, measured cost and reversible disable | backlog | p3 | — | — | — |
 | [#176](https://github.com/Aristotelesqc/PowerTamer/issues/176) Android companion app for push notifications | backlog | p3 | — | — | enhancement |
 | [#528](https://github.com/Aristotelesqc/PowerTamer/issues/528) Mock core: keep-awake from the tray does nothing, and the paused icon is wrong | backlog | p3 | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | bug |
@@ -436,7 +437,6 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | — | — |
 | [#568](https://github.com/Aristotelesqc/PowerTamer/issues/568) Adversarial audit of the Rust engine: safety, security, performance, shared modules, and expansion readiness | backlog | — | — | — | — |
 | [#582](https://github.com/Aristotelesqc/PowerTamer/issues/582) Identify processes that keep growing or hold the CPU on an always-on PC (handles, memory, CPU) | backlog | — | — | — | enhancement |
-| [#584](https://github.com/Aristotelesqc/PowerTamer/issues/584) Developer settings section in Settings, shown only in developer mode | backlog | — | — | — | enhancement |
 
 ## Area: monitors
 
@@ -571,6 +571,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#69](https://github.com/Aristotelesqc/PowerTamer/issues/69) Optional permanent load widget | backlog | p2 | — | — | — |
 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) Fans and sensors (optional module) | backlog | p2 | — | — | — |
 | [#524](https://github.com/Aristotelesqc/PowerTamer/issues/524) Monitors page: move monitors in the Windows layout (ADR 0030) | backlog | p2 | [#295](https://github.com/Aristotelesqc/PowerTamer/issues/295) | — | enhancement |
+| [#584](https://github.com/Aristotelesqc/PowerTamer/issues/584) Developer settings section in Settings, shown only in developer mode | backlog | p2 | — | — | enhancement |
 | [#65](https://github.com/Aristotelesqc/PowerTamer/issues/65) Startup audit: inventory, measured cost and reversible disable | backlog | p3 | — | — | — |
 | [#86](https://github.com/Aristotelesqc/PowerTamer/issues/86) Explore a front-view cube for the app icon | backlog | p3 | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | — |
 | [#258](https://github.com/Aristotelesqc/PowerTamer/issues/258) RenderRail: evaluate Vision-as-a-Tool and hybrid perceptual inspection | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
@@ -641,7 +642,6 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#564](https://github.com/Aristotelesqc/PowerTamer/issues/564) Configurable notifications across PowerTamer, Windows, the tray and the taskbar | backlog | — | — | — | — |
 | [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | — | — |
 | [#568](https://github.com/Aristotelesqc/PowerTamer/issues/568) Adversarial audit of the Rust engine: safety, security, performance, shared modules, and expansion readiness | backlog | — | — | — | — |
-| [#584](https://github.com/Aristotelesqc/PowerTamer/issues/584) Developer settings section in Settings, shown only in developer mode | backlog | — | — | — | enhancement |
 
 ## Area: platform
 
@@ -670,6 +670,7 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) RenderRail: consolidate the UI component library and build an extractable, project-agnostic graphical development harness | backlog | p1 | — | — | enhancement |
 | [#240](https://github.com/Aristotelesqc/PowerTamer/issues/240) Implement generalized persistent mutation ownership and recovery (ADR 0016) | backlog | p1 | [#36](https://github.com/Aristotelesqc/PowerTamer/issues/36) | — | — |
 | [#529](https://github.com/Aristotelesqc/PowerTamer/issues/529) CI: build and test the core and the window as a stable build | backlog | p1 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
+| [#585](https://github.com/Aristotelesqc/PowerTamer/issues/585) Installer: replacing the programs sometimes fails, and the log does not say which file | backlog | p1 | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | bug |
 | [#60](https://github.com/Aristotelesqc/PowerTamer/issues/60) Advanced developer diagnostics, Windows event tracing and decision replay | backlog | p2 | — | — | — |
 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) Fans and sensors (optional module) | backlog | p2 | — | — | — |
 | [#122](https://github.com/Aristotelesqc/PowerTamer/issues/122) Fan Control backend: generated configurations switched with -c | backlog | p2 | [#119](https://github.com/Aristotelesqc/PowerTamer/issues/119) | — | — |
@@ -698,7 +699,6 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#559](https://github.com/Aristotelesqc/PowerTamer/issues/559) UI scripts: mitigate Windows local-account lockout risk from fresh-profile Chrome launches | backlog | — | — | — | bug |
 | [#560](https://github.com/Aristotelesqc/PowerTamer/issues/560) Pre-flight locked-PC automation readiness diagnostic (pwrtmr diagnose locked) | backlog | — | — | — | enhancement |
 | [#568](https://github.com/Aristotelesqc/PowerTamer/issues/568) Adversarial audit of the Rust engine: safety, security, performance, shared modules, and expansion readiness | backlog | — | — | — | — |
-| [#585](https://github.com/Aristotelesqc/PowerTamer/issues/585) Installer: replacing the programs sometimes fails, and the log does not say which file | backlog | — | [#57](https://github.com/Aristotelesqc/PowerTamer/issues/57) | — | bug |
 
 ## Area: docs
 
