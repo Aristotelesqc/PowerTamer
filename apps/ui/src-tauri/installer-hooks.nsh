@@ -40,7 +40,6 @@ Var PtStartResult ; 0 when the core was started again, else an error.
 Var PtFileError   ; Win32 error code from the last file write probe, or 0.
 Var PtFileHolders ; Program/service names holding the last probed file, or "".
 Var PtRmDiag      ; Short Restart Manager status when PtFileHolders returns "".
-Var PtProbeExisted ; 1 when the last failed copy probe found an existing file.
 Var PtTimeH       ; Output high DWORD from PtReadFileTime.
 Var PtTimeL       ; Output low DWORD from PtReadFileTime.
 Var PtUiTimeH     ; Pre-copy timestamp snapshot for powertamer-ui.exe.
@@ -966,7 +965,9 @@ Function ${UN}PtWaitFile
   Exch $1
   Push $2
   Push $3
+  Push $4
   StrCpy $PtFileError 0
+  StrCpy $4 0 ; Original file attributes when FILE_ATTRIBUTE_READONLY is cleared, else 0.
   ${Do}
     System::Call 'kernel32::GetFileAttributesW(w r0) i .r2 ?e'
     Pop $3
@@ -982,7 +983,15 @@ Function ${UN}PtWaitFile
       ${If} $3 = 0
         IntOp $3 $2 & 1 ; FILE_ATTRIBUTE_READONLY
         ${If} $3 <> 0
-          SetFileAttributes "$0" NORMAL ; NSIS replaces a read-only file too.
+          IntOp $3 $2 - 1
+          ${If} $3 = 0
+            StrCpy $3 0x80 ; FILE_ATTRIBUTE_NORMAL
+          ${EndIf}
+          System::Call 'kernel32::SetFileAttributesW(w r0, i r3) i .r3'
+          ${If} $3 <> 0
+          ${AndIf} $4 = 0
+            StrCpy $4 $2
+          ${EndIf}
         ${EndIf}
       ${EndIf}
     ${EndIf}
@@ -1003,12 +1012,16 @@ Function ${UN}PtWaitFile
     ${EndIf}
     StrCpy $PtFileError $3
     ${If} $1 <= 0
+      ${If} $4 <> 0
+        System::Call 'kernel32::SetFileAttributesW(w r0, i r4)'
+      ${EndIf}
       StrCpy $0 0
       ${Break}
     ${EndIf}
     Sleep 500
     IntOp $1 $1 - 1
   ${Loop}
+  Pop $4
   Pop $3
   Pop $2
   Pop $1
@@ -1203,7 +1216,7 @@ FunctionEnd
 
 ; Probes whether a program file can be replaced (or created when missing).
 ; Input: full path (lower), display name (upper). Output: "" when OK, else "<name> (error <e>[, held by: ...])".
-; Sets $PtFileError, $PtFileHolders, and $PtProbeExisted for the caller.
+; Sets $PtFileError and $PtFileHolders for the caller.
 Function PtProbeCopyFile
   Exch $0 ; display name
   Exch
@@ -1213,7 +1226,6 @@ Function PtProbeCopyFile
   Push $4
   StrCpy $PtFileError 0
   StrCpy $PtFileHolders ""
-  StrCpy $PtProbeExisted 0
   ; GENERIC_WRITE, share 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
   System::Call 'kernel32::CreateFileW(w r1, i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p .r2 ?e'
   Pop $3
@@ -1232,7 +1244,6 @@ Function PtProbeCopyFile
       StrCpy $0 "$0 (error $3)"
     ${EndIf}
   ${Else}
-    StrCpy $PtProbeExisted 1
     StrCpy $PtFileError $3
     Push $1
     Call PtFileHolders
@@ -1258,10 +1269,6 @@ Function .onInstFailed
   ${If} $PtLock P<> 0
     Push $0
     Push $1
-    Push $2
-    Push $3
-    Push $4
-    Push $5
     Push $R0
     StrCpy $0 0 ; 1 when at least one executable timestamp changed since PtPrepare finished.
     Push "$INSTDIR\powertamer-ui.exe"
@@ -1282,21 +1289,13 @@ Function .onInstFailed
     ${OrIf} $PtTimeL != $PtClientTimeL
       StrCpy $0 1
     ${EndIf}
-    StrCpy $1 "" ; Concatenated failing file diagnostics.
-    StrCpy $2 "" ; First failing file display name.
-    StrCpy $3 0  ; First failing file existed flag.
-    StrCpy $4 0  ; First failing file Win32 error.
-    StrCpy $5 "" ; First failing file holders.
+    StrCpy $1 "" ; Concatenated post-failure probe diagnostics.
     Push "$INSTDIR\powertamer-ui.exe"
     Push "powertamer-ui.exe"
     Call PtProbeCopyFile
     Pop $R0
     ${If} $R0 != ""
       StrCpy $1 $R0
-      StrCpy $2 "powertamer-ui.exe"
-      StrCpy $3 $PtProbeExisted
-      StrCpy $4 $PtFileError
-      StrCpy $5 $PtFileHolders
     ${EndIf}
     Push "$INSTDIR\powertamer.exe"
     Push "powertamer.exe"
@@ -1305,10 +1304,6 @@ Function .onInstFailed
     ${If} $R0 != ""
       ${If} $1 == ""
         StrCpy $1 $R0
-        StrCpy $2 "powertamer.exe"
-        StrCpy $3 $PtProbeExisted
-        StrCpy $4 $PtFileError
-        StrCpy $5 $PtFileHolders
       ${Else}
         StrCpy $1 "$1; $R0"
       ${EndIf}
@@ -1320,10 +1315,6 @@ Function .onInstFailed
     ${If} $R0 != ""
       ${If} $1 == ""
         StrCpy $1 $R0
-        StrCpy $2 "cli\pwrtmr.exe"
-        StrCpy $3 $PtProbeExisted
-        StrCpy $4 $PtFileError
-        StrCpy $5 $PtFileHolders
       ${Else}
         StrCpy $1 "$1; $R0"
       ${EndIf}
@@ -1335,35 +1326,25 @@ Function .onInstFailed
     ${If} $R0 != ""
       ${If} $1 == ""
         StrCpy $1 $R0
-        StrCpy $2 "uninstall.exe"
-        StrCpy $3 $PtProbeExisted
-        StrCpy $4 $PtFileError
-        StrCpy $5 $PtFileHolders
       ${Else}
         StrCpy $1 "$1; $R0"
       ${EndIf}
     ${EndIf}
-    ${If} $1 == ""
-      Push "failed before or during copy (no locked program file found)"
-    ${ElseIf} $0 = 1
-      Push "failed during copy: $1"
-    ${ElseIf} $2 == "powertamer-ui.exe"
-    ${AndIf} $3 = 1
-    ${AndIf} $4 = 32
-      Push "failed before copy: $1"
-    ${ElseIf} $2 == "powertamer-ui.exe"
-    ${AndIf} $3 = 1
-    ${AndIf} $5 != ""
-      Push "failed before copy: $1"
+    ${If} $0 = 1
+      ${If} $1 != ""
+        Push "failed during copy (files changed; post-failure probe: $1)"
+      ${Else}
+        Push "failed during copy (files changed; post-failure probe: no locked file found)"
+      ${EndIf}
     ${Else}
-      Push "failed during copy: $1"
+      ${If} $1 != ""
+        Push "failed after checks (no file changed; stage uncertain; post-failure probe: $1)"
+      ${Else}
+        Push "failed after checks (no file changed; stage uncertain; post-failure probe: no locked file found)"
+      ${EndIf}
     ${EndIf}
     Call PtLog
     Pop $R0
-    Pop $5
-    Pop $4
-    Pop $3
-    Pop $2
     Pop $1
     Pop $0
   ${EndIf}
@@ -1402,8 +1383,8 @@ FunctionEnd
     ; variable is empty when it did not run.
     StrCpy $PtCoreStopped 1
   ${EndIf}
-  ; Record executable timestamps before Tauri touches any file so .onInstFailed can tell whether
-  ; copying had already started.
+  ; Record executable timestamps before Tauri touches any file so .onInstFailed can report whether
+  ; any executable timestamp changed.
   Push "$INSTDIR\powertamer-ui.exe"
   Call PtReadFileTime
   StrCpy $PtUiTimeH $PtTimeH

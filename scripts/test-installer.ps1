@@ -367,18 +367,37 @@ $first = Get-Core
 Write-Host '6b. An install waits for powertamer-ui.exe, succeeds when released in time, and refuses otherwise.'
 $window = Join-Path $app 'powertamer-ui.exe'
 $ready = Join-Path $work 'ui-held.ready'
-Remove-Item -LiteralPath $ready -ErrorAction SilentlyContinue
-$holderCmd = "`$h = [IO.File]::Open('$($window.Replace("'", "''"))', 'Open', 'Read', 'Read'); " +
-    "try { [IO.File]::WriteAllText('$($ready.Replace("'", "''"))', 'held'); Start-Sleep -Seconds 3 } " +
-    "finally { `$h.Close() }"
+$released = Join-Path $work 'ui-held.released'
+Remove-Item -LiteralPath $ready, $released -ErrorAction SilentlyContinue
+$windowEsc = $window.Replace("'", "''")
+$coreEsc = $core.Replace("'", "''")
+$readyEsc = $ready.Replace("'", "''")
+$releasedEsc = $released.Replace("'", "''")
+$holderCmd = "`$h = [IO.File]::Open('$windowEsc', 'Open', 'Read', 'Read'); " +
+    "try { " +
+    "[IO.File]::WriteAllText('$readyEsc', 'held'); " +
+    "`$deadline = [DateTime]::UtcNow.AddSeconds(20); " +
+    "while (Get-Process -Name powertamer -ErrorAction SilentlyContinue | Where-Object { `$_.Path -eq '$coreEsc' }) { " +
+    "if ([DateTime]::UtcNow -gt `$deadline) { throw 'Core did not exit within 20 s.' } " +
+    "Start-Sleep -Milliseconds 100 } " +
+    "Start-Sleep -Seconds 2; " +
+    "[IO.File]::WriteAllText('$releasedEsc', [DateTime]::UtcNow.ToString('o')) " +
+    "} finally { `$h.Close() }"
 $holder = Start-Program (Get-Process -Id $PID).Path @('-NoProfile', '-Command', $holderCmd)
 Wait-Until 'the test process holds powertamer-ui.exe' { Test-Path -LiteralPath $ready }
 Install 0
+$installDone = [DateTime]::UtcNow
 Wait-Until 'the short UI holder has ended' { $holder.HasExited }
 if ($holder.ExitCode -ne 0) { throw "The short UI holder ended with $($holder.ExitCode)." }
+if (-not (Test-Path -LiteralPath $released)) { throw 'The installer finished before powertamer-ui.exe was released.' }
+$releasedAt = [DateTime]::Parse((Get-Content -LiteralPath $released -Raw).Trim(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+if ($installDone -lt $releasedAt) {
+    throw "The installer finished ($($installDone.ToString('o'))) before powertamer-ui.exe was released ($($releasedAt.ToString('o')))."
+}
 Assert-Installed
 Assert-Restarted $first
 $first = Get-Core
+Set-Marks
 $before = Get-Marks
 $held = [IO.File]::Open($window, 'Open', 'Read', 'Read')
 try {
@@ -404,9 +423,9 @@ try {
 }
 $last = (Get-Log)[-3..-1]
 if ($last[0] -cnotlike '*core stopped by: clean quit (*' -or
-    $last[1] -cnotlike '*failed during copy: powertamer-ui.exe (error 5)' -or
+    $last[1] -cnotlike '*failed after checks (no file changed; stage uncertain; post-failure probe: powertamer-ui.exe (error 5))' -or
     $last[2] -cnotlike '*core started again (result 0)') {
-    throw "The install did not fail during the copy: $($last -join ' | ')"
+    throw "The install did not fail after checks as expected: $($last -join ' | ')"
 }
 Assert-Restarted $first
 $first = Get-Core

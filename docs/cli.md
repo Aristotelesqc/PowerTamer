@@ -29,8 +29,10 @@ A refusal ends with code 2 and changes no file. If a program starts again during
 installer also ends with code 2, but some files may already be replaced: run it again. After such a
 failed copy, a silent install starts PowerTamer again at once; otherwise it starts when the installer
 window is closed. `%LOCALAPPDATA%\PowerTamer\logs\installer.log` says which step ended the core and,
-when a file cannot be replaced or a copy fails, the stage, file name, Windows error code, and holding
-program or service names when Restart Manager reports them (never user paths).
+when `PtPrepare` refuses a locked file before copying (`before copy`), or when `.onInstFailed` runs
+after checks (reporting whether any executable timestamp changed plus a post-failure probe, marking
+`stage uncertain` when no file changed), the file name, Windows error code, and holding program or
+service names when Restart Manager reports them (never user paths).
 
 The uninstaller works the same way, but never ends a core by force and does not start one after a
 removal. When the core could not confirm that its monitors are on again, a message says so.
