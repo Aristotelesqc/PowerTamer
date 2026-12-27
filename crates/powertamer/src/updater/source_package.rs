@@ -1061,8 +1061,9 @@ fn valid_sha40(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Refuses text that could break the line or hide something. The zero-width joiners U+200C and
-/// U+200D stay allowed: emoji and some scripts need them.
+/// Refuses text that could break the line, change its direction or carry invisible characters,
+/// such as the tag characters from U+E0000, which can spell a hidden sentence. The zero-width
+/// joiners U+200C and U+200D stay allowed: emoji and some scripts need them.
 fn validate_commit_subject(subject: &str) -> Result<(), SourcePackageError> {
     if subject.chars().count() > MAX_COMMIT_SUBJECT_CHARS {
         return Err(SourcePackageError::ManifestMalformed(format!(
@@ -1073,12 +1074,16 @@ fn validate_commit_subject(subject: &str) -> Result<(), SourcePackageError> {
         c.is_control()
             || matches!(
                 c,
-                '\u{061C}'
+                '\u{00AD}'
+                    | '\u{061C}'
+                    | '\u{180E}'
                     | '\u{200B}'
                     | '\u{200E}'..='\u{200F}'
                     | '\u{2028}'..='\u{202E}'
-                    | '\u{2060}'..='\u{2069}'
+                    | '\u{2060}'..='\u{206F}'
                     | '\u{FEFF}'
+                    | '\u{FFF9}'..='\u{FFFB}'
+                    | '\u{E0000}'..='\u{E007F}'
             )
     }) {
         return Err(SourcePackageError::ManifestMalformed(
@@ -1894,6 +1899,8 @@ mod tests {
             ("zwsp", "fix\u{200B}spoof".to_owned()),
             ("wj", "fix\u{2060}spoof".to_owned()),
             ("bom", "fix\u{FEFF}spoof".to_owned()),
+            ("shy", "fix\u{00AD}spoof".to_owned()),
+            ("tag", "fix\u{E0068}\u{E0069}".to_owned()),
             ("long", "a".repeat(MAX_COMMIT_SUBJECT_CHARS + 1)),
         ] {
             let mut bad_subject = sample_manifest_value();
