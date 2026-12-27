@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-26
-- Partially supersedes: [ADR 0044](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that) §1 (deletion of internal source copy on refusal/failure, replaced by a durable source candidate slot) and [§2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names) (split revocable preparation consent vs explicit installation confirmation, for opt-in upstream `dev` preparation only); [ADR 0029](0029-pr-mock-preview-launcher.md#3-preview-manager-cfgpowertamer_mock--developer_mode-298-299) §3 ("Never auto-compile" and normal-quit preview-build draining, for opt-in upstream `dev` source preparation only)
+- Partially supersedes: [ADR 0044](0044-source-install-through-core.md#1-the-core-installs-a-source-package-and-only-that) §1 (deletion of internal source copy on refusal/failure, replaced by a durable source candidate slot) and [§2](0044-source-install-through-core.md#2-one-approval-bound-to-what-it-names) (split preparation approval vs explicit installation confirmation, for builds of merged `dev` commits prepared through the core, in the background or by hand); [ADR 0029](0029-pr-mock-preview-launcher.md#3-preview-manager-cfgpowertamer_mock--developer_mode-298-299) §3 ("Never auto-compile" and normal-quit preview-build draining, for opt-in upstream `dev` source preparation only)
 - Amends: [ADR 0034](0034-update-in-installer-folder.md#2-the-swap-touches-only-the-program-files) §2 (`files[]` allowlist for bundled `tools\pt-build.exe` on `local` and `dev` channels, and worker cancellation on updates/uninstalls); [ADR 0029](0029-pr-mock-preview-launcher.md#2-build-manager-toolspt-build-297) §§2, [4](0029-pr-mock-preview-launcher.md#4-honest-cooperative-trust-model-anti-toctou-admission-and-mock-only-execution), [5](0029-pr-mock-preview-launcher.md#5-installation-manager--dual-mode-installps1-and-local---signed-transition-300-57) (managed internal Git mirror, bundled tool provenance, and `General -> Updates` daily source-prep flow); [ADR 0046](0046-source-install-gates.md#1-packaged-host-refusal-entry-point-and-trial-timing) §1 (virtualization probe scope, agent-initiated updates through the running core, trial (a)/(b) split, and `expected_package_digest`)
 - Extends: [ADR 0035](0035-command-line-client.md#14-parity-with-the-interface-the-command-line-grows-with-every-feature) §14 (day-one `pwrtmr` CLI parity for all source-prep settings, triggers, status, cancellation, and installation actions)
 - Builds on: [ADR 0004](0004-tier-state-machine.md), [ADR 0006](0006-contracts-protocol-mock.md), [ADR 0009](0009-releases-channels-updater.md), [ADR 0021](0021-dev-before-first-release.md), [ADR 0025](0025-update-modes-pinning-downgrade.md), [ADR 0027](0027-developer-mode-gates-channel-switching.md), [ADR 0028](0028-in-app-mock-launcher.md), [ADR 0036](0036-updater-staged-build-and-capability-names.md), [ADR 0038](0038-resident-update-lock-transition.md)
@@ -70,7 +70,8 @@ preparation code lands.
     [ADR 0029 §2](0029-pr-mock-preview-launcher.md#2-build-manager-toolspt-build-297)).
 - **Worker coordination on updates and uninstalls (Owner choice 2B).** An active build is
   cancelled, and its process tree has ended, before a signed update, a source update (**Update and
-  restart**), or an uninstall replaces or removes any file. Compiled pieces stay in the build
+  restart**), or an uninstall replaces or removes any file. If it has not ended after a bounded
+  wait, nothing is replaced or removed, and the refusal says why. Compiled pieces stay in the build
   cache, so little work is lost. The worker runs strictly unelevated (never via
   [ADR 0007](0007-elevated-helper.md)), never holds `update.lock` or `staging.lock` (§3), and
   never runs from a candidate checkout.
@@ -214,8 +215,9 @@ preparation code lands.
   - is cleared only by an explicit **Discard** action or by a successful replacement (with a
     bounded retention policy pruning superseded, unreferenced digest directories without touching an
     active build or the ready candidate).
-  - **Copy-in-progress safety:** The worker never deletes a candidate directory while
-    `update-tx.json` exists or while the core holds `staging.lock`.
+  - **Copy-in-progress safety:** Only the core deletes candidate directories, while it holds
+    `staging.lock` and no `update-tx.json` exists. The worker only adds them. Superseded ones wait
+    until a core runs.
   A candidate that fails its first start remains recorded by package digest (not version), so it
   does not block another build sharing the same pre-publication version number
   ([ADR 0021 §2](0021-dev-before-first-release.md#2-versions-and-build-identity-before-publication),
@@ -403,10 +405,11 @@ until the owner reviews the revised text and formally accepts it.*
   - Windows reboot with a ready candidate in `updates\source-candidates\` (durable candidate
     survives and never auto-installs);
   - failed newer build preserving the previous valid candidate, explicit **Discard**, bounded
-    retention cleanup, and worker refusing to delete a candidate while `update-tx.json` exists or
-    while the core holds `staging.lock`;
+    retention cleanup by the core alone (never by the worker, and never while `update-tx.json`
+    exists or without `staging.lock`);
   - strict separation from ADR 0036 `updates\staged\`, plus cancellation and tree-exit before
-    signed updates, **Update and restart**, and uninstalls (preserving build cache);
+    signed updates, **Update and restart**, and uninstalls (preserving build cache), and a refusal
+    that changes no file when the tree does not end in time;
   - Windows-safe Git isolation (empty environment, `GIT_CONFIG_NOSYSTEM=1`, disabled user/global
     config blocking `filter.*`, `diff.*.textconv`, `core.fsmonitor`, `core.sshCommand`,
     `include.*`, `includeIf.*`, `alias.*`, `url.*.insteadOf`; `GIT_ALLOW_PROTOCOL=https`;
