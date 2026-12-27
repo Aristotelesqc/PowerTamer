@@ -1122,6 +1122,17 @@ fn execute_restore_command(
                 ("reason", FieldValue::Str("no_authorizing_record")),
             ],
         );
+        // The Off this restore was queued for left no record, so the lock timer that asked for it
+        // has to be armed again, as after a finished restore.
+        let callback = shared
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .on_restore_succeeded
+            .clone();
+        if let Some(callback) = callback {
+            callback();
+        }
         return;
     };
     let primary_record = first.record_id.clone();
