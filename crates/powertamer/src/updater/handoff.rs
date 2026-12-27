@@ -901,6 +901,19 @@ impl Resident {
                 );
             }
         }
+        // The sweep below must never reach a folder of the caller (ADR 0046 §1).
+        if !matches!(
+            tx::package_is_in_source_root(package_path, data_dir),
+            Ok(false)
+        ) {
+            return refused(
+                UpdateError::ArchiveInvalid,
+                blocked_by(gates),
+                Some("invalid_package_path"),
+                None,
+                None,
+            );
+        }
         // Safe because no transaction is active and we hold exclusive `staging.lock`.
         if tx::cleanup_all_source_stages(data_dir).is_err() {
             return refused(
@@ -2063,6 +2076,42 @@ mod tests {
         assert!(err.verified.is_none());
         assert!(old_pkg.is_dir());
         assert!(!tx::source_root_dir(&data).exists());
+
+        // 2c. A package inside `updates\source\`, or that folder itself, is refused before the
+        //     sweep, however the path is written, and nothing in it is deleted.
+        let inside = tx::source_root_dir(&data).join("callers-package");
+        fs::create_dir_all(&inside).unwrap();
+        fs::write(inside.join("keep"), b"caller").unwrap();
+        for package in [
+            inside.clone(),
+            tx::source_root_dir(&data),
+            ext_pkg
+                .join("..")
+                .join("data")
+                .join("updates")
+                .join("SOURCE")
+                .join("callers-package"),
+        ] {
+            let err = *resident
+                .install_source_with(
+                    &package,
+                    &expected,
+                    GateInputs::CLEAR,
+                    &exe,
+                    &install,
+                    &data,
+                    "local",
+                    "0.1.0-local",
+                    "v0.1.0-local",
+                    "src-2c",
+                    |_| false,
+                )
+                .unwrap_err();
+            assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
+            assert_eq!(err.reason, Some("invalid_package_path"));
+            assert!(inside.join("keep").exists(), "{}", package.display());
+        }
+        fs::remove_dir_all(tx::source_root_dir(&data)).unwrap();
 
         // 3. Refusal after copying into `updates\source\<digest>` deletes internal copy via Drop
         //    guard and preserves external folder and signed staged folder.

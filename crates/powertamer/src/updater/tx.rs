@@ -706,6 +706,28 @@ pub(crate) fn cleanup_source_stage_dir(dir: &Path) {
     }
 }
 
+/// Whether `package_dir` is `updates\source\` or lies inside it, where the sweep of
+/// [`cleanup_all_source_stages`] would delete a folder of the caller (ADR 0046 §1).
+///
+/// Compares resolved paths, since `..`, a link or a short name can lead there too. An error means
+/// that Windows could not tell.
+pub(crate) fn package_is_in_source_root(package_dir: &Path, data_dir: &Path) -> io::Result<bool> {
+    let resolve = |path: &Path| match install_env::final_path(path) {
+        Ok(path) => Ok(Some(path)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    };
+    // With either folder missing, the sweep has nothing of the caller to delete.
+    let (Some(root), Some(package)) = (resolve(&source_root_dir(data_dir))?, resolve(package_dir)?)
+    else {
+        return Ok(false);
+    };
+    Ok(
+        install_env::normalize_for_compare(&package) == install_env::normalize_for_compare(&root)
+            || install_env::path_is_inside(&package, &root),
+    )
+}
+
 /// Removes all internal source package copies under `updates\source\` without touching signed
 /// `updates\staged\` (ADR 0036 §2, ADR 0044 §1) or any caller folder.
 pub(crate) fn cleanup_all_source_stages(data_dir: &Path) -> io::Result<()> {
