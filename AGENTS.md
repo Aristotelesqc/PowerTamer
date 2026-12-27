@@ -86,6 +86,22 @@ intent and compare alternatives. Record deliberate departures and owner decision
 Avoid exposing contract fields merely because they exist. Design navigation and cross-module
 tasks early, independently of engineering implementation order.
 
+**When two or more behaviors are good, offer them as a setting.** If different people or
+situations genuinely need different behaviors, do not pick one for everyone: make the most
+conservative one the default (the one that acts least, loses nothing and is easiest to undo) and
+offer the others in the settings. Hesitation between designs is not enough: name the situation
+each option serves, and drop any option that has none.
+
+Put each setting at the simplest level that fits: normal; advanced, for fine adjustment; or
+developer, shown only in developer mode
+([ADR 0027](docs/adr/0027-developer-mode-gates-channel-switching.md)), for diagnostics and
+dogfooding. Never place in developer mode a setting that an ordinary user may need. When developer
+mode is turned off, its settings return to their defaults or stay visible; none keeps acting
+unseen.
+
+This never makes a safety, recovery or security mechanism optional, and does not replace an ADR
+or the owner's direction where one is required.
+
 Distinguish four kinds of acceptance in tickets and reviews:
 
 - **UX acceptance** requires the owner's review of the tasks, wording, interactions and state
