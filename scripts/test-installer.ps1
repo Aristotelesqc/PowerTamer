@@ -396,9 +396,10 @@ if ($installDone -lt $releasedAt) {
 }
 Assert-Installed
 Assert-Restarted $first
-$first = Get-Core
+Stop-Core
 Set-Marks
 $before = Get-Marks
+$first = Start-Core
 $held = [IO.File]::Open($window, 'Open', 'Read', 'Read')
 try {
     Install 2
