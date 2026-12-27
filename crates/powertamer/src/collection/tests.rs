@@ -490,3 +490,283 @@ fn one_shots_cannot_start_a_history_ring() {
     );
     assert_eq!(collection.history_bytes(), 0);
 }
+
+#[test]
+fn telemetry_freshness_follows_source_floor_even_below_period_and_core_stays_independent() {
+    let mut collection = Collection::default();
+    collection.register(CPU, ms(1_000)).unwrap();
+    let t0 = Instant::now();
+    let make_demand = |owner, interval_ms| Demand {
+        source: CPU,
+        owner,
+        cadence: Cadence::Every(ms(interval_ms)),
+        signals: SUMMARY,
+        fresh_for: ms(2_000),
+    };
+    let slow = collection
+        .request(make_demand(Owner::Connection(1), 5_000), t0)
+        .unwrap();
+    let fast = collection
+        .request(make_demand(Owner::Connection(2), 1_000), t0)
+        .unwrap();
+    let core = collection
+        .request(make_demand(Owner::Core, 1_000), t0)
+        .unwrap();
+
+    collection.set_floor(CPU, ms(3_000));
+    assert_eq!(collection.accepted_interval(slow), Some(ms(5_000)));
+    assert_eq!(collection.accepted_interval(fast), Some(ms(3_000)));
+
+    let first = collection.start_due(t0).unwrap();
+    assert!(collection.finish(first, t0, t0, Some(CpuSample)));
+    assert!(collection.delivered(slow, t0));
+    assert!(collection.delivered(fast, t0));
+    assert!(collection.delivered(core, t0));
+
+    let at_2s = t0 + ms(2_000);
+    assert!(matches!(
+        collection.observe(slow, at_2s),
+        Observation::Fresh { at, .. } if at == t0
+    ));
+    assert!(matches!(
+        collection.observe(fast, at_2s),
+        Observation::Fresh { at, .. } if at == t0
+    ));
+    assert_eq!(
+        collection.observe(core, at_2s),
+        Observation::Stale { at: t0 }
+    );
+    assert!(collection.delivered(core, at_2s));
+
+    // Next call starts at t = 3 s and blocks without a newer reading.
+    let at_3s = t0 + ms(3_000);
+    let _blocked = collection.start_due(at_3s).unwrap();
+    let at_6s = t0 + ms(6_000);
+    assert_eq!(collection.next_wake(at_3s), Some(at_6s));
+    assert!(matches!(
+        collection.observe(slow, at_6s - ms(1)),
+        Observation::Fresh { at, .. } if at == t0
+    ));
+    assert_eq!(
+        collection.observe(slow, at_6s),
+        Observation::Stale { at: t0 }
+    );
+    assert_eq!(
+        collection.observe(fast, at_6s),
+        Observation::Stale { at: t0 }
+    );
+    assert!(collection.delivered(slow, at_6s));
+    assert!(!collection.delivered(slow, at_6s));
+    assert!(collection.delivered(fast, at_6s));
+}
+
+#[test]
+fn replace_connection_at_full_capacity_preserves_source_and_counts_net_capacity() {
+    let mut collection = Collection::default();
+    for index in 0..8u16 {
+        collection.register(SourceId(index), ms(100)).unwrap();
+    }
+    let now = Instant::now();
+    let demand_for = |connection, source, signals| Demand {
+        source: SourceId(source),
+        owner: Owner::Connection(connection),
+        cadence: Cadence::Every(ms(1_000)),
+        signals,
+        fresh_for: ms(2_000),
+    };
+
+    // Fill all 48 connection slots (8 connections * 6 sources).
+    let mut conn0_ids = Vec::new();
+    let mut conn1_source0 = None;
+    for connection in 0..8u64 {
+        for source in 0..6u16 {
+            let id = collection
+                .request(demand_for(connection, source, SUMMARY), now)
+                .unwrap();
+            if connection == 0 {
+                conn0_ids.push(id);
+            } else if connection == 1 && source == 0 {
+                conn1_source0 = Some(id);
+            }
+        }
+    }
+    let conn1_source0 = conn1_source0.unwrap();
+    assert_eq!(collection.demands.len(), MAX_SUBSCRIPTIONS - CORE_RESERVE);
+    assert_eq!(
+        collection.request(demand_for(9, 6, SUMMARY), now),
+        Err(AdmissionError::Capacity)
+    );
+
+    // Populate latest, history, and an in-flight call on SourceId(0).
+    let first = collection.start_due(now).unwrap();
+    assert_eq!(first.source, SourceId(0));
+    collection.retain_history(conn0_ids[0], now).unwrap();
+    assert!(collection.finish(first, now, now, Some(CpuSample)));
+    let next_at = now + ms(1_000);
+    let second = collection.start_due(next_at).unwrap();
+    assert_eq!(second.source, SourceId(0));
+    assert!(collection.finish(second, next_at, next_at, Some(CpuSample)));
+    let in_flight = collection.start_due(next_at + ms(1_000)).unwrap();
+    assert_eq!(in_flight.source, SourceId(0));
+    let epoch_before = collection.sources[&SourceId(0)].epoch;
+    let generation_before = collection.sources[&SourceId(0)].generation;
+
+    // Grow SourceId(0)'s signals in place while keeping all 48 connection slots occupied.
+    let mut replace_grow: Vec<_> = (0..6u16)
+        .map(|source| {
+            let signals = if source == 0 { EXTENDED } else { SUMMARY };
+            demand_for(0, source, signals)
+        })
+        .collect();
+    let results = collection
+        .replace_connection(0, &replace_grow, next_at + ms(1_000))
+        .unwrap();
+    assert_eq!(results.len(), 6);
+    assert_eq!(results[0], Ok(conn0_ids[0]));
+    assert!(results.iter().all(Result::is_ok));
+    assert_eq!(collection.demands.len(), MAX_SUBSCRIPTIONS - CORE_RESERVE);
+    assert_eq!(collection.sources[&SourceId(0)].epoch, epoch_before);
+    assert!(collection.is_current(in_flight));
+    assert_eq!(
+        collection.sources[&SourceId(0)].generation,
+        generation_before + 1
+    );
+    assert!(matches!(
+        collection.observe(conn1_source0, next_at + ms(1_000)),
+        Observation::Fresh { .. }
+    ));
+    assert_eq!(
+        collection
+            .read_history(conn0_ids[0], next_at + ms(1_000))
+            .unwrap()
+            .entries
+            .len(),
+        2
+    );
+
+    // Swap SourceId(5) for SourceId(6) at full capacity (48 -> 47 -> 48).
+    replace_grow[5] = demand_for(0, 6, SUMMARY);
+    let swapped = collection
+        .replace_connection(0, &replace_grow, next_at + ms(1_000))
+        .unwrap();
+    assert!(swapped.iter().all(Result::is_ok));
+    assert!(collection.has_demand(SourceId(6)));
+    assert_eq!(collection.demands.len(), MAX_SUBSCRIPTIONS - CORE_RESERVE);
+
+    // Adding a 7th source while still at 48/48 keeps the existing sources and refuses only the extra.
+    replace_grow.push(demand_for(0, 7, SUMMARY));
+    let overflow = collection
+        .replace_connection(0, &replace_grow, next_at + ms(1_000))
+        .unwrap();
+    assert_eq!(overflow[0], Ok(conn0_ids[0]));
+    assert_eq!(overflow[6], Err(AdmissionError::Capacity));
+    assert!(!collection.has_demand(SourceId(7)));
+}
+
+#[test]
+fn replace_connection_validation_failure_leaves_existing_demand_intact() {
+    let mut collection = collection();
+    let other_source = SourceId(1);
+    collection.register(other_source, ms(100)).unwrap();
+    let now = Instant::now();
+    let existing = collection
+        .request(periodic(Owner::Connection(1), 500, SUMMARY), now)
+        .unwrap();
+    let flight = collection.start_due(now).unwrap();
+    assert!(collection.finish(flight, now, now, Some(CpuSample)));
+    assert!(collection.delivered(existing, now));
+    let epoch_before = collection.sources[&CPU].epoch;
+    let generation_before = collection.sources[&CPU].generation;
+
+    let valid = periodic(Owner::Connection(1), 500, EXTENDED);
+    let invalid_cases = [
+        (
+            vec![periodic(Owner::Connection(1), 500, Signals::default())],
+            AdmissionError::NoSignal,
+        ),
+        (
+            vec![Demand {
+                source: SourceId(99),
+                ..valid
+            }],
+            AdmissionError::UnknownSource,
+        ),
+        (
+            vec![Demand {
+                fresh_for: Duration::ZERO,
+                ..valid
+            }],
+            AdmissionError::InvalidLimit,
+        ),
+        (
+            vec![Demand {
+                cadence: Cadence::Once { deadline: now },
+                ..valid
+            }],
+            AdmissionError::InvalidLimit,
+        ),
+        (
+            vec![periodic(Owner::Connection(2), 500, EXTENDED)],
+            AdmissionError::InvalidLimit,
+        ),
+        (
+            vec![valid, periodic(Owner::Connection(1), 500, SUMMARY)],
+            AdmissionError::DuplicateSource,
+        ),
+        (
+            vec![
+                valid,
+                Demand {
+                    source: other_source,
+                    ..periodic(Owner::Connection(1), 500, Signals::default())
+                },
+            ],
+            AdmissionError::NoSignal,
+        ),
+    ];
+
+    for (attempt, expected) in invalid_cases {
+        assert_eq!(
+            collection.replace_connection(1, &attempt, now),
+            Err(expected)
+        );
+        assert_eq!(collection.demands.len(), 1);
+        assert_eq!(collection.signals_of(CPU), SUMMARY);
+        assert_eq!(collection.sources[&CPU].epoch, epoch_before);
+        assert_eq!(collection.sources[&CPU].generation, generation_before);
+        assert!(matches!(
+            collection.observe(existing, now),
+            Observation::Fresh { .. }
+        ));
+    }
+}
+
+#[test]
+fn replace_connection_with_one_shot_drops_unowned_history_ring() {
+    let mut collection = collection();
+    let now = Instant::now();
+    let live = collection
+        .request(periodic(Owner::Connection(1), 500, SUMMARY), now)
+        .unwrap();
+    collection.retain_history(live, now).unwrap();
+    assert!(collection.history_bytes() > 0);
+    let flight = collection.start_due(now).unwrap();
+    assert!(collection.finish(flight, now, now, Some(CpuSample)));
+    let epoch_before = collection.sources[&CPU].epoch;
+
+    let once = Demand {
+        cadence: Cadence::Once {
+            deadline: now + ms(1_000),
+        },
+        ..periodic(Owner::Connection(1), 500, SUMMARY)
+    };
+    let result = collection.replace_connection(1, &[once], now).unwrap();
+    assert_eq!(result, vec![Ok(live)]);
+    assert_eq!(collection.history_bytes(), 0);
+    assert_eq!(collection.read_history(live, now), None);
+    assert_eq!(collection.sources[&CPU].epoch, epoch_before);
+    assert!(matches!(
+        collection.observe(live, now),
+        Observation::Fresh { .. }
+    ));
+}

@@ -213,11 +213,13 @@ impl<T> Source<T> {
         self.generation += 1;
     }
 
-    /// Freshness for `demand`, stretched to twice the floor when the source runs slower than
-    /// the demand asked (ADR 0037 §4; ADR 0040 §4), so a slowed source is not stale each cycle.
+    /// Freshness for `demand`: telemetry demands (`Owner::Connection(_)`) stay fresh for at
+    /// least twice the source's current floor so a budget slowdown never marks readings stale
+    /// every cycle (ADR 0037 §4; ADR 0040 §4). Core demands keep their own freshness unchanged
+    /// (ADR 0004 §§2–5; ADR 0040 §4).
     fn fresh_for(&self, demand: &Demand) -> Duration {
-        match demand.cadence {
-            Cadence::Every(period) if self.floor > period => {
+        match (demand.owner, demand.cadence) {
+            (Owner::Connection(_), Cadence::Every(_)) => {
                 demand.fresh_for.max(self.floor.saturating_mul(2))
             }
             _ => demand.fresh_for,
@@ -302,8 +304,7 @@ impl<T: Sample> Collection<T> {
         Ok(())
     }
 
-    pub fn request(&mut self, demand: Demand, now: Instant) -> Result<DemandId, AdmissionError> {
-        self.expire(now);
+    fn validate_demand(&self, demand: &Demand, now: Instant) -> Result<(), AdmissionError> {
         if !self.sources.contains_key(&demand.source) {
             return Err(AdmissionError::UnknownSource);
         }
@@ -315,6 +316,12 @@ impl<T: Sample> Collection<T> {
         {
             return Err(AdmissionError::InvalidLimit);
         }
+        Ok(())
+    }
+
+    pub fn request(&mut self, demand: Demand, now: Instant) -> Result<DemandId, AdmissionError> {
+        self.validate_demand(&demand, now)?;
+        self.expire(now);
         // A period shorter than the source allows is accepted at the source's interval, never
         // refused (ADR 0040 §4): `accepted_interval` reports it, and freshness follows it.
         if self.demands.len() >= MAX_SUBSCRIPTIONS {
@@ -365,6 +372,91 @@ impl<T: Sample> Collection<T> {
             .iter()
             .map(|demand| self.request(*demand, now))
             .collect()
+    }
+
+    /// Replaces every demand held by `Owner::Connection(connection)` (ADR 0040 §3):
+    /// validates the whole request before mutating anything, updates each source still named
+    /// in place (preserving its latest reading, history and epoch; re-priming if its signals
+    /// grow), releases sources no longer named, and only then admits new sources. Capacity is
+    /// therefore counted net of the connection's own prior demands.
+    pub fn replace_connection(
+        &mut self,
+        connection: u64,
+        demands: &[Demand],
+        now: Instant,
+    ) -> Result<Vec<Result<DemandId, AdmissionError>>, AdmissionError> {
+        let owner = Owner::Connection(connection);
+        let mut seen = BTreeMap::new();
+        for (index, demand) in demands.iter().enumerate() {
+            if demand.owner != owner {
+                return Err(AdmissionError::InvalidLimit);
+            }
+            if seen.insert(demand.source, index).is_some() {
+                return Err(AdmissionError::DuplicateSource);
+            }
+            self.validate_demand(demand, now)?;
+        }
+
+        self.expire(now);
+
+        let mut kept: BTreeMap<SourceId, DemandId> = BTreeMap::new();
+        let mut release = Vec::new();
+        for (&id, subscriber) in &self.demands {
+            if subscriber.demand.owner != owner {
+                continue;
+            }
+            if seen.contains_key(&subscriber.demand.source)
+                && !kept.contains_key(&subscriber.demand.source)
+            {
+                kept.insert(subscriber.demand.source, id);
+            } else {
+                release.push(id);
+            }
+        }
+
+        let mut results: Vec<Option<Result<DemandId, AdmissionError>>> = vec![None; demands.len()];
+        for (&source, &id) in &kept {
+            let index = seen[&source];
+            let demand = demands[index];
+            let current = self.signals_of(source);
+            if !current.is_empty() && !current.covers(demand.signals) {
+                self.sources
+                    .get_mut(&source)
+                    .expect("registered source")
+                    .reprime();
+            }
+            let was_retaining = {
+                let subscriber = self.demands.get_mut(&id).expect("existing demand");
+                subscriber.demand = demand;
+                subscriber.last_delivery = None;
+                subscriber.last_paced_at = None;
+                if !matches!(demand.cadence, Cadence::Every(_)) && subscriber.retain_history {
+                    subscriber.retain_history = false;
+                    true
+                } else {
+                    false
+                }
+            };
+            if was_retaining {
+                self.drop_history_if_unused(source);
+            }
+            results[index] = Some(Ok(id));
+        }
+
+        for id in release {
+            self.release(id);
+        }
+
+        for (index, demand) in demands.iter().enumerate() {
+            if results[index].is_none() {
+                results[index] = Some(self.request(*demand, now));
+            }
+        }
+
+        Ok(results
+            .into_iter()
+            .map(|entry| entry.expect("every demand resolved"))
+            .collect())
     }
 
     /// The union of the current demands' signals for `source`.
@@ -446,16 +538,21 @@ impl<T: Sample> Collection<T> {
     pub fn release(&mut self, id: DemandId) {
         if let Some(subscriber) = self.demands.remove(&id) {
             let source = subscriber.demand.source;
-            if subscriber.retain_history
-                && !self
-                    .demands
-                    .values()
-                    .any(|entry| entry.demand.source == source && entry.retain_history)
-                && let Some(source) = self.sources.get_mut(&source)
-            {
-                source.history = None;
+            if subscriber.retain_history {
+                self.drop_history_if_unused(source);
             }
             self.invalidate_unused(source);
+        }
+    }
+
+    fn drop_history_if_unused(&mut self, source: SourceId) {
+        if !self
+            .demands
+            .values()
+            .any(|entry| entry.demand.source == source && entry.retain_history)
+            && let Some(entry) = self.sources.get_mut(&source)
+        {
+            entry.history = None;
         }
     }
 
