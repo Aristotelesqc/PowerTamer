@@ -20,6 +20,24 @@ pub(crate) const CONFIG: u32 = 1;
 /// The same for `journal\`: `schema_ceilings.journal`.
 pub(crate) const JOURNAL: u32 = 1;
 
+/// The highest config and journal schema versions currently present on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DiskSchemas {
+    pub(crate) config: u32,
+    pub(crate) journal: u32,
+}
+
+impl DiskSchemas {
+    #[allow(
+        dead_code,
+        reason = "Consumed by #300 slice 4 (updates.install_source)"
+    )]
+    pub(crate) fn read(data_dir: &Path) -> Result<Self, UpdateError> {
+        let (config, journal) = on_disk(data_dir)?;
+        Ok(Self { config, journal })
+    }
+}
+
 /// The highest config and journal schema versions found under `data_dir`, in that order.
 ///
 /// Every `*.json` directly in `config\` and `journal\` counts, so the journals of all sessions do

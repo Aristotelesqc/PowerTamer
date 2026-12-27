@@ -107,7 +107,7 @@ pub(crate) struct File {
     pub(crate) sha256: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SchemaCeilings {
     pub(crate) config: u32,
@@ -119,6 +119,10 @@ impl SchemaCeilings {
     /// reads newer versions than the running one is a normal upgrade (ADR 0009 §3).
     fn read(&self, (config, journal): (u32, u32)) -> bool {
         self.config >= config && self.journal >= journal
+    }
+
+    pub(super) fn reads_disk(&self, disk: super::schemas::DiskSchemas) -> bool {
+        self.read((disk.config, disk.journal))
     }
 }
 
