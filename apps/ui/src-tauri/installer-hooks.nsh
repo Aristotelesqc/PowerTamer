@@ -37,6 +37,17 @@ Var PtCode        ; Exit code of the last `pwrtmr`.
 Var PtReply       ; Its line of output.
 Var PtCoreAtOpen  ; 1 when a core ran when the installer window opened.
 Var PtStartResult ; 0 when the core was started again, else an error.
+Var PtFileError   ; Win32 error code from the last file write probe, or 0.
+Var PtFileHolders ; Program/service names holding the last probed file, or "".
+Var PtProbeExisted ; 1 when the last failed copy probe found an existing file.
+Var PtTimeH       ; Output high DWORD from PtReadFileTime.
+Var PtTimeL       ; Output low DWORD from PtReadFileTime.
+Var PtUiTimeH     ; Pre-copy timestamp snapshot for powertamer-ui.exe.
+Var PtUiTimeL
+Var PtCoreTimeH   ; Pre-copy timestamp snapshot for powertamer.exe.
+Var PtCoreTimeL
+Var PtClientTimeH ; Pre-copy timestamp snapshot for cli\pwrtmr.exe.
+Var PtClientTimeL
 
 ; Sets OUT to 1 when TEXT starts with START.
 !macro PtStartsWith OUT TEXT START
@@ -690,26 +701,284 @@ Function ${UN}PtStopCore
   Pop $0
 FunctionEnd
 
+; Replaces the string on the stack with its basename (everything after the last \ or /), with
+; control newlines removed, so logs never include user directories or full paths.
+Function ${UN}PtBasename
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  StrLen $1 $0
+  ${DoWhile} $1 > 0
+    IntOp $1 $1 - 1
+    StrCpy $2 $0 1 $1
+    ${If} $2 == "\"
+    ${OrIf} $2 == "/"
+      IntOp $1 $1 + 1
+      StrCpy $0 $0 "" $1
+      ${Break}
+    ${EndIf}
+  ${Loop}
+  StrCpy $3 ""
+  StrLen $1 $0
+  ${For} $2 0 $1
+    ${If} $2 >= $1
+      ${Break}
+    ${EndIf}
+    Push $0
+    StrCpy $0 $0 1 $2
+    ${If} $0 != "$\r"
+    ${AndIf} $0 != "$\n"
+      StrCpy $3 "$3$0"
+    ${EndIf}
+    Pop $0
+  ${Next}
+  StrCpy $0 $3
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
+; Takes a full file path from the stack and returns a comma-separated list of unique program or
+; service names reported by Windows Restart Manager (max ~200 chars), or "" when unavailable.
+; Logs only basenames/service short names — never user paths or command lines.
+Function ${UN}PtFileHolders
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+  Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+  Push $R6
+  StrCpy $R0 ""
+  StrCpy $R1 0
+  ; CCH_RM_SESSION_KEY = 32 chars + NUL = 33 WCHARs (66 bytes; allocate 68).
+  System::Alloc 68
+  Pop $1
+  ${If} $1 P<> 0
+    StrCpy $2 0
+    StrCpy $3 -1
+    System::Call 'rstrtmgr::RmStartSession(*i .r2, i 0, p r1) i .r3'
+    System::Free $1
+    ${If} $3 == "0"
+      ; Register one file path via an explicit LPCWSTR[1] array.
+      System::Alloc 2048
+      Pop $4
+      System::Alloc 4
+      Pop $5
+      StrCpy $3 -1
+      ${If} $4 P<> 0
+      ${AndIf} $5 P<> 0
+        System::Call '*$4(&w1024 r0)'
+        System::Call '*$5(p r4)'
+        System::Call 'rstrtmgr::RmRegisterResources(i r2, i 1, p r5, i 0, p 0, i 0, p 0) i .r3'
+      ${EndIf}
+      ${If} $5 P<> 0
+        System::Free $5
+      ${EndIf}
+      ${If} $4 P<> 0
+        System::Free $4
+      ${EndIf}
+      ${If} $3 == "0"
+        StrCpy $4 0
+        StrCpy $5 0
+        StrCpy $6 0
+        StrCpy $3 -1
+        System::Call 'rstrtmgr::RmGetList(i r2, *i r4 .r4, *i r5 .r5, p 0, *i r6 .r6) i .r3'
+        ${For} $R5 0 2
+          ${If} $3 != "234" ; ERROR_MORE_DATA
+          ${OrIf} $4 <= 0
+            ${Break}
+          ${EndIf}
+          StrCpy $5 $4
+          ${If} $5 > 32
+            StrCpy $5 32
+          ${EndIf}
+          ; RM_PROCESS_INFO is 668 bytes on 32-bit x86 Unicode:
+          ; RM_UNIQUE_PROCESS (12) + strAppName[256] (512) + strServiceShortName[64] (128) + 4 DWORDs (16).
+          IntOp $7 $5 * 668
+          System::Alloc $7
+          Pop $R1
+          ${If} $R1 P= 0
+            ${Break}
+          ${EndIf}
+          StrCpy $3 -1
+          System::Call 'rstrtmgr::RmGetList(i r2, *i r4 .r4, *i r5 .r5, p r11, *i r6 .r6) i .r3'
+          ${If} $3 == "0"
+            ${Break}
+          ${EndIf}
+          System::Free $R1
+          StrCpy $R1 0
+        ${Next}
+        ${If} $3 == "0"
+        ${AndIf} $R1 P<> 0
+        ${AndIf} $5 > 0
+          StrCpy $R3 $5
+          ${For} $R2 0 $R3
+            ${If} $R2 >= $R3
+              ${Break}
+            ${EndIf}
+            IntOp $7 $R2 * 668
+            IntOp $7 $R1 + $7
+            StrCpy $9 ""
+            ; Prefer the executable basename from the live process PID (PROCESS_QUERY_LIMITED_INFORMATION).
+            System::Call '*$7(i .r4)'
+            System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r4) p .r14'
+            ${If} $R4 P<> 0
+              StrCpy $8 ""
+              System::Call 'kernel32::QueryFullProcessImageNameW(p r14, i 0, w .r8, *i ${NSIS_MAX_STRLEN}) i .r6'
+              System::Call 'kernel32::CloseHandle(p r14)'
+              ${If} $6 <> 0
+                StrCpy $9 $8
+              ${EndIf}
+            ${EndIf}
+            ${If} $9 == ""
+              IntOp $6 $7 + 524 ; strServiceShortName
+              System::Call '*$6(&w64 .r9)'
+            ${EndIf}
+            ${If} $9 == ""
+              IntOp $6 $7 + 12 ; strAppName
+              System::Call '*$6(&w256 .r9)'
+            ${EndIf}
+            ${If} $9 != ""
+              Push $9
+              Call ${UN}PtBasename
+              Pop $9
+            ${EndIf}
+            ${If} $9 != ""
+              StrLen $6 $R0
+              ${If} $6 < 200
+                ; Check exact comma-delimited token membership to avoid partial matches.
+                StrCpy $R6 0
+                ${If} $R0 != ""
+                  StrCpy $8 ", $R0, "
+                  StrLen $4 ", $9, "
+                  StrLen $5 $8
+                  IntOp $5 $5 - $4
+                  ${If} $5 >= 0
+                    ${For} $6 0 $5
+                      StrCpy $R4 $8 $4 $6
+                      ${If} $R4 == ", $9, "
+                        StrCpy $R6 1
+                        ${Break}
+                      ${EndIf}
+                    ${Next}
+                  ${EndIf}
+                ${EndIf}
+                ${If} $R6 = 0
+                  ${If} $R0 == ""
+                    StrCpy $R0 $9
+                  ${Else}
+                    StrCpy $R0 "$R0, $9"
+                  ${EndIf}
+                ${EndIf}
+              ${EndIf}
+            ${EndIf}
+          ${Next}
+        ${EndIf}
+        ${If} $R1 P<> 0
+          System::Free $R1
+        ${EndIf}
+      ${EndIf}
+      System::Call 'rstrtmgr::RmEndSession(i r2)'
+    ${EndIf}
+  ${EndIf}
+  StrCpy $0 $R0
+  Pop $R6
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+  Pop $9
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
+; Takes a full file path (lower) and display name (upper) from the stack, queries Restart Manager
+; using $PtFileError from the last PtWaitFile call, and returns a redacted log reason.
+Function ${UN}PtFormatFileInUse
+  Exch $0 ; display name
+  Exch
+  Exch $1 ; full path
+  Push $2
+  Push $1
+  Call ${UN}PtFileHolders
+  Pop $2
+  StrCpy $PtFileHolders $2
+  ${If} $2 != ""
+    StrCpy $0 "before copy: $0 is in use (error $PtFileError, held by: $2)"
+  ${Else}
+    StrCpy $0 "before copy: $0 is in use (error $PtFileError)"
+  ${EndIf}
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
 ; Takes a number of half seconds, then a file, from the stack, and gives back 1 when the file is missing
-; or can be replaced within that time. Windows refuses write access to the file of a running program.
+; or can be replaced within that time. Sets $PtFileError to the last Win32 error code on failure.
 Function ${UN}PtWaitFile
   Exch $0
   Exch
   Exch $1
   Push $2
+  Push $3
+  StrCpy $PtFileError 0
   ${Do}
-    ${IfNot} ${FileExists} "$0"
+    System::Call 'kernel32::GetFileAttributesW(w r0) i .r2 ?e'
+    Pop $3
+    ${If} $2 = -1
+      ${If} $3 = 2 ; ERROR_FILE_NOT_FOUND
+      ${OrIf} $3 = 3 ; ERROR_PATH_NOT_FOUND
+        StrCpy $PtFileError 0
+        StrCpy $0 1
+        ${Break}
+      ${EndIf}
+    ${Else}
+      IntOp $3 $2 & 16 ; FILE_ATTRIBUTE_DIRECTORY
+      ${If} $3 = 0
+        IntOp $3 $2 & 1 ; FILE_ATTRIBUTE_READONLY
+        ${If} $3 <> 0
+          SetFileAttributes "$0" NORMAL ; NSIS replaces a read-only file too.
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    ; GENERIC_WRITE, share 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
+    System::Call 'kernel32::CreateFileW(w r0, i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p .r2 ?e'
+    Pop $3
+    ${If} $2 P<> -1
+      System::Call 'kernel32::CloseHandle(p r2)'
+      StrCpy $PtFileError 0
       StrCpy $0 1
       ${Break}
     ${EndIf}
-    SetFileAttributes "$0" NORMAL ; NSIS replaces a read-only file too.
-    ClearErrors
-    FileOpen $2 "$0" a
-    ${IfNot} ${Errors}
-      FileClose $2
+    ${If} $3 = 2
+    ${OrIf} $3 = 3
+      StrCpy $PtFileError 0
       StrCpy $0 1
       ${Break}
     ${EndIf}
+    StrCpy $PtFileError $3
     ${If} $1 <= 0
       StrCpy $0 0
       ${Break}
@@ -717,6 +986,7 @@ Function ${UN}PtWaitFile
     Sleep 500
     IntOp $1 $1 - 1
   ${Loop}
+  Pop $3
   Pop $2
   Pop $1
   Exch $0
@@ -742,8 +1012,12 @@ Function ${UN}PtWaitForClient
     Call ${UN}PtWaitFile
     Pop $0
     ${If} $0 = 0
+      Push "${PT_CLIENT}"
+      Push "cli\pwrtmr.exe"
+      Call ${UN}PtFormatFileInUse
+      Pop $0
       Push "$(PtSayInUse)"
-      Push "pwrtmr.exe is in use"
+      Push "$0"
       Call ${UN}PtRefuse
     ${EndIf}
   ${EndIf}
@@ -843,8 +1117,26 @@ Function ${UN}PtPrepare
   Call ${UN}PtWaitFile
   Pop $0
   ${If} $0 = 0
+    Push "$INSTDIR\powertamer.exe"
+    Push "powertamer.exe"
+    Call ${UN}PtFormatFileInUse
+    Pop $0
     Push "$(PtSayInUse)"
-    Push "powertamer.exe is in use"
+    Push "$0"
+    Call ${UN}PtRefuse
+  ${EndIf}
+  ; Tauri copies powertamer-ui.exe first, so wait for it too before changing any file.
+  Push 20
+  Push "$INSTDIR\powertamer-ui.exe"
+  Call ${UN}PtWaitFile
+  Pop $0
+  ${If} $0 = 0
+    Push "$INSTDIR\powertamer-ui.exe"
+    Push "powertamer-ui.exe"
+    Call ${UN}PtFormatFileInUse
+    Pop $0
+    Push "$(PtSayInUse)"
+    Push "$0"
     Call ${UN}PtRefuse
   ${EndIf}
   Pop $0
@@ -856,12 +1148,199 @@ FunctionEnd
 !insertmacro PtFunctions ""
 !insertmacro PtFunctions "un."
 
+; Reads a file's last-write timestamp into $PtTimeH/$PtTimeL (0/0 when missing or unreadable).
+Function PtReadFileTime
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  StrCpy $PtTimeH 0
+  StrCpy $PtTimeL 0
+  ; 0 access (metadata only), FILE_SHARE_READ|WRITE|DELETE, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS|FILE_ATTRIBUTE_NORMAL
+  System::Call 'kernel32::CreateFileW(w r0, i 0, i 7, p 0, i 3, i 0x02000080, p 0) p .r1'
+  ${If} $1 P<> -1
+    System::Alloc 8
+    Pop $2
+    ${If} $2 P<> 0
+      System::Call 'kernel32::GetFileTime(p r1, p 0, p 0, p r2) i .r3'
+      ${If} $3 <> 0
+        System::Call '*$2(i .r3, i .r0)'
+        StrCpy $PtTimeL $3
+        StrCpy $PtTimeH $0
+      ${EndIf}
+      System::Free $2
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r1)'
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; Probes whether a program file can be replaced (or created when missing).
+; Input: full path (lower), display name (upper). Output: "" when OK, else "<name> (error <e>[, held by: ...])".
+; Sets $PtFileError, $PtFileHolders, and $PtProbeExisted for the caller.
+Function PtProbeCopyFile
+  Exch $0 ; display name
+  Exch
+  Exch $1 ; full path
+  Push $2
+  Push $3
+  Push $4
+  StrCpy $PtFileError 0
+  StrCpy $PtFileHolders ""
+  StrCpy $PtProbeExisted 0
+  ; GENERIC_WRITE, share 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
+  System::Call 'kernel32::CreateFileW(w r1, i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p .r2 ?e'
+  Pop $3
+  ${If} $2 P<> -1
+    System::Call 'kernel32::CloseHandle(p r2)'
+    StrCpy $0 ""
+  ${ElseIf} $3 = 2 ; ERROR_FILE_NOT_FOUND
+    ; Check whether creating a missing file in this folder is allowed, deleting it immediately on close.
+    System::Call 'kernel32::CreateFileW(w r1, i 0x40000000, i 0, p 0, i 1, i 0x04000080, p 0) p .r2 ?e'
+    Pop $3
+    ${If} $2 P<> -1
+      System::Call 'kernel32::CloseHandle(p r2)'
+      StrCpy $0 ""
+    ${Else}
+      StrCpy $PtFileError $3
+      StrCpy $0 "$0 (error $3)"
+    ${EndIf}
+  ${Else}
+    StrCpy $PtProbeExisted 1
+    StrCpy $PtFileError $3
+    Push $1
+    Call PtFileHolders
+    Pop $4
+    StrCpy $PtFileHolders $4
+    ${If} $4 != ""
+      StrCpy $0 "$0 (error $3, held by: $4)"
+    ${Else}
+      StrCpy $0 "$0 (error $3)"
+    ${EndIf}
+  ${EndIf}
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
 ; NSIS calls these when the install stops after the hooks, for example during the copy.
 Function .onInstFailed
   ${If} $PtLock P<> 0
-    ; The checks passed, so a file could not be replaced or its program could not be closed.
-    Push "failed during the copy"
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+    Push $5
+    Push $R0
+    StrCpy $0 0 ; 1 when at least one executable timestamp changed since PtPrepare finished.
+    Push "$INSTDIR\powertamer-ui.exe"
+    Call PtReadFileTime
+    ${If} $PtTimeH != $PtUiTimeH
+    ${OrIf} $PtTimeL != $PtUiTimeL
+      StrCpy $0 1
+    ${EndIf}
+    Push "$INSTDIR\powertamer.exe"
+    Call PtReadFileTime
+    ${If} $PtTimeH != $PtCoreTimeH
+    ${OrIf} $PtTimeL != $PtCoreTimeL
+      StrCpy $0 1
+    ${EndIf}
+    Push "$INSTDIR\cli\pwrtmr.exe"
+    Call PtReadFileTime
+    ${If} $PtTimeH != $PtClientTimeH
+    ${OrIf} $PtTimeL != $PtClientTimeL
+      StrCpy $0 1
+    ${EndIf}
+    StrCpy $1 "" ; Concatenated failing file diagnostics.
+    StrCpy $2 "" ; First failing file display name.
+    StrCpy $3 0  ; First failing file existed flag.
+    StrCpy $4 0  ; First failing file Win32 error.
+    StrCpy $5 "" ; First failing file holders.
+    Push "$INSTDIR\powertamer-ui.exe"
+    Push "powertamer-ui.exe"
+    Call PtProbeCopyFile
+    Pop $R0
+    ${If} $R0 != ""
+      StrCpy $1 $R0
+      StrCpy $2 "powertamer-ui.exe"
+      StrCpy $3 $PtProbeExisted
+      StrCpy $4 $PtFileError
+      StrCpy $5 $PtFileHolders
+    ${EndIf}
+    Push "$INSTDIR\powertamer.exe"
+    Push "powertamer.exe"
+    Call PtProbeCopyFile
+    Pop $R0
+    ${If} $R0 != ""
+      ${If} $1 == ""
+        StrCpy $1 $R0
+        StrCpy $2 "powertamer.exe"
+        StrCpy $3 $PtProbeExisted
+        StrCpy $4 $PtFileError
+        StrCpy $5 $PtFileHolders
+      ${Else}
+        StrCpy $1 "$1; $R0"
+      ${EndIf}
+    ${EndIf}
+    Push "$INSTDIR\cli\pwrtmr.exe"
+    Push "cli\pwrtmr.exe"
+    Call PtProbeCopyFile
+    Pop $R0
+    ${If} $R0 != ""
+      ${If} $1 == ""
+        StrCpy $1 $R0
+        StrCpy $2 "cli\pwrtmr.exe"
+        StrCpy $3 $PtProbeExisted
+        StrCpy $4 $PtFileError
+        StrCpy $5 $PtFileHolders
+      ${Else}
+        StrCpy $1 "$1; $R0"
+      ${EndIf}
+    ${EndIf}
+    Push "$INSTDIR\uninstall.exe"
+    Push "uninstall.exe"
+    Call PtProbeCopyFile
+    Pop $R0
+    ${If} $R0 != ""
+      ${If} $1 == ""
+        StrCpy $1 $R0
+        StrCpy $2 "uninstall.exe"
+        StrCpy $3 $PtProbeExisted
+        StrCpy $4 $PtFileError
+        StrCpy $5 $PtFileHolders
+      ${Else}
+        StrCpy $1 "$1; $R0"
+      ${EndIf}
+    ${EndIf}
+    ${If} $1 == ""
+      Push "failed before or during copy (no locked program file found)"
+    ${ElseIf} $0 = 1
+      Push "failed during copy: $1"
+    ${ElseIf} $2 == "powertamer-ui.exe"
+    ${AndIf} $3 = 1
+    ${AndIf} $4 = 32
+      Push "failed before copy: $1"
+    ${ElseIf} $2 == "powertamer-ui.exe"
+    ${AndIf} $3 = 1
+    ${AndIf} $5 != ""
+      Push "failed before copy: $1"
+    ${Else}
+      Push "failed during copy: $1"
+    ${EndIf}
     Call PtLog
+    Pop $R0
+    Pop $5
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
   ${EndIf}
   Call PtRestart
 FunctionEnd
@@ -898,6 +1377,20 @@ FunctionEnd
     ; variable is empty when it did not run.
     StrCpy $PtCoreStopped 1
   ${EndIf}
+  ; Record executable timestamps before Tauri touches any file so .onInstFailed can tell whether
+  ; copying had already started.
+  Push "$INSTDIR\powertamer-ui.exe"
+  Call PtReadFileTime
+  StrCpy $PtUiTimeH $PtTimeH
+  StrCpy $PtUiTimeL $PtTimeL
+  Push "$INSTDIR\powertamer.exe"
+  Call PtReadFileTime
+  StrCpy $PtCoreTimeH $PtTimeH
+  StrCpy $PtCoreTimeL $PtTimeL
+  Push "$INSTDIR\cli\pwrtmr.exe"
+  Call PtReadFileTime
+  StrCpy $PtClientTimeH $PtTimeH
+  StrCpy $PtClientTimeL $PtTimeL
   ; A pwrtmr can still start between this check and the copy. A silent install would then skip its
   ; file and report success; with this option it fails.
   AllowSkipFiles off

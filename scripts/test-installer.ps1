@@ -178,6 +178,24 @@ function Assert-Refused([string]$Reason) {
     if ($line -cnotlike "*Z refused: $Reason") { throw "Not the expected refusal: $line" }
 }
 
+function Assert-RefusedFile([string]$File, [int]$ErrorCode, [string]$Holder = '') {
+    $line = @(Get-Log | Where-Object { $_ -notlike '*core started again*' })[-1]
+    if ($line -cnotlike "*Z refused: before copy: $File is in use (error $ErrorCode*") {
+        throw "Not the expected file-in-use refusal for ${File}: $line"
+    }
+    if ($Holder) {
+        if ($line -cnotmatch ', held by: ([^)]+)\)$') {
+            throw "Expected holding program name for ${File}: $line"
+        }
+        $holders = $Matches[1]
+        if ($holders.Contains('\') -or $holders.Contains(':') -or $holders -cnotlike "*$Holder*") {
+            throw "Unexpected holder list '$holders' for ${File}: $line"
+        }
+    }
+}
+
+$myExe = [IO.Path]::GetFileName((Get-Process -Id $PID).Path)
+
 # Puts the stand-in in place of pwrtmr, with the answers it gives, one for each call. For the answer
 # "real", it calls a true pwrtmr beside the core, where pwrtmr also works.
 function Set-Answers([string[]]$Answers) {
@@ -312,7 +330,7 @@ $mine = Start-Program $client @('600')
 Install 2
 $null = Get-Calls
 if (-not $mine.HasExited -or $mine.ExitCode -ne 1) { throw 'The installer did not end the command of its own session.' }
-Assert-Refused 'pwrtmr.exe is in use'
+Assert-Refused 'before copy: cli\pwrtmr.exe is in use (error 32*'
 if ($service.HasExited) { throw 'The installer ended a pwrtmr of another session.' }
 if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
 Stop-Elsewhere $service
@@ -329,7 +347,7 @@ try {
 } finally {
     $held.Close()
 }
-Assert-Refused 'pwrtmr.exe is in use'
+Assert-RefusedFile 'cli\pwrtmr.exe' 32 $myExe
 if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
 Assert-Restarted $first
 $first = Get-Core
@@ -341,21 +359,52 @@ try {
 } finally {
     $held.Close()
 }
-Assert-Refused 'powertamer.exe is in use'
+Assert-RefusedFile 'powertamer.exe' 32 $myExe
+if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
+Assert-Restarted $first
+$first = Get-Core
+
+Write-Host '6b. An install waits for powertamer-ui.exe, succeeds when released in time, and refuses otherwise.'
+$window = Join-Path $app 'powertamer-ui.exe'
+$ready = Join-Path $work 'ui-held.ready'
+Remove-Item -LiteralPath $ready -ErrorAction SilentlyContinue
+$holderCmd = "`$h = [IO.File]::Open('$($window.Replace("'", "''"))', 'Open', 'Read', 'Read'); " +
+    "try { [IO.File]::WriteAllText('$($ready.Replace("'", "''"))', 'held'); Start-Sleep -Seconds 3 } " +
+    "finally { `$h.Close() }"
+$holder = Start-Program (Get-Process -Id $PID).Path @('-NoProfile', '-Command', $holderCmd)
+Wait-Until 'the test process holds powertamer-ui.exe' { Test-Path -LiteralPath $ready }
+Install 0
+Wait-Until 'the short UI holder has ended' { $holder.HasExited }
+if ($holder.ExitCode -ne 0) { throw "The short UI holder ended with $($holder.ExitCode)." }
+Assert-Installed
+Assert-Restarted $first
+$first = Get-Core
+$before = Get-Marks
+$held = [IO.File]::Open($window, 'Open', 'Read', 'Read')
+try {
+    Install 2
+} finally {
+    $held.Close()
+}
+Assert-RefusedFile 'powertamer-ui.exe' 32 $myExe
 if ((Get-Marks) -cne $before) { throw 'The refused install replaced a program.' }
 Assert-Restarted $first
 $first = Get-Core
 
 Write-Host '7. An install that fails during the copy starts PowerTamer again, and the next one repairs it.'
-# The installer does not look at this file before the copy. Only the right to change its content is denied:
-# (W) would also stop the core from checking that its window is closed.
-$window = Join-Path $app 'powertamer-ui.exe'
-icacls $window /deny '*S-1-1-0:(WD)' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not protect the window program.' }
-Install 2
-icacls $window /remove:d '*S-1-1-0' | Out-Null
+# Remove powertamer-ui.exe so PtPrepare passes, then deny adding files to the install folder so
+# Tauri fails while copying it without blocking logs\, updates\ or cli\.
+Remove-Item -LiteralPath $window -Force
+icacls $app /deny '*S-1-1-0:(AD)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not block creating files in the install folder.' }
+try {
+    Install 2
+} finally {
+    icacls $app /remove:d '*S-1-1-0' | Out-Null
+}
 $last = (Get-Log)[-3..-1]
-if ($last[0] -cnotlike '*core stopped by: clean quit (*' -or $last[1] -cnotlike '*failed during the copy' -or
+if ($last[0] -cnotlike '*core stopped by: clean quit (*' -or
+    $last[1] -cnotlike '*failed during copy: powertamer-ui.exe (error 5)' -or
     $last[2] -cnotlike '*core started again (result 0)') {
     throw "The install did not fail during the copy: $($last -join ' | ')"
 }
@@ -553,7 +602,7 @@ foreach ($answer in 'real', '5 status=refused reason=job_no_breakaway', '2 statu
     }
     $end = @(Get-Log)[-2..-1]
     if ($end[1] -cnotlike '*core started again (result 0)') { throw "Unexpected end: $((Get-Log)[-5..-1] -join ' | ')" }
-    $expected = if ($answer -ceq 'real') { '*refused: powertamer.exe is in use' } else { "*pwrtmr did not start the core (result $($answer[0]))" }
+    $expected = if ($answer -ceq 'real') { '*refused: before copy: powertamer.exe is in use (error 32*' } else { "*pwrtmr did not start the core (result $($answer[0]))" }
     if ($end[0] -cnotlike $expected) { throw "Not the expected way to start the core: $($end[0])" }
     Wait-Until 'PowerTamer runs again' { Get-Core }
     $calls = @(Restore-Client)
