@@ -2694,6 +2694,7 @@ fn install_source_action_enforces_availability_revision_params_and_installed_ide
     let pkg = dir.0.join("pkg").to_string_lossy().into_owned();
     let commit = "0123456789abcdef0123456789abcdef01234567";
     let digest = "a".repeat(64);
+    let package_digest = "b".repeat(64);
     let err = store
         .action(ActionParams {
             section: "general".into(),
@@ -2703,6 +2704,7 @@ fn install_source_action_enforces_availability_revision_params_and_installed_ide
                 "package_path": pkg,
                 "expected_commit": commit,
                 "expected_source_digest": digest,
+                "expected_package_digest": package_digest,
                 "expected_installed_version": "0.1.0-local",
                 "expected_installed_commit": commit,
             }),

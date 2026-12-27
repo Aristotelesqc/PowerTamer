@@ -50,6 +50,7 @@ pub(crate) struct SourceInstallParams {
     pub(crate) package_path: String,
     pub(crate) expected_commit: String,
     pub(crate) expected_source_digest: String,
+    pub(crate) expected_package_digest: String,
     pub(crate) expected_installed_version: String,
     pub(crate) expected_installed_commit: String,
 }
@@ -72,6 +73,9 @@ impl SourceInstallParams {
         }
         if !valid_sha256(&self.expected_source_digest) {
             return Err("invalid_expected_source_digest");
+        }
+        if !valid_sha256(&self.expected_package_digest) {
+            return Err("invalid_expected_package_digest");
         }
         if self.expected_installed_version.trim().is_empty()
             || self.expected_installed_version.contains('\0')
@@ -833,6 +837,7 @@ impl Service {
             let outcome = ready.resident.install_source(
                 Path::new(&params.package_path),
                 &expected,
+                &params.expected_package_digest,
                 gates,
                 &exe,
                 &ready.root,
@@ -1410,10 +1415,23 @@ mod tests {
             package_path: data.join("pkg").to_string_lossy().into_owned(),
             expected_commit: commit.into(),
             expected_source_digest: "a".repeat(64),
+            expected_package_digest: "b".repeat(64),
             expected_installed_version: "0.1.0-local".into(),
             expected_installed_commit: commit.into(),
         };
         assert_eq!(params.validate(), Ok(()));
+        let mut bad_pkg_digest = params.clone();
+        bad_pkg_digest.expected_package_digest = "B".repeat(64);
+        assert_eq!(
+            bad_pkg_digest.validate(),
+            Err("invalid_expected_package_digest")
+        );
+        let mut short_pkg_digest = params.clone();
+        short_pkg_digest.expected_package_digest = "b".repeat(63);
+        assert_eq!(
+            short_pkg_digest.validate(),
+            Err("invalid_expected_package_digest")
+        );
         assert_eq!(ready.check_installed_target(&params), Ok(()));
         let mut wrong_commit = params.clone();
         wrong_commit.expected_installed_commit = "f".repeat(40);

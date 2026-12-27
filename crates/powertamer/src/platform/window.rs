@@ -966,7 +966,7 @@ impl WindowContext<'_> {
             spawn_supervisor,
         );
         match phase2 {
-            Phase2Outcome::AbortedKeepRunning(mut refusal) => {
+            Phase2Outcome::AbortedKeepRunning(mut refusal, reason) => {
                 refusal.quit_outcome = Some(outcome);
                 // A user quit held during Phase 2 now exits as one before Phase 2 would,
                 // keeping the staged build (ADR 0038 §3, D2). Bound first: the borrow must end
@@ -977,7 +977,7 @@ impl WindowContext<'_> {
                     .quit
                     .end_phase2_recovered(decision, outcome);
                 if let Some(decision) = held_exit {
-                    let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                    let _ = handoff.reply.send(HandoffResult::refused(refusal, reason));
                     commit_exit(decision);
                     drop(handoff.staging_lease);
                     return 0;
@@ -991,7 +991,7 @@ impl WindowContext<'_> {
                 }
                 update_draining.store(false, Ordering::Release);
                 drop(handoff.staging_lease);
-                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                let _ = handoff.reply.send(HandoffResult::refused(refusal, reason));
                 // A tray Quit or WM_CLOSE sent during Phase 2 waited in the message queue and
                 // now runs the ordinary quit against the idle coordinator.
                 self.refresh_tray(hwnd, Refresh::StateChanged);
