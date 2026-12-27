@@ -126,6 +126,10 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint with Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Lint stable binaries with Clippy
+        env:
+          POWERTAMER_BUILD_CHANNEL: stable
+        run: cargo clippy --locked --workspace --bins -- -D warnings
       - name: Run tests
         # Also runs the updater's WinHTTP tests, which fetch one file from github.com.
         env:
