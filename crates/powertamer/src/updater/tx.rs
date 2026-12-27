@@ -709,10 +709,13 @@ pub(crate) fn cleanup_source_stage_dir(dir: &Path) {
 /// Whether `package_dir` is `updates\source\` or lies inside it, where the sweep of
 /// [`cleanup_all_source_stages`] would delete a folder of the caller (ADR 0046 §1).
 ///
-/// Compares resolved paths, since `..`, a link or a short name can lead there too. An error means
-/// that Windows could not tell.
+/// Compares resolved paths, since `..`, a link or a short name can lead there too. A network path
+/// to this same PC (`\\localhost\...`) resolves to another name and is not recognised. An error
+/// means that Windows could not tell.
 pub(crate) fn package_is_in_source_root(package_dir: &Path, data_dir: &Path) -> io::Result<bool> {
-    let resolve = |path: &Path| match install_env::final_path(path) {
+    // Not `install_env::final_path`: a path over 260 characters would look missing to it, and the
+    // sweep would run.
+    let resolve = |path: &Path| match fs::canonicalize(path) {
         Ok(path) => Ok(Some(path)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err),
@@ -1515,6 +1518,42 @@ mod tests {
         assert_eq!(fs::read(install.join("powertamer.exe")).unwrap(), OLD_CORE);
         assert!(!source_stage.exists());
         assert!(signed_stage.join("keep-signed").exists());
+    }
+
+    #[test]
+    fn package_is_in_source_root_covers_the_folder_itself_and_not_its_neighbours() {
+        let dir = TempDir::new("pkg-in-src");
+        let data = dir.0.join("data");
+        let outside = dir.0.join("package");
+        fs::create_dir_all(&outside).unwrap();
+        // No `updates\source\` yet: nothing to sweep.
+        assert!(!package_is_in_source_root(&outside, &data).unwrap());
+
+        let root = source_root_dir(&data);
+        let inside = root.join("callers-package");
+        let neighbour = data.join("updates").join("source-candidates").join("a");
+        fs::create_dir_all(&inside).unwrap();
+        fs::create_dir_all(&neighbour).unwrap();
+        for (path, expected) in [
+            (inside.clone(), true),
+            (root.clone(), true),
+            (
+                outside
+                    .join("..")
+                    .join("data/updates/source/callers-package"),
+                true,
+            ),
+            (outside, false),
+            (neighbour, false),
+            (root.join("missing"), false),
+        ] {
+            assert_eq!(
+                package_is_in_source_root(&path, &data).unwrap(),
+                expected,
+                "{}",
+                path.display()
+            );
+        }
     }
 
     #[test]

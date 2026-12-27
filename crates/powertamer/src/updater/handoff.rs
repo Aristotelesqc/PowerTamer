@@ -902,17 +902,26 @@ impl Resident {
             }
         }
         // The sweep below must never reach a folder of the caller (ADR 0046 §1).
-        if !matches!(
-            tx::package_is_in_source_root(package_path, data_dir),
-            Ok(false)
-        ) {
-            return refused(
-                UpdateError::ArchiveInvalid,
-                blocked_by(gates),
-                Some("invalid_package_path"),
-                None,
-                None,
-            );
+        match tx::package_is_in_source_root(package_path, data_dir) {
+            Ok(false) => {}
+            Ok(true) => {
+                return refused(
+                    UpdateError::ArchiveInvalid,
+                    blocked_by(gates),
+                    Some("invalid_package_path"),
+                    None,
+                    None,
+                );
+            }
+            Err(error) => {
+                return refused(
+                    UpdateError::FileError,
+                    blocked_by(gates),
+                    Some("invalid_package_path"),
+                    Some(error.to_string()),
+                    None,
+                );
+            }
         }
         // Safe because no transaction is active and we hold exclusive `staging.lock`.
         if tx::cleanup_all_source_stages(data_dir).is_err() {
@@ -2078,10 +2087,12 @@ mod tests {
         assert!(!tx::source_root_dir(&data).exists());
 
         // 2c. A package inside `updates\source\`, or that folder itself, is refused before the
-        //     sweep, however the path is written, and nothing in it is deleted.
+        //     sweep, and nothing in it is deleted. The last path is over 260 characters.
         let inside = tx::source_root_dir(&data).join("callers-package");
         fs::create_dir_all(&inside).unwrap();
         fs::write(inside.join("keep"), b"caller").unwrap();
+        let long = inside.join("x".repeat(240));
+        fs::create_dir_all(&long).unwrap();
         for package in [
             inside.clone(),
             tx::source_root_dir(&data),
@@ -2091,6 +2102,7 @@ mod tests {
                 .join("updates")
                 .join("SOURCE")
                 .join("callers-package"),
+            long,
         ] {
             let err = *resident
                 .install_source_with(

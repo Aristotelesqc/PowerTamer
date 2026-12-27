@@ -185,7 +185,8 @@ with full lowercase hex `SHA-40` commits and `SHA-256` source digest, and refuse
 `installed_build_mismatch` when the running executable version or commit differs. It copies the
 verified package to `updates\source\<package_digest>\` (separate from signed `updates\staged\`),
 cleans up only that internal copy on completion, refusal or failure, and never deletes or modifies
-the caller's `package_path`. The most recent outcome is exposed in
+the caller's `package_path`. A `package_path` that is `updates\source\` or lies inside it is
+refused with the reason `invalid_package_path`, and nothing in it is deleted. The most recent outcome is exposed in
 `observed_context.updates.last_source_install` (`null` until a source install runs, otherwise
 `{ outcome, version, commit, source_digest, package_digest, error_code, reason, completed_at_utc }`,
 where `version` and `package_digest` are `null` when an early refusal happened before package
