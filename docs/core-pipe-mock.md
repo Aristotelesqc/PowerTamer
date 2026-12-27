@@ -167,13 +167,32 @@ request or installation is enabled. The isolated mock never contacts a release s
   (`checking`, `offline`, `no_stable` or `stable_lacks_developer_mode`). They stay `null` until
   the Dev channel and developer mode reach the contract.
 
-The section lists the seven updater actions: `updates.check_now`, `updates.install_and_restart`,
+The section lists the seven signed-updater actions (`updates.check_now`, `updates.install_and_restart`,
 `updates.set_mode`, `updates.set_channel`, `updates.revert_previous`, `updates.list_builds` and
-`updates.install_build`. Use the reason on each action. A section-wide reason such as a
+`updates.install_build`) plus the caller-agnostic source-install action `updates.install_source`.
+Use the reason on each action. A section-wide reason such as a
 missing config lease takes precedence. Check takes an empty object. Set mode takes
 `{ "update_mode": "manual" }` or another mode above. Install requires the current revision
 and `{ "target": { "version": "...", "label": "...", "channel": "..." } }` matching the
 confirmed offer. It remains unavailable until the resident can hand off its lock safely.
+`updates.install_source` ([ADR 0044](adr/0044-source-install-through-core.md) §§1–3,
+[ADR 0046](adr/0046-source-install-gates.md) §1) waives `non_release_build`, empty `TRUSTED_KEYS`
+and the version-newer check, while keeping `not_installed`, `install_location_unsupported`,
+`developer_mode_off` and all hard safety gates (including an open installed mock). It requires
+`expected_revision` and
+`{ "package_path", "expected_commit", "expected_source_digest", "expected_installed_version", "expected_installed_commit" }`
+with full lowercase hex `SHA-40` commits and `SHA-256` source digest, and refuses with
+`installed_build_mismatch` when the running executable version or commit differs. It copies the
+verified package to `updates\source\<package_digest>\` (separate from signed `updates\staged\`),
+cleans up only that internal copy on completion, refusal or failure, and never deletes or modifies
+the caller's `package_path`. A `package_path` that is `updates\source\` or lies inside it is
+refused with the reason `invalid_package_path`, and nothing in it is deleted. The most recent outcome is exposed in
+`observed_context.updates.last_source_install` (`null` until a source install runs, otherwise
+`{ outcome, version, commit, source_digest, package_digest, error_code, reason, completed_at_utc }`,
+where `version` and `package_digest` are `null` when an early refusal happened before package
+verification and `reason` is an optional structured snake_case token).
+Failed source first-starts are tracked by package digest, never by version, leaving signed channel
+high-water marks and `failed_auto_version` untouched.
 A configured resident checks at startup in Ask and Automatic. Manual schedules no check. The UI never decides eligibility itself (ADR 0006): it shows
 these actions and their reasons as the core reports them. The `update_channel` and
 `developer_mode` settings arrive with the ADR 0027 slice.

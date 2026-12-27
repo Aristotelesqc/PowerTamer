@@ -28,10 +28,6 @@ pub(crate) struct DiskSchemas {
 }
 
 impl DiskSchemas {
-    #[allow(
-        dead_code,
-        reason = "Consumed by #300 slice 4 (updates.install_source)"
-    )]
     pub(crate) fn read(data_dir: &Path) -> Result<Self, UpdateError> {
         let (config, journal) = on_disk(data_dir)?;
         Ok(Self { config, journal })

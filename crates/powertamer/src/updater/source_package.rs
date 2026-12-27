@@ -1,8 +1,7 @@
 //! Caller-agnostic verification of a `pt-build` source package (ADR 0044 §1, ADR 0046 §1).
 //!
-//! This module reads, validates, and optionally copies a local source package folder without
-//! trusting its presence, without modifying or deleting the caller's source folder on success or
-//! failure, and without wiring any caller (`updates.install_source`, `pwrtmr`, or UI) yet.
+//! This module reads, validates, and copies a local source package folder without trusting its
+//! presence and without modifying or deleting the caller's source folder on success or failure.
 //!
 //! ## Manifest extensibility policy (`schema_version == 1`)
 //!
@@ -18,11 +17,6 @@
 //!   When `commit_date` or `commit_count` are absent at the top level, they are derived from
 //!   `recipe.identity.epoch` (UTC ISO-8601) and `recipe.identity.merges`, matching current
 //!   `tools/pt-build/src/package.rs` output without changing `pt-build`.
-
-#![allow(
-    dead_code,
-    reason = "Consumed by #300 slice 4 (updates.install_source)"
-)]
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -99,6 +93,10 @@ pub(crate) struct VerifiedSourceFile {
 
 /// Metadata and verified hashes of a source package folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "Optional display metadata fields are exposed for future UI and pre-check callers"
+)]
 pub(crate) struct VerifiedSourcePackage {
     pub(crate) schema_version: u32,
     pub(crate) channel: String,
@@ -210,6 +208,30 @@ impl SourcePackageError {
             | Self::InvalidLayout(_)
             | Self::UnsafeFilesystemEntry(_)
             | Self::SchemaCeilingExceeded { .. } => UpdateError::ArchiveInvalid,
+        }
+    }
+
+    /// Returns a stable snake_case reason code describing why verification or copying failed.
+    pub(crate) fn reason_code(&self) -> &'static str {
+        match self {
+            Self::ManifestMissing => "manifest_missing",
+            Self::ManifestOversized { .. } => "manifest_oversized",
+            Self::ManifestMalformed(_) => "manifest_malformed",
+            Self::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
+            Self::UnsupportedChannel(_) => "unsupported_channel",
+            Self::UnsupportedArch(_) => "unsupported_arch",
+            Self::UnsupportedSourceInstall(_) => "unsupported_source_install",
+            Self::InvalidIdentityFormat { .. } => "invalid_identity_format",
+            Self::IdentityMismatch { .. } => "identity_mismatch",
+            Self::InvalidLayout(_) => "invalid_layout",
+            Self::UnsafeFilesystemEntry(_) => "unsafe_filesystem_entry",
+            Self::ChecksumMismatch { .. } => "checksum_mismatch",
+            Self::SchemaCeilingExceeded { .. } => "newer_data_on_disk",
+            Self::Io {
+                kind: io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded,
+                ..
+            } => "disk_full",
+            Self::Io { .. } => "io_error",
         }
     }
 
@@ -331,6 +353,7 @@ struct RawPackagedFile {
 /// `package_dir` without checking against an expected commit or source digest.
 ///
 /// Never modifies or deletes `package_dir`.
+#[allow(dead_code, reason = "Consumed by #300 slice 5 read-only pre-check")]
 pub(crate) fn inspect_source_package(
     package_dir: &Path,
 ) -> Result<VerifiedSourcePackage, SourcePackageError> {
@@ -1057,7 +1080,21 @@ fn check_no_ads(_path: &Path) -> Result<(), SourcePackageError> {
     Ok(())
 }
 
-fn valid_sha40(text: &str) -> bool {
+/// Returns whether developer mode allows a source install over the currently running build
+/// (ADR 0044 §3, ADR 0027 §1).
+///
+/// `dev` is always on; `local` and `pr` default on unless explicitly disabled; `stable` defaults
+/// off unless explicitly enabled (once ADR 0027 persists `developer_mode`).
+pub(crate) fn source_install_developer_mode(channel: &str, saved: Option<bool>) -> bool {
+    match channel {
+        "dev" => true,
+        "local" | "pr" => saved.unwrap_or(true),
+        "stable" => saved.unwrap_or(false),
+        _ => false,
+    }
+}
+
+pub(crate) fn valid_sha40(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -1120,6 +1157,73 @@ fn format_utc_epoch(epoch: i64) -> Option<String> {
     Some(format!(
         "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"
     ))
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_test_package(
+    dir: &Path,
+    version: &str,
+    commit: &str,
+    source_digest: &str,
+    core_bytes: &[u8],
+    ui_bytes: &[u8],
+    cli_bytes: &[u8],
+    schema_config: u32,
+    schema_journal: u32,
+) -> (ExpectedSourceIdentity, String) {
+    fs::create_dir_all(dir.join(CLI_DIR_NAME)).unwrap();
+    fs::write(dir.join("powertamer.exe"), core_bytes).unwrap();
+    fs::write(dir.join("powertamer-ui.exe"), ui_bytes).unwrap();
+    fs::write(dir.join(CLI_DIR_NAME).join(CLI_FILE_NAME), cli_bytes).unwrap();
+    let manifest = serde_json::json!({
+        "schema_version": SOURCE_PACKAGE_SCHEMA_VERSION,
+        "channel": SOURCE_PACKAGE_CHANNEL,
+        "arch": SOURCE_PACKAGE_ARCH,
+        "version": version,
+        "commit": commit,
+        "source_digest": source_digest,
+        "recipe_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "recipe": {
+            "recipe_version": 2,
+            "channel": SOURCE_PACKAGE_CHANNEL,
+            "target": EXPECTED_RECIPE_TARGET,
+            "identity": {
+                "commit": commit,
+                "epoch": 1_798_300_800i64,
+                "merges": 42u64
+            }
+        },
+        "schema_ceilings": { "config": schema_config, "journal": schema_journal },
+        "source_install": 1,
+        "files": [
+            {
+                "path": "powertamer.exe",
+                "size_bytes": core_bytes.len() as u64,
+                "sha256": sha256::to_hex(&sha256::digest(core_bytes)),
+            },
+            {
+                "path": "powertamer-ui.exe",
+                "size_bytes": ui_bytes.len() as u64,
+                "sha256": sha256::to_hex(&sha256::digest(ui_bytes)),
+            },
+            {
+                "path": CLI_PATH,
+                "size_bytes": cli_bytes.len() as u64,
+                "sha256": sha256::to_hex(&sha256::digest(cli_bytes)),
+            },
+        ]
+    });
+    let raw = serde_json::to_vec_pretty(&manifest).unwrap();
+    fs::write(dir.join(MANIFEST_NAME), &raw).unwrap();
+    let package_digest = sha256::to_hex(&sha256::digest(&raw));
+    (
+        ExpectedSourceIdentity {
+            commit: commit.to_owned(),
+            source_digest: source_digest.to_owned(),
+        },
+        package_digest,
+    )
 }
 
 #[cfg(test)]

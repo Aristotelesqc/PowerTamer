@@ -3,8 +3,9 @@ use super::{
     install,
     install_env::{self, HkcuUninstallRegistry},
     lock::{LockError, UpdateLease, UpdateLock},
+    manifest::UpdateError,
     sha256,
-    tx::{self, Transaction, TxPhase},
+    tx::{self, Transaction, TxChannel, TxPhase},
 };
 use std::{
     path::{Path, PathBuf},
@@ -181,6 +182,16 @@ fn enter_installed(
                     match record.phase {
                         TxPhase::Committed | TxPhase::Staging => {
                             tx::recover_incomplete_tx(data, root).map_err(|_| ExitCode::FAILURE)?;
+                            if record.phase == TxPhase::Staging
+                                && record.channel == TxChannel::Local
+                            {
+                                install::update_state_after_source_swap_failure(
+                                    data,
+                                    &record,
+                                    UpdateError::FileError,
+                                    Some("interrupted_before_swap"),
+                                );
+                            }
                         }
                         _ => {
                             if !tx::verified_supervisor(&record)
@@ -373,5 +384,76 @@ mod tests {
         assert!(matches!(fixture.acquire("app"), Err(LockError::Io { .. })));
         assert!(!fixture.root.join("elsewhere").join("update.lock").exists());
         std::fs::remove_dir(fixture.data().join("updates")).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod source_recovery_tests {
+    use super::*;
+    use crate::updater::{
+        store,
+        tx::{RecoveryDisposition, TxChannel, TxPhase},
+    };
+
+    #[test]
+    fn staging_local_recovery_records_failed_source_install_result() {
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root =
+            std::env::temp_dir().join(format!("pt-startup-src-rec-{}-{id}", std::process::id()));
+        let data = root.join("data");
+        let app = root.join("app");
+        let digest = "b".repeat(64);
+        let stage_dir = tx::source_stage_dir(&data, &digest);
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&stage_dir).unwrap();
+        let new_core = b"new-core";
+        std::fs::write(app.join("powertamer.exe"), b"old-core").unwrap();
+        std::fs::write(stage_dir.join("powertamer.exe"), new_core).unwrap();
+
+        store::save(&store::state_path(&data), &store::PersistedState::default()).unwrap();
+        let record = Transaction {
+            schema_version: tx::TX_SCHEMA_VERSION,
+            tx_id: "src-interrupted".into(),
+            channel: TxChannel::Local,
+            from_channel: Some("local".into()),
+            from_version: "0.1.0-local".into(),
+            from_label: "v0.1.0-local".into(),
+            to_version: "0.1.0-local".into(),
+            to_label: "v0.1.0-local".into(),
+            package_digest: Some(digest.clone()),
+            to_commit: Some("1111111111111111111111111111111111111111".into()),
+            source_digest: Some("a".repeat(64)),
+            install_dir: app.clone(),
+            staged_dir: stage_dir.clone(),
+            prev_dir: tx::prev_dir(&data),
+            supervisor_path: tx::supervisor_exe_path(&data),
+            config_backup_path: None,
+            old_files: Vec::new(),
+            new_files: vec![tx::FileRecord {
+                path: "powertamer.exe".into(),
+                size_bytes: new_core.len() as u64,
+                sha256: sha256::to_hex(&sha256::digest(new_core)),
+            }],
+            phase: TxPhase::Staging,
+            recovery_disposition: RecoveryDisposition::RollBack,
+            keep_awake_handoff: false,
+        };
+        tx::save_tx(&tx::tx_path(&data), &record).unwrap();
+
+        let lease = enter_installed(&data, &app, true).expect("recovery should succeed");
+        drop(lease);
+
+        assert!(!tx::tx_path(&data).exists());
+        assert!(!stage_dir.exists());
+        let state = store::load(&store::state_path(&data)).unwrap();
+        let last = state.last_source_install.as_ref().unwrap();
+        assert_eq!(last.outcome, "failed");
+        assert_eq!(last.error_code.as_deref(), Some("update_file_error"));
+        assert_eq!(last.reason.as_deref(), Some("interrupted_before_swap"));
+        assert_eq!(last.package_digest.as_deref(), Some(digest.as_str()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

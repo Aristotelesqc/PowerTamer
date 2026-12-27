@@ -23,15 +23,19 @@ use super::{
     check::VerifiedManifest,
     install::{
         self, AutoApplyBaseline, InstallPolicy, InstallRefusal, PrepareInputs, PreparedInstall,
-        SpawnFailure, UnresolvedSupervisor,
+        SourcePrepareInputs, SpawnFailure, UnresolvedSupervisor,
     },
     install_env,
     lock::{LockError, StagingLease, UpdateLease, UpdateLock},
     machine::{GateInputs, UpdaterState, blocked_by},
     manifest::{Channel, State, UpdateError},
+    schemas::DiskSchemas,
     semver::SemVer,
+    source_package::{self, ExpectedSourceIdentity, VerifiedSourcePackage},
     stage::{self, VerifyStagedInputs},
-    startup, tx,
+    startup,
+    store::updates_dir,
+    tx,
 };
 #[cfg(powertamer_mock)]
 use crate::mock_gate::LaunchesClosed;
@@ -108,6 +112,7 @@ pub(crate) struct OwnedPrepareInputs {
     pub(crate) current_exe: PathBuf,
     pub(crate) install_dir: PathBuf,
     pub(crate) data_dir: PathBuf,
+    pub(crate) from_channel: String,
     pub(crate) from_version: String,
     pub(crate) from_label: String,
     pub(crate) tx_id: String,
@@ -131,6 +136,7 @@ impl OwnedPrepareInputs {
             current_exe: inputs.current_exe.to_path_buf(),
             install_dir: inputs.install_dir.to_path_buf(),
             data_dir: inputs.data_dir.to_path_buf(),
+            from_channel: inputs.from_channel.to_owned(),
             from_version: inputs.from_version.to_owned(),
             from_label: inputs.from_label.to_owned(),
             tx_id: inputs.tx_id.to_owned(),
@@ -154,6 +160,7 @@ impl OwnedPrepareInputs {
             current_exe: &self.current_exe,
             install_dir: &self.install_dir,
             data_dir: &self.data_dir,
+            from_channel: &self.from_channel,
             from_version: &self.from_version,
             from_label: &self.from_label,
             tx_id: &self.tx_id,
@@ -171,9 +178,111 @@ impl OwnedPrepareInputs {
     }
 }
 
+/// Ensures the core's internal `updates\source\<package_digest>\` copy is deleted on every
+/// refusal, error, or dropped handoff, unless explicitly disarmed once handed to the supervisor
+/// or left for startup recovery (ADR 0044 §1). Never touches the caller's external package folder.
+pub(crate) struct SourceStageGuard(Mutex<Option<PathBuf>>);
+
+impl SourceStageGuard {
+    pub(crate) fn new(dir: PathBuf) -> Self {
+        Self(Mutex::new(Some(dir)))
+    }
+
+    pub(crate) fn disarm(&self) {
+        let _ = self.0.lock().unwrap_or_else(|p| p.into_inner()).take();
+    }
+
+    pub(crate) fn cleanup_now(&self) {
+        if let Some(dir) = self.0.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            tx::cleanup_source_stage_dir(&dir);
+        }
+    }
+}
+
+impl Drop for SourceStageGuard {
+    fn drop(&mut self) {
+        self.cleanup_now();
+    }
+}
+
+/// Owned copy of [`SourcePrepareInputs`] sent across the thread hop to the window thread.
+pub(crate) struct OwnedSourcePrepareInputs {
+    pub(crate) gates: GateInputs,
+    pub(crate) current_exe: PathBuf,
+    pub(crate) install_dir: PathBuf,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) from_channel: String,
+    pub(crate) from_version: String,
+    pub(crate) from_label: String,
+    pub(crate) tx_id: String,
+    pub(crate) internal_stage_dir: PathBuf,
+    pub(crate) expected: ExpectedSourceIdentity,
+    pub(crate) expected_package_digest: String,
+    pub(crate) stage_guard: SourceStageGuard,
+}
+
+impl OwnedSourcePrepareInputs {
+    pub(crate) fn as_source_prepare_inputs(&self) -> SourcePrepareInputs<'_> {
+        SourcePrepareInputs {
+            gates: self.gates,
+            current_exe: &self.current_exe,
+            install_dir: &self.install_dir,
+            data_dir: &self.data_dir,
+            from_channel: &self.from_channel,
+            from_version: &self.from_version,
+            from_label: &self.from_label,
+            tx_id: &self.tx_id,
+            internal_stage_dir: &self.internal_stage_dir,
+            expected: &self.expected,
+            expected_package_digest: &self.expected_package_digest,
+        }
+    }
+}
+
+/// Target carried by [`PendingUpdaterHandoff`] through the ADR 0038 two-phase lock transfer.
+pub(crate) enum OwnedInstallTarget {
+    Signed(OwnedPrepareInputs),
+    Source(OwnedSourcePrepareInputs),
+}
+
+impl OwnedInstallTarget {
+    pub(crate) fn gates(&self) -> GateInputs {
+        match self {
+            Self::Signed(inputs) => inputs.gates,
+            Self::Source(inputs) => inputs.gates,
+        }
+    }
+
+    pub(crate) fn data_dir(&self) -> &Path {
+        match self {
+            Self::Signed(inputs) => &inputs.data_dir,
+            Self::Source(inputs) => &inputs.data_dir,
+        }
+    }
+
+    pub(crate) fn install_dir(&self) -> &Path {
+        match self {
+            Self::Signed(inputs) => &inputs.install_dir,
+            Self::Source(inputs) => &inputs.install_dir,
+        }
+    }
+
+    pub(crate) fn cleanup_source_stage_if_local(&self) {
+        if let Self::Source(inputs) = self {
+            inputs.stage_guard.cleanup_now();
+        }
+    }
+
+    pub(crate) fn disarm_source_stage_if_local(&self) {
+        if let Self::Source(inputs) = self {
+            inputs.stage_guard.disarm();
+        }
+    }
+}
+
 /// Staged in-process updater quit payload delivered to the window thread.
 pub(crate) struct PendingUpdaterHandoff {
-    pub(crate) inputs: OwnedPrepareInputs,
+    pub(crate) target: OwnedInstallTarget,
     pub(crate) staging_lease: StagingLease,
     /// `update_stop` defaults to `false` (`Clean`) in Step B.
     pub(crate) swap_safe_only: bool,
@@ -237,7 +346,7 @@ pub(crate) enum Phase2Outcome {
 pub(crate) fn phase2_handoff(
     lease_slot: &Mutex<Option<UpdateLease>>,
     lock: &UpdateLock,
-    inputs: &OwnedPrepareInputs,
+    target: &OwnedInstallTarget,
     keep_awake_handed_off: bool,
     other_session_check: impl FnOnce(&Path) -> bool,
     verify: impl FnOnce(&Path, &str, VerifyStagedInputs<'_>) -> Result<VerifiedManifest, UpdateError>,
@@ -246,7 +355,7 @@ pub(crate) fn phase2_handoff(
     phase2_handoff_with(
         lease_slot,
         lock,
-        inputs,
+        target,
         keep_awake_handed_off,
         other_session_check,
         verify,
@@ -262,7 +371,7 @@ pub(crate) fn phase2_handoff(
 fn phase2_handoff_with(
     lease_slot: &Mutex<Option<UpdateLease>>,
     lock: &UpdateLock,
-    inputs: &OwnedPrepareInputs,
+    target: &OwnedInstallTarget,
     keep_awake_handed_off: bool,
     other_session_check: impl FnOnce(&Path) -> bool,
     verify: impl FnOnce(&Path, &str, VerifyStagedInputs<'_>) -> Result<VerifiedManifest, UpdateError>,
@@ -272,6 +381,10 @@ fn phase2_handoff_with(
     let mut slot = lease_slot.lock().unwrap_or_else(|p| p.into_inner());
     // Drop the core's shared lease so we can attempt non-blocking exclusive acquisition.
     drop(slot.take());
+
+    let gates = target.gates();
+    let install_dir = target.install_dir();
+    let data_dir = target.data_dir();
 
     let mut attempt = 0usize;
     let exclusive = loop {
@@ -283,10 +396,10 @@ fn phase2_handoff_with(
                 std::thread::sleep(EXCLUSIVE_RETRY_DELAY);
             }
             Err(err) => {
-                let peer_active = other_session_check(&inputs.install_dir);
-                let mut gates = inputs.gates;
+                let peer_active = other_session_check(install_dir);
+                let mut next = gates;
                 if peer_active {
-                    gates.other_session_active = true;
+                    next.other_session_active = true;
                 }
                 let refusal = InstallRefusal {
                     error: if peer_active {
@@ -294,9 +407,10 @@ fn phase2_handoff_with(
                     } else {
                         err.update_error()
                     },
-                    blocked_by: blocked_by(gates),
+                    blocked_by: blocked_by(next),
                     quit_outcome: None,
                 };
+                target.cleanup_source_stage_if_local();
                 return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
                     Ok(shared) => {
                         *slot = Some(shared);
@@ -308,18 +422,27 @@ fn phase2_handoff_with(
         }
     };
 
-    let prepared = match install::prepare_install_with_exclusive_lock(
-        &inputs.target_version,
-        exclusive,
-        inputs.as_prepare_inputs(),
-        other_session_check,
-        verify,
-    ) {
+    let prepared_result = match target {
+        OwnedInstallTarget::Signed(inputs) => install::prepare_install_with_exclusive_lock(
+            &inputs.target_version,
+            exclusive,
+            inputs.as_prepare_inputs(),
+            other_session_check,
+            verify,
+        ),
+        OwnedInstallTarget::Source(inputs) => install::prepare_source_install_with_exclusive_lock(
+            exclusive,
+            inputs.as_source_prepare_inputs(),
+            other_session_check,
+        ),
+    };
+    let prepared = match prepared_result {
         Ok(prepared) => prepared,
         Err(err) => {
             if err.tx_written {
-                let _ = fs::remove_file(tx::tx_path(&inputs.data_dir));
+                let _ = fs::remove_file(tx::tx_path(data_dir));
             }
+            target.cleanup_source_stage_if_local();
             drop(err.exclusive_lock);
             return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
                 Ok(shared) => {
@@ -334,22 +457,35 @@ fn phase2_handoff_with(
     if let Err(failure) = spawn(&prepared, std::process::id(), keep_awake_handed_off) {
         let refusal = InstallRefusal {
             error: UpdateError::FileError,
-            blocked_by: blocked_by(inputs.gates),
+            blocked_by: blocked_by(gates),
             quit_outcome: None,
         };
         match failure {
             // No supervisor runs: the transaction is this core's to remove.
-            SpawnFailure::NotRunning(_) => install::abort_before_swap(prepared),
+            SpawnFailure::NotRunning(_) => {
+                install::abort_before_swap(prepared);
+                target.cleanup_source_stage_if_local();
+            }
             SpawnFailure::Unresolved(supervisor) => {
-                return resolve_unacked_supervisor(
+                let outcome = resolve_unacked_supervisor(
                     prepared,
                     supervisor,
                     lock,
-                    inputs,
+                    target,
                     &mut slot,
                     refusal,
                     session_ending,
                 );
+                if matches!(
+                    outcome,
+                    Phase2Outcome::ExitSupervisorUnresolved { .. }
+                        | Phase2Outcome::ExitJournalUnreconciled(_)
+                ) {
+                    target.disarm_source_stage_if_local();
+                } else {
+                    target.cleanup_source_stage_if_local();
+                }
+                return outcome;
             }
         }
         return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
@@ -361,7 +497,8 @@ fn phase2_handoff_with(
         };
     }
 
-    // Child supervisor now owns the inherited exclusive lock handle; drop our duplicate.
+    // Child supervisor now owns the inherited exclusive lock handle and any internal source copy.
+    target.disarm_source_stage_if_local();
     drop(prepared);
     Phase2Outcome::SpawnedSupervisor
 }
@@ -375,11 +512,13 @@ fn resolve_unacked_supervisor(
     prepared: PreparedInstall,
     supervisor: UnresolvedSupervisor,
     lock: &UpdateLock,
-    inputs: &OwnedPrepareInputs,
+    target: &OwnedInstallTarget,
     slot: &mut Option<UpdateLease>,
     refusal: InstallRefusal,
     session_ending: impl Fn() -> bool + Copy,
 ) -> Phase2Outcome {
+    let data_dir = target.data_dir();
+    let install_dir = target.install_dir();
     drop(prepared.exclusive_lock);
     let unresolved = |refusal, supervisor, session_end| Phase2Outcome::ExitSupervisorUnresolved {
         refusal,
@@ -395,12 +534,12 @@ fn resolve_unacked_supervisor(
     // No process holds `update.lock` any more, so no supervisor runs. Reconcile the journal as
     // startup does (ADR 0009 §3 step 6). A supervisor only advances past `Staging` after this
     // core exits, so any other phase is left for the next start.
-    let resumable = match tx::load_tx(&inputs.data_dir, &inputs.install_dir) {
+    let resumable = match tx::load_tx(data_dir, install_dir) {
         Ok(None) => true,
         Ok(Some(record)) => record.phase == tx::TxPhase::Staging,
         Err(_) => false,
     };
-    if !resumable || tx::recover_incomplete_tx(&inputs.data_dir, &inputs.install_dir).is_err() {
+    if !resumable || tx::recover_incomplete_tx(data_dir, install_dir).is_err() {
         drop(exclusive);
         drop(supervisor);
         return Phase2Outcome::ExitJournalUnreconciled(refusal);
@@ -413,6 +552,15 @@ fn resolve_unacked_supervisor(
         }
         Err(lost) => Phase2Outcome::ExitWithoutSupervisor(refusal, lost),
     }
+}
+
+/// Typed failure returned by [`Resident::install_source`] and [`Resident::install_source_with`].
+#[derive(Debug)]
+pub(crate) struct SourceInstallError {
+    pub(crate) refusal: InstallRefusal,
+    pub(crate) reason: Option<&'static str>,
+    pub(crate) detail: Option<String>,
+    pub(crate) verified: Option<VerifiedSourcePackage>,
 }
 
 /// Do not extend monitor or journal lease lifetimes through a background task.
@@ -433,6 +581,17 @@ impl Resident {
             installed_default: false,
             rolled_back: false,
             handoff: None,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_installed(handoff: HandoffContext) -> Arc<Self> {
+        Arc::new(Self {
+            pool: Weak::new(),
+            journal: Weak::new(),
+            installed_default: true,
+            rolled_back: false,
+            handoff: Some(handoff),
         })
     }
 
@@ -565,7 +724,10 @@ impl Resident {
             install::admit_gates(policy, live)
         });
         let pending = PendingUpdaterHandoff {
-            inputs: OwnedPrepareInputs::from_borrowed(target.version, &inputs),
+            target: OwnedInstallTarget::Signed(OwnedPrepareInputs::from_borrowed(
+                target.version,
+                &inputs,
+            )),
             staging_lease,
             swap_safe_only: false,
             reply: reply_tx,
@@ -582,6 +744,332 @@ impl Resident {
                 blocked_by: blocked_by(gates),
                 quit_outcome: None,
             }),
+        }
+    }
+
+    /// Runs Phase 1 and Phase 2 for a caller-approved `local` source package (ADR 0044 §§1–2,
+    /// ADR 0038 §3).
+    ///
+    /// Copies the external `package_path` into `updates\source\<package_digest>\` (strictly
+    /// separate from ADR 0036 `updates\staged\`) and cleans up only that internal copy on any
+    /// refusal or failure. Never modifies or deletes `package_path`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn install_source(
+        &self,
+        package_path: &Path,
+        expected: &ExpectedSourceIdentity,
+        gates: GateInputs,
+        current_exe: &Path,
+        install_dir: &Path,
+        data_dir: &Path,
+        from_channel: &str,
+        from_version: &str,
+        from_label: &str,
+        tx_id: &str,
+    ) -> Result<VerifiedSourcePackage, Box<SourceInstallError>> {
+        self.install_source_with(
+            package_path,
+            expected,
+            gates,
+            current_exe,
+            install_dir,
+            data_dir,
+            from_channel,
+            from_version,
+            from_label,
+            tx_id,
+            install_env::other_session_active,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn install_source_with(
+        &self,
+        package_path: &Path,
+        expected: &ExpectedSourceIdentity,
+        gates: GateInputs,
+        current_exe: &Path,
+        install_dir: &Path,
+        data_dir: &Path,
+        from_channel: &str,
+        from_version: &str,
+        from_label: &str,
+        tx_id: &str,
+        other_session_check: impl FnOnce(&Path) -> bool,
+    ) -> Result<VerifiedSourcePackage, Box<SourceInstallError>> {
+        let refused = |error,
+                       blocked,
+                       reason: Option<&'static str>,
+                       detail: Option<String>,
+                       verified: Option<VerifiedSourcePackage>| {
+            Err(Box::new(SourceInstallError {
+                refusal: InstallRefusal {
+                    error,
+                    blocked_by: blocked,
+                    quit_outcome: None,
+                },
+                reason,
+                detail,
+                verified,
+            }))
+        };
+        let Some(handoff_ctx) = &self.handoff else {
+            return refused(
+                UpdateError::InProgress,
+                blocked_by(gates),
+                Some("not_installed"),
+                None,
+                None,
+            );
+        };
+        if !self.installed_default {
+            return refused(
+                UpdateError::InProgress,
+                blocked_by(gates),
+                Some("not_installed"),
+                None,
+                None,
+            );
+        }
+        // Phase 1: acquire exclusive staging.lock WITHOUT taking a second update.lock handle.
+        let staging_lease = match UpdateLock::open(data_dir).acquire_staging_only(data_dir) {
+            Ok(lease) => lease,
+            Err(error) => {
+                return refused(error, blocked_by(gates), Some("staging_locked"), None, None);
+            }
+        };
+        if let Err(refusal) = install::admit_gates(InstallPolicy::UserConfirmed, gates) {
+            return Err(Box::new(SourceInstallError {
+                refusal,
+                reason: Some("hard_gate_blocked"),
+                detail: None,
+                verified: None,
+            }));
+        }
+        if other_session_check(install_dir) {
+            let mut next = gates;
+            next.other_session_active = true;
+            return refused(
+                UpdateError::OtherSessionActive,
+                blocked_by(next),
+                Some("other_session_active"),
+                None,
+                None,
+            );
+        }
+        // Closed before reading the package or draining (ADR 0038 §3 Phase 1 step 3, ADR 0044 §3).
+        #[cfg(powertamer_mock)]
+        let mock_launches = match (handoff_ctx.close_mock_launches)() {
+            Some(closed) => closed,
+            None => {
+                return refused(
+                    UpdateError::MockRunning,
+                    blocked_by(gates),
+                    Some("mock_running"),
+                    None,
+                    None,
+                );
+            }
+        };
+        if tx::validate_roots(data_dir, install_dir).is_err() {
+            return refused(
+                UpdateError::FileError,
+                blocked_by(gates),
+                Some("invalid_roots"),
+                None,
+                None,
+            );
+        }
+        match tx::load_tx(data_dir, install_dir) {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                return refused(
+                    UpdateError::InProgress,
+                    blocked_by(gates),
+                    Some("tx_in_progress"),
+                    None,
+                    None,
+                );
+            }
+            Err(_) => {
+                return refused(
+                    UpdateError::FileError,
+                    blocked_by(gates),
+                    Some("tx_unreadable"),
+                    None,
+                    None,
+                );
+            }
+        }
+        // The sweep below must never reach a folder of the caller (ADR 0046 §1).
+        match tx::package_is_in_source_root(package_path, data_dir) {
+            Ok(false) => {}
+            Ok(true) => {
+                return refused(
+                    UpdateError::ArchiveInvalid,
+                    blocked_by(gates),
+                    Some("invalid_package_path"),
+                    None,
+                    None,
+                );
+            }
+            Err(error) => {
+                return refused(
+                    UpdateError::FileError,
+                    blocked_by(gates),
+                    Some("invalid_package_path"),
+                    Some(error.to_string()),
+                    None,
+                );
+            }
+        }
+        // Safe because no transaction is active and we hold exclusive `staging.lock`.
+        if tx::cleanup_all_source_stages(data_dir).is_err() {
+            return refused(
+                UpdateError::FileError,
+                blocked_by(gates),
+                Some("cleanup_failed"),
+                None,
+                None,
+            );
+        }
+        let verified = match source_package::verify_source_package(package_path, expected) {
+            Ok(pkg) => pkg,
+            Err(err) => {
+                return refused(
+                    err.update_error(),
+                    blocked_by(gates),
+                    Some(err.reason_code()),
+                    Some(err.to_string()),
+                    None,
+                );
+            }
+        };
+        let disk_schemas = match DiskSchemas::read(data_dir) {
+            Ok(disk) => disk,
+            Err(error) => {
+                return refused(
+                    error,
+                    blocked_by(gates),
+                    Some("disk_schemas_unreadable"),
+                    None,
+                    Some(verified),
+                );
+            }
+        };
+        if let Err(err) = verified.check_schema_compatibility(&disk_schemas) {
+            return refused(
+                err.update_error(),
+                blocked_by(gates),
+                Some(err.reason_code()),
+                Some(err.to_string()),
+                Some(verified),
+            );
+        }
+        let internal_stage_dir = tx::source_stage_dir(data_dir, &verified.package_digest);
+        if tx::check_under_root(&updates_dir(data_dir), &internal_stage_dir).is_err() {
+            return refused(
+                UpdateError::FileError,
+                blocked_by(gates),
+                Some("invalid_roots"),
+                None,
+                Some(verified),
+            );
+        }
+        let copied = match source_package::copy_and_verify_source_package(
+            package_path,
+            &internal_stage_dir,
+            expected,
+        ) {
+            Ok(pkg) => pkg,
+            Err(err) => {
+                return refused(
+                    err.update_error(),
+                    blocked_by(gates),
+                    Some(err.reason_code()),
+                    Some(err.to_string()),
+                    Some(verified),
+                );
+            }
+        };
+        let stage_guard = SourceStageGuard::new(internal_stage_dir.clone());
+        let disk_after_copy = match DiskSchemas::read(data_dir) {
+            Ok(disk) => disk,
+            Err(error) => {
+                return refused(
+                    error,
+                    blocked_by(gates),
+                    Some("disk_schemas_unreadable"),
+                    None,
+                    Some(copied),
+                );
+            }
+        };
+        if let Err(err) = copied.check_schema_compatibility(&disk_after_copy) {
+            return refused(
+                err.update_error(),
+                blocked_by(gates),
+                Some(err.reason_code()),
+                Some(err.to_string()),
+                Some(copied),
+            );
+        }
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let (pool, journal, installed_default) = (
+            self.pool.clone(),
+            self.journal.clone(),
+            self.installed_default,
+        );
+        let readmit = Box::new(move || {
+            let live = live_gates(&pool, &journal, installed_default);
+            install::admit_gates(InstallPolicy::UserConfirmed, live)
+        });
+        let expected_package_digest = copied.package_digest.clone();
+        let pending = PendingUpdaterHandoff {
+            target: OwnedInstallTarget::Source(OwnedSourcePrepareInputs {
+                gates,
+                current_exe: current_exe.to_path_buf(),
+                install_dir: install_dir.to_path_buf(),
+                data_dir: data_dir.to_path_buf(),
+                from_channel: from_channel.to_owned(),
+                from_version: from_version.to_owned(),
+                from_label: from_label.to_owned(),
+                tx_id: tx_id.to_owned(),
+                internal_stage_dir,
+                expected: expected.clone(),
+                expected_package_digest,
+                stage_guard,
+            }),
+            staging_lease,
+            swap_safe_only: false,
+            reply: reply_tx,
+            readmit,
+            #[cfg(powertamer_mock)]
+            mock_launches,
+        };
+        if let Err(refusal) = handoff_ctx.trigger.request_updater_quit(pending) {
+            return Err(Box::new(SourceInstallError {
+                refusal,
+                reason: Some("drain_refused"),
+                detail: None,
+                verified: Some(copied),
+            }));
+        }
+        match reply_rx.blocking_recv() {
+            Ok(HandoffResult::CommittedAndExiting) => Ok(copied),
+            Ok(HandoffResult::Refused(refusal)) => Err(Box::new(SourceInstallError {
+                refusal,
+                reason: Some("phase2_refused"),
+                detail: None,
+                verified: Some(copied),
+            })),
+            Err(_) => refused(
+                UpdateError::InProgress,
+                blocked_by(gates),
+                Some("drain_refused"),
+                None,
+                Some(copied),
+            ),
         }
     }
 
@@ -782,6 +1270,7 @@ mod tests {
             current_exe: exe.to_path_buf(),
             install_dir: data.to_path_buf(),
             data_dir: data.to_path_buf(),
+            from_channel: "stable".into(),
             from_version: "0.2.0".into(),
             from_label: "v0.2.0".into(),
             tx_id: "tx-test-1".into(),
@@ -922,7 +1411,7 @@ mod tests {
         let core_shared = lock.acquire_shared().unwrap();
         let ui_shared = lock.acquire_shared().unwrap();
         let slot = Mutex::new(Some(core_shared));
-        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let inputs = OwnedInstallTarget::Signed(owned_inputs(&data, &exe, "1.2.3"));
 
         let outcome = phase2_handoff(
             &slot,
@@ -952,7 +1441,7 @@ mod tests {
         let lock = UpdateLock::open(&data);
         let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
         let ui_shared = lock.acquire_shared().unwrap();
-        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let inputs = OwnedInstallTarget::Signed(owned_inputs(&data, &exe, "1.2.3"));
         let intruder = std::cell::RefCell::new(None);
 
         let outcome = phase2_handoff_with(
@@ -1003,7 +1492,7 @@ mod tests {
         fs::write(&exe, b"known-good-core").unwrap();
         let lock = UpdateLock::open(&data);
         let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
-        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let inputs = OwnedInstallTarget::Signed(owned_inputs(&data, &exe, "1.2.3"));
         let mut supervisor_copy = None;
 
         let outcome = phase2_handoff_with(
@@ -1045,7 +1534,7 @@ mod tests {
         fs::write(&exe, b"known-good-core").unwrap();
         let lock = UpdateLock::open(&data);
         let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
-        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let inputs = OwnedInstallTarget::Signed(owned_inputs(&data, &exe, "1.2.3"));
         let mut supervisor_copy = None;
 
         let outcome = phase2_handoff_with(
@@ -1083,7 +1572,7 @@ mod tests {
         fs::write(&exe, b"known-good-core").unwrap();
         let lock = UpdateLock::open(&data);
         let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
-        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let inputs = OwnedInstallTarget::Signed(owned_inputs(&data, &exe, "1.2.3"));
 
         let outcome = phase2_handoff_with(
             &slot,
@@ -1122,7 +1611,7 @@ mod tests {
             fs::write(&exe, b"known-good-core").unwrap();
             let lock = UpdateLock::open(&data);
             let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
-            let inputs = owned_inputs(&data, &exe, "1.2.3");
+            let inputs = OwnedInstallTarget::Signed(owned_inputs(&data, &exe, "1.2.3"));
 
             let outcome = phase2_handoff_with(
                 &slot,
@@ -1161,7 +1650,7 @@ mod tests {
         fs::write(&exe, b"known-good-core").unwrap();
         let lock = UpdateLock::open(&data);
         let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
-        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let inputs = OwnedInstallTarget::Signed(owned_inputs(&data, &exe, "1.2.3"));
 
         let outcome = phase2_handoff_with(
             &slot,
@@ -1193,7 +1682,7 @@ mod tests {
         let lock = UpdateLock::open(&data);
         let core_shared = lock.acquire_shared().unwrap();
         let slot = Mutex::new(Some(core_shared));
-        let inputs = owned_inputs(&data, &exe, "1.2.3");
+        let inputs = OwnedInstallTarget::Signed(owned_inputs(&data, &exe, "1.2.3"));
         let mut saw_exclusive = false;
 
         let outcome = phase2_handoff(
@@ -1328,7 +1817,7 @@ mod tests {
                 assert!(self.gate.begin_launch().is_none());
                 Err(InstallRefusal {
                     error: UpdateError::InProgress,
-                    blocked_by: blocked_by(handoff.inputs.gates),
+                    blocked_by: blocked_by(handoff.target.gates()),
                     quit_outcome: None,
                 })
             }
@@ -1453,5 +1942,369 @@ mod tests {
         assert_eq!(state.target(), Some(&build));
         drop(resident);
         let _ = fs::remove_dir_all(data);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn install_source_never_deletes_external_folder_and_cleans_internal_copy_on_refusal_or_tamper()
+    {
+        let root = temp_dir("source-handoff");
+        let data = root.join("data");
+        let install = root.join("install");
+        let ext_pkg = root.join("external-source-pkg");
+        let signed_stage = stage::staged_build_dir(&data, "0.2.0-dev.9");
+        fs::create_dir_all(&install).unwrap();
+        fs::create_dir_all(&signed_stage).unwrap();
+        let exe = install.join("powertamer.exe");
+        fs::write(&exe, b"known-good-core").unwrap();
+        fs::write(signed_stage.join("keep-signed"), b"signed").unwrap();
+
+        let (expected, pkg_digest) = source_package::write_test_package(
+            &ext_pkg,
+            "0.1.0-local",
+            "0123456789abcdef0123456789abcdef01234567",
+            &"a".repeat(64),
+            b"core-v2",
+            b"ui-v2",
+            b"cli-v2",
+            1,
+            1,
+        );
+        let internal_stage = tx::source_stage_dir(&data, &pkg_digest);
+        let lock = UpdateLock::open(&data);
+
+        // 1. Hard gate refusal keeps external folder untouched and creates no internal copy.
+        let trigger = Arc::new(StubTrigger {
+            result: Mutex::new(None),
+        });
+        let resident = Resident {
+            pool: Weak::new(),
+            journal: Weak::new(),
+            installed_default: true,
+            rolled_back: false,
+            handoff: Some(HandoffContext {
+                lease_slot: Arc::new(Mutex::new(Some(lock.acquire_shared().unwrap()))),
+                update_draining: Arc::new(AtomicBool::new(false)),
+                trigger: trigger.clone(),
+                #[cfg(powertamer_mock)]
+                close_mock_launches: no_mocks(),
+            }),
+        };
+        let mut lease_gates = GateInputs::CLEAR;
+        lease_gates.lease_active = true;
+        let err = *resident
+            .install_source_with(
+                &ext_pkg,
+                &expected,
+                lease_gates,
+                &exe,
+                &install,
+                &data,
+                "local",
+                "0.1.0-local",
+                "v0.1.0-local",
+                "src-1",
+                |_| false,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal.error, UpdateError::InProgress);
+        assert_eq!(err.reason, Some("hard_gate_blocked"));
+        assert!(ext_pkg.is_dir());
+        assert!(!internal_stage.exists());
+        assert!(signed_stage.join("keep-signed").exists());
+
+        // 2. Permanent refusal (mismatched commit) sweeps orphan `updates\source\*` dirs, leaves
+        //    signed staged and external folders intact, and reports `identity_mismatch`.
+        let orphan = tx::source_stage_dir(&data, &"9".repeat(64));
+        fs::create_dir_all(&orphan).unwrap();
+        fs::write(orphan.join("stale"), b"orphan").unwrap();
+        let wrong = ExpectedSourceIdentity {
+            commit: "ffffffffffffffffffffffffffffffffffffffff".into(),
+            source_digest: expected.source_digest.clone(),
+        };
+        let err = *resident
+            .install_source_with(
+                &ext_pkg,
+                &wrong,
+                GateInputs::CLEAR,
+                &exe,
+                &install,
+                &data,
+                "local",
+                "0.1.0-local",
+                "v0.1.0-local",
+                "src-2",
+                |_| false,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
+        assert_eq!(err.reason, Some("identity_mismatch"));
+        assert!(err.verified.is_none());
+        assert!(err.detail.is_some());
+        assert!(!orphan.exists());
+        assert!(ext_pkg.is_dir());
+        assert!(!internal_stage.exists());
+        assert!(signed_stage.join("keep-signed").exists());
+
+        // 2b. A package with `source_install: 0` is refused before core stop and leaves the
+        //     external folder untouched.
+        let old_pkg = root.join("old-source-pkg");
+        let (old_expected, _) = source_package::write_test_package(
+            &old_pkg,
+            "0.1.0-local",
+            "0123456789abcdef0123456789abcdef01234567",
+            &"a".repeat(64),
+            b"core-v0",
+            b"ui-v0",
+            b"cli-v0",
+            1,
+            1,
+        );
+        let manifest_path = old_pkg.join("manifest.json");
+        let manifest_text = fs::read_to_string(&manifest_path)
+            .unwrap()
+            .replace("\"source_install\": 1", "\"source_install\": 0");
+        fs::write(&manifest_path, manifest_text).unwrap();
+        let err = *resident
+            .install_source_with(
+                &old_pkg,
+                &old_expected,
+                GateInputs::CLEAR,
+                &exe,
+                &install,
+                &data,
+                "local",
+                "0.1.0-local",
+                "v0.1.0-local",
+                "src-2b",
+                |_| false,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
+        assert_eq!(err.reason, Some("unsupported_source_install"));
+        assert!(err.verified.is_none());
+        assert!(old_pkg.is_dir());
+        assert!(!tx::source_root_dir(&data).exists());
+
+        // 2c. A package inside `updates\source\`, or that folder itself, is refused before the
+        //     sweep, and nothing in it is deleted. The last path is over 260 characters.
+        let inside = tx::source_root_dir(&data).join("callers-package");
+        fs::create_dir_all(&inside).unwrap();
+        fs::write(inside.join("keep"), b"caller").unwrap();
+        let long = inside.join("x".repeat(240));
+        fs::create_dir_all(&long).unwrap();
+        for package in [
+            inside.clone(),
+            tx::source_root_dir(&data),
+            ext_pkg
+                .join("..")
+                .join("data")
+                .join("updates")
+                .join("SOURCE")
+                .join("callers-package"),
+            long,
+        ] {
+            let err = *resident
+                .install_source_with(
+                    &package,
+                    &expected,
+                    GateInputs::CLEAR,
+                    &exe,
+                    &install,
+                    &data,
+                    "local",
+                    "0.1.0-local",
+                    "v0.1.0-local",
+                    "src-2c",
+                    |_| false,
+                )
+                .unwrap_err();
+            assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
+            assert_eq!(err.reason, Some("invalid_package_path"));
+            assert!(inside.join("keep").exists(), "{}", package.display());
+        }
+        fs::remove_dir_all(tx::source_root_dir(&data)).unwrap();
+
+        // 3. Refusal after copying into `updates\source\<digest>` deletes internal copy via Drop
+        //    guard and preserves external folder and signed staged folder.
+        let refuse_trigger = Arc::new(StubTrigger {
+            result: Mutex::new(Some(HandoffResult::Refused(InstallRefusal {
+                error: UpdateError::InProgress,
+                blocked_by: Vec::new(),
+                quit_outcome: None,
+            }))),
+        });
+        let refusing_resident = Resident {
+            pool: Weak::new(),
+            journal: Weak::new(),
+            installed_default: true,
+            rolled_back: false,
+            handoff: Some(HandoffContext {
+                lease_slot: Arc::new(Mutex::new(Some(lock.acquire_shared().unwrap()))),
+                update_draining: Arc::new(AtomicBool::new(false)),
+                trigger: refuse_trigger,
+                #[cfg(powertamer_mock)]
+                close_mock_launches: no_mocks(),
+            }),
+        };
+        let err = *refusing_resident
+            .install_source_with(
+                &ext_pkg,
+                &expected,
+                GateInputs::CLEAR,
+                &exe,
+                &install,
+                &data,
+                "local",
+                "0.1.0-local",
+                "v0.1.0-local",
+                "src-3",
+                |_| false,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal.error, UpdateError::InProgress);
+        assert_eq!(err.reason, Some("phase2_refused"));
+        assert_eq!(err.verified.unwrap().package_digest, pkg_digest);
+        assert!(!internal_stage.exists());
+        assert!(ext_pkg.is_dir());
+        assert!(signed_stage.join("keep-signed").exists());
+
+        // 4. Phase 2 tamper detection between Phase 1 copy and Phase 2 prepare deletes internal
+        //    copy and preserves external folder.
+        source_package::copy_and_verify_source_package(&ext_pkg, &internal_stage, &expected)
+            .unwrap();
+        fs::write(
+            internal_stage.join("powertamer.exe"),
+            b"tampered-mid-flight",
+        )
+        .unwrap();
+        let slot = Mutex::new(Some(lock.acquire_shared().unwrap()));
+        let target = OwnedInstallTarget::Source(OwnedSourcePrepareInputs {
+            gates: GateInputs::CLEAR,
+            current_exe: exe.clone(),
+            install_dir: install.clone(),
+            data_dir: data.clone(),
+            from_channel: "local".into(),
+            from_version: "0.1.0-local".into(),
+            from_label: "v0.1.0-local".into(),
+            tx_id: "src-4".into(),
+            internal_stage_dir: internal_stage.clone(),
+            expected: expected.clone(),
+            expected_package_digest: pkg_digest.clone(),
+            stage_guard: SourceStageGuard::new(internal_stage.clone()),
+        });
+        let outcome = phase2_handoff_with(
+            &slot,
+            &lock,
+            &target,
+            false,
+            |_| false,
+            |_, _, _| panic!("signed verifier must not run for source installs"),
+            |_, _, _| panic!("must not spawn supervisor for tampered source copy"),
+            || false,
+        );
+        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_)));
+        assert!(!internal_stage.exists());
+        assert!(ext_pkg.is_dir());
+        assert!(slot.lock().unwrap().is_some());
+
+        // 5. Phase 2 SpawnFailure::NotRunning cleans up tx and internal copy, keeps external dir.
+        source_package::copy_and_verify_source_package(&ext_pkg, &internal_stage, &expected)
+            .unwrap();
+        let target2 = OwnedInstallTarget::Source(OwnedSourcePrepareInputs {
+            gates: GateInputs::CLEAR,
+            current_exe: exe,
+            install_dir: install,
+            data_dir: data.clone(),
+            from_channel: "local".into(),
+            from_version: "0.1.0-local".into(),
+            from_label: "v0.1.0-local".into(),
+            tx_id: "src-5".into(),
+            internal_stage_dir: internal_stage.clone(),
+            expected,
+            expected_package_digest: pkg_digest,
+            stage_guard: SourceStageGuard::new(internal_stage.clone()),
+        });
+        let outcome2 = phase2_handoff_with(
+            &slot,
+            &lock,
+            &target2,
+            false,
+            |_| false,
+            |_, _, _| panic!("signed verifier must not run for source installs"),
+            |_, _, _| Err(SpawnFailure::NotRunning(std::io::Error::other("no spawn"))),
+            || false,
+        );
+        assert!(matches!(outcome2, Phase2Outcome::AbortedKeepRunning(_)));
+        assert!(!tx::tx_path(&data).exists());
+        assert!(!internal_stage.exists());
+        assert!(ext_pkg.is_dir());
+        assert!(signed_stage.join("keep-signed").exists());
+
+        drop(slot);
+        drop(resident);
+        drop(refusing_resident);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(powertamer_mock)]
+    #[test]
+    fn install_source_refuses_open_mock_and_leaves_external_package_intact() {
+        let root = temp_dir("source-mock");
+        let data = root.join("data");
+        let install = root.join("install");
+        let ext_pkg = root.join("external-source-pkg");
+        fs::create_dir_all(&install).unwrap();
+        let exe = install.join("powertamer.exe");
+        fs::write(&exe, b"core").unwrap();
+        let (expected, _) = source_package::write_test_package(
+            &ext_pkg,
+            "0.1.0-local",
+            "0123456789abcdef0123456789abcdef01234567",
+            &"a".repeat(64),
+            b"core-v2",
+            b"ui-v2",
+            b"cli-v2",
+            1,
+            1,
+        );
+        let gate: &'static MockGate = Box::leak(Box::default());
+        let lock = UpdateLock::open(&data);
+        let resident = Resident {
+            pool: Weak::new(),
+            journal: Weak::new(),
+            installed_default: true,
+            rolled_back: false,
+            handoff: Some(HandoffContext {
+                lease_slot: Arc::new(Mutex::new(Some(lock.acquire_shared().unwrap()))),
+                update_draining: Arc::new(AtomicBool::new(false)),
+                trigger: Arc::new(StubTrigger {
+                    result: Mutex::new(None),
+                }),
+                close_mock_launches: mock_launches(gate),
+            }),
+        };
+        let open_mock = gate.begin_launch().unwrap();
+        let err = *resident
+            .install_source_with(
+                &ext_pkg,
+                &expected,
+                GateInputs::CLEAR,
+                &exe,
+                &install,
+                &data,
+                "local",
+                "0.1.0-local",
+                "v0.1.0-local",
+                "src-mock",
+                |_| false,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal.error, UpdateError::MockRunning);
+        assert_eq!(err.reason, Some("mock_running"));
+        assert!(ext_pkg.is_dir());
+        drop(open_mock);
+        drop(resident);
+        let _ = fs::remove_dir_all(root);
     }
 }

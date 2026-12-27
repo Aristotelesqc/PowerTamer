@@ -345,7 +345,7 @@ impl crate::updater::handoff::UpdaterQuitTrigger for KeepAwakeApply {
         &self,
         handoff: crate::updater::handoff::PendingUpdaterHandoff,
     ) -> Result<(), crate::updater::install::InstallRefusal> {
-        let blocked_by = crate::updater::machine::blocked_by(handoff.inputs.gates);
+        let blocked_by = crate::updater::machine::blocked_by(handoff.target.gates());
         let swap_safe_only = handoff.swap_safe_only;
         let refusal = || crate::updater::install::InstallRefusal {
             error: crate::updater::manifest::UpdateError::InProgress,
@@ -842,9 +842,10 @@ impl WindowContext<'_> {
                 0
             };
         let Some((lease_slot, update_draining)) = self.keep_awake_apply.handoff_state() else {
+            handoff.target.cleanup_source_stage_if_local();
             let refusal = InstallRefusal {
                 error: UpdateError::InProgress,
-                blocked_by: blocked_by(handoff.inputs.gates),
+                blocked_by: blocked_by(handoff.target.gates()),
                 quit_outcome: None,
             };
             return refused_before_routine(handoff.reply, refusal);
@@ -855,6 +856,7 @@ impl WindowContext<'_> {
         update_draining.store(true, Ordering::Release);
         if let Err(refusal) = (handoff.readmit)() {
             update_draining.store(false, Ordering::Release);
+            handoff.target.cleanup_source_stage_if_local();
             drop(handoff.staging_lease);
             return refused_before_routine(handoff.reply, refusal);
         }
@@ -916,10 +918,11 @@ impl WindowContext<'_> {
         // `decide` read the joined flag atomically with the move to `Finishing`, so no quit can
         // join after this point: it is the cutoff before Phase 2 (ADR 0038 §3, D2).
         if decision.user_quit_joined && decision.exit {
+            handoff.target.cleanup_source_stage_if_local();
             drop(handoff.staging_lease);
             let _ = handoff.reply.send(HandoffResult::Refused(InstallRefusal {
                 error: UpdateError::InProgress,
-                blocked_by: blocked_by(handoff.inputs.gates),
+                blocked_by: blocked_by(handoff.target.gates()),
                 quit_outcome: Some(outcome),
             }));
             commit_exit(decision);
@@ -940,9 +943,10 @@ impl WindowContext<'_> {
             update_draining.store(false, Ordering::Release);
             let refusal = InstallRefusal {
                 error: UpdateError::InProgress,
-                blocked_by: blocked_by(handoff.inputs.gates),
+                blocked_by: blocked_by(handoff.target.gates()),
                 quit_outcome: Some(outcome),
             };
+            handoff.target.cleanup_source_stage_if_local();
             drop(handoff.staging_lease);
             let _ = handoff.reply.send(HandoffResult::Refused(refusal));
             self.refresh_tray(hwnd, Refresh::StateChanged);
@@ -951,11 +955,11 @@ impl WindowContext<'_> {
 
         // Phase 2: drop shared update.lock, acquire exclusive update.lock, prepare transaction,
         // and spawn the known-good supervisor with zero-gap inheritance.
-        let lock = UpdateLock::open(&handoff.inputs.data_dir);
+        let lock = UpdateLock::open(handoff.target.data_dir());
         let phase2 = phase2_handoff(
             &lease_slot,
             &lock,
-            &handoff.inputs,
+            &handoff.target,
             keep_awake_hook.handed_off,
             other_session_active,
             verify_staged,
@@ -1003,7 +1007,7 @@ impl WindowContext<'_> {
                     LockLost::Lock(LockError::Io { code }) => ("io_error", u64::from(code)),
                     LockLost::SessionEnd => ("session_end", 0u64),
                 };
-                let holders = update_lock_path(&handoff.inputs.data_dir);
+                let holders = update_lock_path(handoff.target.data_dir());
                 let holders = crate::updater::lock::lock_holders(&holders).join(",");
                 self.logger.error(
                     "update_lock_lost",
@@ -1037,7 +1041,7 @@ impl WindowContext<'_> {
             } => {
                 // update-tx.json stays: a live supervisor goes on once this core exits, and the
                 // next start reconciles it otherwise (ADR 0038 §3).
-                let holders = update_lock_path(&handoff.inputs.data_dir);
+                let holders = update_lock_path(handoff.target.data_dir());
                 let holders = crate::updater::lock::lock_holders(&holders).join(",");
                 self.logger.error(
                     "update_lock_lost",

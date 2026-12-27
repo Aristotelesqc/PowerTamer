@@ -319,6 +319,7 @@ impl Pipe {
         let thread = std::thread::Builder::new()
             .name("section-pipe".into())
             .spawn(move || {
+                let service_logger = Arc::clone(&logger);
                 let (result, ending_session) = runtime.block_on(async {
                     match race(
                         async move {
@@ -335,7 +336,9 @@ impl Pipe {
                                     RealStore::new(config, observations, refresh, window);
                                 store.stopping = worker_stopping;
                                 store.lighting = lighting;
-                                store.updater = resident.map(Service::deferred);
+                                store.updater = resident.map(|resident| {
+                                    Service::deferred_with_logger(resident, Some(service_logger))
+                                });
                                 store
                             })
                             .await?;
@@ -460,9 +463,9 @@ async fn serve_resident(
             let u = state.backend.updater.as_mut().unwrap();
             match result {
                 First::Left(Ok(())) => u.progress(events.borrow_and_update().clone()),
-                First::Right(Some((worker, error))) => {
+                First::Right(Some(completion)) => {
                     events.borrow_and_update();
-                    u.complete(worker, error)
+                    u.complete(completion)
                 }
                 _ => break,
             }
@@ -770,7 +773,9 @@ impl RealStore {
                     service.reason("updates.set_mode").map(str::to_owned);
             }
             for action in &mut action_list {
-                if UPDATE_ACTIONS.contains(&action.action_id.as_str()) {
+                if UPDATE_ACTIONS.contains(&action.action_id.as_str())
+                    || action.action_id == SOURCE_INSTALL_ACTION
+                {
                     action.unavailable_reason =
                         service.reason(&action.action_id).map(str::to_owned);
                     action.allowed = action.unavailable_reason.is_none();
@@ -1189,6 +1194,44 @@ impl Sections for RealStore {
             )
         {
             return self.lighting_action(&snapshot, params);
+        }
+        if section == Section::General && params.action_id == SOURCE_INSTALL_ACTION {
+            let action = snapshot
+                .actions
+                .iter()
+                .find(|a| a.action_id == params.action_id)
+                .ok_or_else(|| unavailable("unknown_action"))?;
+            if !action.allowed {
+                return Err(unavailable(
+                    action
+                        .unavailable_reason
+                        .as_deref()
+                        .unwrap_or("action_unavailable"),
+                ));
+            }
+            if params.expected_revision.is_none() {
+                return Err(RpcError::new(ErrorCode::InvalidParams));
+            }
+            check_revision(snapshot.revision, params.expected_revision)?;
+            let parsed: service::SourceInstallParams = serde_json::from_value(params.params)
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams))?;
+            parsed
+                .validate()
+                .map_err(|_| RpcError::new(ErrorCode::InvalidParams))?;
+            let service = self
+                .updater
+                .as_mut()
+                .ok_or_else(|| unavailable("module_unimplemented"))?;
+            if let Err(reason) = service.check_source_install_target(&parsed) {
+                return Err(unavailable(reason));
+            }
+            service.start_source_install(parsed);
+            self.sections.get_mut(&section).unwrap().revision += 1;
+            return Ok(Mutation::Deferred(Box::new(move || {
+                Box::new(move |server, request| {
+                    server.changed(request, server.backend.snapshot(section))
+                })
+            })));
         }
         if section == Section::General
             && matches!(

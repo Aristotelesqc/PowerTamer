@@ -16,6 +16,7 @@ use super::install_env;
 use super::manifest::{CLI_PATH, Channel, UpdateError, valid_install_file_name, valid_sha256};
 use super::semver::SemVer;
 use super::sha256;
+use super::source_package;
 use super::stage::{staged_build_dir, staged_payload_dir};
 use super::store::updates_dir;
 use crate::journal::store::{temp_path_for, write_atomic_replace_file};
@@ -42,6 +43,17 @@ pub(crate) fn supervisor_dir(data_dir: &Path) -> PathBuf {
 #[allow(dead_code, reason = "Used by the supervisor handoff in milestone 2")]
 pub(crate) fn supervisor_exe_path(data_dir: &Path) -> PathBuf {
     supervisor_dir(data_dir).join("powertamer.exe")
+}
+
+/// `updates\source\`, holding the core's internal copy of an approved source package
+/// (strictly separate from ADR 0036 `updates\staged\`).
+pub(crate) fn source_root_dir(data_dir: &Path) -> PathBuf {
+    updates_dir(data_dir).join("source")
+}
+
+/// `updates\source\<package_digest>\`, named by the raw `manifest.json` SHA-256 (ADR 0044 §1).
+pub(crate) fn source_stage_dir(data_dir: &Path, package_digest: &str) -> PathBuf {
+    source_root_dir(data_dir).join(package_digest)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +86,7 @@ pub(crate) struct FileRecord {
 pub(crate) enum TxChannel {
     Stable,
     Dev,
+    Local,
 }
 
 impl From<Channel> for TxChannel {
@@ -85,11 +98,12 @@ impl From<Channel> for TxChannel {
     }
 }
 
-impl From<TxChannel> for Channel {
-    fn from(channel: TxChannel) -> Self {
-        match channel {
-            TxChannel::Stable => Self::Stable,
-            TxChannel::Dev => Self::Dev,
+impl TxChannel {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Dev => "dev",
+            Self::Local => "local",
         }
     }
 }
@@ -99,10 +113,18 @@ pub(crate) struct Transaction {
     pub(crate) schema_version: u32,
     pub(crate) tx_id: String,
     pub(crate) channel: TxChannel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from_channel: Option<String>,
     pub(crate) from_version: String,
     pub(crate) from_label: String,
     pub(crate) to_version: String,
     pub(crate) to_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) package_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) to_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_digest: Option<String>,
     pub(crate) install_dir: PathBuf,
     pub(crate) staged_dir: PathBuf,
     pub(crate) prev_dir: PathBuf,
@@ -131,7 +153,30 @@ fn file_records_are_safe(records: &[FileRecord]) -> bool {
 }
 
 impl Transaction {
+    /// Directory directly containing the payload files (`powertamer.exe`, `powertamer-ui.exe`,
+    /// `cli/pwrtmr.exe`) for this transaction.
+    pub(crate) fn payload_dir(&self) -> PathBuf {
+        match self.channel {
+            TxChannel::Stable | TxChannel::Dev => staged_payload_dir(&self.staged_dir),
+            TxChannel::Local => self.staged_dir.clone(),
+        }
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
+        let local_fields_ok = if self.channel == TxChannel::Local {
+            self.package_digest.as_deref().is_some_and(valid_sha256)
+                && self
+                    .to_commit
+                    .as_deref()
+                    .is_some_and(source_package::valid_sha40)
+                && self.source_digest.as_deref().is_some_and(valid_sha256)
+        } else {
+            true
+        };
+        let from_channel_ok = self
+            .from_channel
+            .as_deref()
+            .is_none_or(|ch| matches!(ch, "stable" | "dev" | "local" | "pr"));
         self.schema_version == TX_SCHEMA_VERSION
             && !self.tx_id.is_empty()
             && !self
@@ -142,6 +187,8 @@ impl Transaction {
             && !self.from_label.is_empty()
             && SemVer::parse(&self.to_version).is_some()
             && !self.to_label.is_empty()
+            && local_fields_ok
+            && from_channel_ok
             && self.recovery_disposition == RecoveryDisposition::RollBack
             && self.config_backup_path.is_none()
             && self
@@ -290,6 +337,7 @@ pub(crate) fn validate_roots(data_dir: &Path, install_dir: &Path) -> io::Result<
         check_under_root(&updates, &temp_path_for(&path))?;
     }
     check_under_root(&updates, &prev_dir(data_dir))?;
+    check_under_root(&updates, &source_root_dir(data_dir))?;
     for name in ["powertamer.exe", "powertamer-ui.exe", CLI_PATH] {
         check_under_root(install_dir, &join_rel(install_dir, name))?;
     }
@@ -297,10 +345,17 @@ pub(crate) fn validate_roots(data_dir: &Path, install_dir: &Path) -> io::Result<
 }
 
 fn validate_paths(tx: &Transaction, data_dir: &Path, install_dir: &Path) -> io::Result<()> {
+    let expected_staged = match tx.channel {
+        TxChannel::Stable | TxChannel::Dev => staged_build_dir(data_dir, &tx.to_version),
+        TxChannel::Local => {
+            let digest = tx.package_digest.as_deref().ok_or_else(invalid_tx)?;
+            source_stage_dir(data_dir, digest)
+        }
+    };
     if install_env::normalize_for_compare(&tx.install_dir)
         != install_env::normalize_for_compare(install_dir)
         || install_env::normalize_for_compare(&tx.staged_dir)
-            != install_env::normalize_for_compare(&staged_build_dir(data_dir, &tx.to_version))
+            != install_env::normalize_for_compare(&expected_staged)
         || install_env::normalize_for_compare(&tx.prev_dir)
             != install_env::normalize_for_compare(&prev_dir(data_dir))
         || install_env::normalize_for_compare(&tx.supervisor_path)
@@ -309,7 +364,7 @@ fn validate_paths(tx: &Transaction, data_dir: &Path, install_dir: &Path) -> io::
         return Err(invalid_tx());
     }
     let updates = updates_dir(data_dir);
-    let payload = staged_payload_dir(&tx.staged_dir);
+    let payload = tx.payload_dir();
     check_under_root(&updates, &payload)?;
     for file in tx.old_files.iter().chain(&tx.new_files) {
         check_under_root(install_dir, &join_rel(install_dir, &file.path))?;
@@ -531,7 +586,7 @@ pub(crate) fn swap_in(tx: &mut Transaction, tx_file: &Path) -> Result<(), SwapEr
 
     persist_or_rollback(tx, tx_file, TxPhase::Swapping)?;
 
-    let payload = staged_payload_dir(&tx.staged_dir);
+    let payload = tx.payload_dir();
     let new_files = tx.new_files.clone();
     for file in &new_files {
         let src = join_rel(&payload, &file.path);
@@ -627,15 +682,79 @@ pub(crate) fn rollback_to_prev(tx: &mut Transaction, tx_file: &Path) -> io::Resu
     }
     remove_empty_cli_dir_if_unused(&tx.install_dir, &tx.old_files);
     let _ = remove_dir_if_present(&tx.prev_dir);
+    // ADR 0044 §1: delete only the core's internal source copy; never touch signed `updates\staged\`.
+    cleanup_source_stage_if_local(tx);
     remove_file_if_present(tx_file)?;
     Ok(())
+}
+
+/// Removes the core's internal `updates\source\<package_digest>\` copy for a `local` source
+/// install and best-effort prunes the empty `updates\source\` parent directory. Never touches a
+/// signed `updates\staged\` directory (ADR 0036 §2, ADR 0044 §1) or any caller folder.
+pub(crate) fn cleanup_source_stage_if_local(tx: &Transaction) {
+    if tx.channel == TxChannel::Local {
+        cleanup_source_stage_dir(&tx.staged_dir);
+    }
+}
+
+/// Removes a single internal `updates\source\<package_digest>\` folder and best-effort removes
+/// its empty `updates\source\` parent.
+pub(crate) fn cleanup_source_stage_dir(dir: &Path) {
+    let _ = remove_dir_if_present(dir);
+    if let Some(parent) = dir.parent() {
+        let _ = fs::remove_dir(parent);
+    }
+}
+
+/// Whether `package_dir` is `updates\source\` or lies inside it, where the sweep of
+/// [`cleanup_all_source_stages`] would delete a folder of the caller (ADR 0046 §1).
+///
+/// Compares resolved paths, since `..`, a link or a short name can lead there too. A network path
+/// to this same PC (`\\localhost\...`) resolves to another name and is not recognised. An error
+/// means that Windows could not tell.
+pub(crate) fn package_is_in_source_root(package_dir: &Path, data_dir: &Path) -> io::Result<bool> {
+    // Not `install_env::final_path`: a path over 260 characters would look missing to it, and the
+    // sweep would run.
+    let resolve = |path: &Path| match fs::canonicalize(path) {
+        Ok(path) => Ok(Some(path)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    };
+    // With either folder missing, the sweep has nothing of the caller to delete.
+    let (Some(root), Some(package)) = (resolve(&source_root_dir(data_dir))?, resolve(package_dir)?)
+    else {
+        return Ok(false);
+    };
+    Ok(
+        install_env::normalize_for_compare(&package) == install_env::normalize_for_compare(&root)
+            || install_env::path_is_inside(&package, &root),
+    )
+}
+
+/// Removes all internal source package copies under `updates\source\` without touching signed
+/// `updates\staged\` (ADR 0036 §2, ADR 0044 §1) or any caller folder.
+pub(crate) fn cleanup_all_source_stages(data_dir: &Path) -> io::Result<()> {
+    let root = source_root_dir(data_dir);
+    match fs::symlink_metadata(&root) {
+        Ok(meta) if is_link(&meta) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "updates/source must not be a link or reparse point",
+        )),
+        Ok(_) => remove_dir_if_present(&root),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
 }
 
 /// Completes cleanup after a committed update (`phase == Committed`).
 #[allow(dead_code, reason = "Used by post-commit cleanup in milestone 2")]
 pub(crate) fn cleanup_committed(tx: &Transaction, tx_file: &Path) {
     let _ = remove_dir_if_present(&tx.prev_dir);
-    let _ = remove_dir_if_present(&tx.staged_dir);
+    if tx.channel == TxChannel::Local {
+        cleanup_source_stage_if_local(tx);
+    } else {
+        let _ = remove_dir_if_present(&tx.staged_dir);
+    }
     let _ = remove_file_if_present(tx_file);
 }
 
@@ -654,6 +773,7 @@ pub(crate) fn recover_incomplete_tx(
     };
     match tx.phase {
         TxPhase::Staging => {
+            cleanup_source_stage_if_local(&tx);
             remove_file_if_present(&tx_file).map_err(|_| UpdateError::FileError)?;
             Ok(RecoveryOutcome::CleanedStaging)
         }
@@ -749,10 +869,14 @@ mod tests {
             schema_version: TX_SCHEMA_VERSION,
             tx_id: "tx-1".into(),
             channel: TxChannel::Dev,
+            from_channel: None,
             from_version: "0.2.0-dev.1".into(),
             from_label: "v0.2.0-dev.1".into(),
             to_version: "0.2.0-dev.2".into(),
             to_label: "v0.2.0-dev.2".into(),
+            package_digest: None,
+            to_commit: None,
+            source_digest: None,
             install_dir: install,
             staged_dir: staged,
             prev_dir: prev_dir(&data),
@@ -1251,10 +1375,14 @@ mod tests {
             schema_version: TX_SCHEMA_VERSION,
             tx_id: "tx-junction".into(),
             channel: TxChannel::Dev,
+            from_channel: None,
             from_version: "0.2.0-dev.1".into(),
             from_label: "v0.2.0-dev.1".into(),
             to_version: "0.2.0-dev.2".into(),
             to_label: "v0.2.0-dev.2".into(),
+            package_digest: None,
+            to_commit: None,
+            source_digest: None,
             install_dir: j_install.clone(),
             staged_dir: j_staged,
             prev_dir: prev_dir(&j_data),
@@ -1302,5 +1430,151 @@ mod tests {
         // Remove junctions explicitly before TempDir drops.
         fs::remove_dir(&cli_link).unwrap();
         fs::remove_dir(&ancestor_link).unwrap();
+    }
+
+    #[test]
+    fn local_source_tx_validates_fields_and_cleans_only_internal_source_copy() {
+        let root = TempDir::new("local-source-tx");
+        let install = root.0.join("install");
+        let data = root.0.join("data");
+        let pkg_digest = "c".repeat(64);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let src_digest = "d".repeat(64);
+        let source_stage = source_stage_dir(&data, &pkg_digest);
+        let signed_stage = staged_build_dir(&data, "0.2.0-dev.2");
+        fs::create_dir_all(&install).unwrap();
+        fs::create_dir_all(source_stage.join("cli")).unwrap();
+        fs::create_dir_all(&signed_stage).unwrap();
+        fs::write(install.join("powertamer.exe"), OLD_CORE).unwrap();
+        fs::write(source_stage.join("powertamer.exe"), NEW_CORE).unwrap();
+        fs::write(source_stage.join("powertamer-ui.exe"), NEW_UI).unwrap();
+        fs::write(join_rel(&source_stage, CLI_PATH), NEW_CLI).unwrap();
+        fs::write(signed_stage.join("keep-signed"), b"signed").unwrap();
+
+        let tx_file = tx_path(&data);
+        let mut tx = Transaction {
+            schema_version: TX_SCHEMA_VERSION,
+            tx_id: "src-tx-1".into(),
+            channel: TxChannel::Local,
+            from_channel: Some("dev".into()),
+            from_version: "0.2.0-dev.1".into(),
+            from_label: "v0.2.0-dev.1".into(),
+            to_version: "0.1.0-local".into(),
+            to_label: "v0.1.0-local".into(),
+            package_digest: Some(pkg_digest),
+            to_commit: Some(commit.into()),
+            source_digest: Some(src_digest),
+            install_dir: install.clone(),
+            staged_dir: source_stage.clone(),
+            prev_dir: prev_dir(&data),
+            supervisor_path: supervisor_exe_path(&data),
+            config_backup_path: None,
+            old_files: Vec::new(),
+            new_files: vec![
+                rec("powertamer.exe", NEW_CORE),
+                rec("powertamer-ui.exe", NEW_UI),
+                rec(CLI_PATH, NEW_CLI),
+            ],
+            phase: TxPhase::Staging,
+            recovery_disposition: RecoveryDisposition::RollBack,
+            keep_awake_handoff: false,
+        };
+        assert!(tx.is_valid());
+        assert_eq!(tx.payload_dir(), source_stage);
+        save_tx(&tx_file, &tx).unwrap();
+        assert!(load_tx(&data, &install).unwrap().is_some());
+
+        // Missing package_digest or wrong staged_dir fails closed.
+        let mut missing_digest = tx.clone();
+        missing_digest.package_digest = None;
+        assert!(!missing_digest.is_valid());
+        let mut wrong_stage = tx.clone();
+        wrong_stage.staged_dir = signed_stage.clone();
+        assert!(validate_paths(&wrong_stage, &data, &install).is_err());
+
+        // Recovering a Staging local tx removes internal source copy but leaves signed staged.
+        assert_eq!(
+            recover_incomplete_tx(&data, &install).unwrap(),
+            RecoveryOutcome::CleanedStaging
+        );
+        assert!(!source_stage.exists());
+        assert!(!source_root_dir(&data).exists());
+        assert!(signed_stage.join("keep-signed").exists());
+
+        // Re-create and exercise swap + rollback cleanup for local tx.
+        fs::create_dir_all(source_stage.join("cli")).unwrap();
+        fs::write(source_stage.join("powertamer.exe"), NEW_CORE).unwrap();
+        fs::write(source_stage.join("powertamer-ui.exe"), NEW_UI).unwrap();
+        fs::write(join_rel(&source_stage, CLI_PATH), NEW_CLI).unwrap();
+        save_tx(&tx_file, &tx).unwrap();
+        swap_in(&mut tx, &tx_file).unwrap();
+        assert_eq!(fs::read(install.join("powertamer.exe")).unwrap(), NEW_CORE);
+        assert_eq!(
+            recover_incomplete_tx(&data, &install).unwrap(),
+            RecoveryOutcome::RolledBack {
+                failed_version: "0.1.0-local".into()
+            }
+        );
+        assert_eq!(fs::read(install.join("powertamer.exe")).unwrap(), OLD_CORE);
+        assert!(!source_stage.exists());
+        assert!(signed_stage.join("keep-signed").exists());
+    }
+
+    #[test]
+    fn package_is_in_source_root_covers_the_folder_itself_and_not_its_neighbours() {
+        let dir = TempDir::new("pkg-in-src");
+        let data = dir.0.join("data");
+        let outside = dir.0.join("package");
+        fs::create_dir_all(&outside).unwrap();
+        // No `updates\source\` yet: nothing to sweep.
+        assert!(!package_is_in_source_root(&outside, &data).unwrap());
+
+        let root = source_root_dir(&data);
+        let inside = root.join("callers-package");
+        let neighbour = data.join("updates").join("source-candidates").join("a");
+        fs::create_dir_all(&inside).unwrap();
+        fs::create_dir_all(&neighbour).unwrap();
+        for (path, expected) in [
+            (inside.clone(), true),
+            (root.clone(), true),
+            (
+                outside
+                    .join("..")
+                    .join("data/updates/source/callers-package"),
+                true,
+            ),
+            (outside, false),
+            (neighbour, false),
+            (root.join("missing"), false),
+        ] {
+            assert_eq!(
+                package_is_in_source_root(&path, &data).unwrap(),
+                expected,
+                "{}",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn cleanup_all_source_stages_sweeps_orphans_without_touching_signed_staged() {
+        let dir = TempDir::new("cleanup-all-src");
+        let data = dir.0.join("data");
+        let signed_stage = data.join("updates").join("staged").join("0.2.0-dev.9");
+        let orphan_a = source_stage_dir(&data, &"a".repeat(64));
+        let orphan_b = source_stage_dir(&data, &"b".repeat(64));
+        fs::create_dir_all(&signed_stage).unwrap();
+        fs::create_dir_all(&orphan_a).unwrap();
+        fs::create_dir_all(&orphan_b).unwrap();
+        fs::write(signed_stage.join("keep"), b"signed").unwrap();
+        fs::write(orphan_a.join("stale"), b"a").unwrap();
+        fs::write(orphan_b.join("stale"), b"b").unwrap();
+
+        cleanup_all_source_stages(&data).unwrap();
+        assert!(!source_root_dir(&data).exists());
+        assert!(signed_stage.join("keep").exists());
+
+        // Calling again when `updates\source\` is absent is a no-op.
+        cleanup_all_source_stages(&data).unwrap();
     }
 }

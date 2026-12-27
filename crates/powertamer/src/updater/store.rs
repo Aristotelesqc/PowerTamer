@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::manifest::{Channel, Manifest, State, valid_timestamp};
+use super::manifest::{Channel, Manifest, State, valid_sha256, valid_timestamp};
 use super::semver::SemVer;
+use super::source_package;
 use crate::journal::store::{temp_path_for, write_atomic_replace_file};
 
 /// The only schema this build reads and writes.
@@ -107,6 +108,57 @@ impl StoredBuildRef {
     }
 }
 
+/// Persisted result of the most recent source install attempt (ADR 0044 §1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredSourceInstallResult {
+    pub(crate) outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) version: Option<String>,
+    pub(crate) commit: String,
+    pub(crate) source_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) package_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
+    pub(crate) completed_at_utc: String,
+}
+
+impl StoredSourceInstallResult {
+    fn is_valid(&self) -> bool {
+        let outcome_ok = matches!(
+            self.outcome.as_str(),
+            "committed" | "rolled_back" | "failed" | "refused"
+        );
+        let identities_present =
+            self.outcome == "refused" || (self.version.is_some() && self.package_digest.is_some());
+        let version_ok = self
+            .version
+            .as_deref()
+            .is_none_or(|version| SemVer::parse(version).is_some());
+        let package_digest_ok = self.package_digest.as_deref().is_none_or(valid_sha256);
+        let reason_ok = self.reason.as_deref().is_none_or(|reason| {
+            !reason.is_empty()
+                && reason
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        });
+        outcome_ok
+            && identities_present
+            && version_ok
+            && source_package::valid_sha40(&self.commit)
+            && valid_sha256(&self.source_digest)
+            && package_digest_ok
+            && self
+                .error_code
+                .as_deref()
+                .is_none_or(|code| !code.is_empty())
+            && reason_ok
+            && valid_timestamp(&self.completed_at_utc)
+    }
+}
+
 /// Fields that a later schema 1 build adds are ignored, so an older build can still read the
 /// file after a downgrade.
 #[derive(Debug, Serialize, Deserialize)]
@@ -119,6 +171,10 @@ struct StoredState {
     previous: Option<StoredBuildRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failed_auto_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_source_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_source_install: Option<StoredSourceInstallResult>,
 }
 
 /// What `state.json` holds.
@@ -132,6 +188,12 @@ pub(crate) struct PersistedState {
     /// Target version whose startup check failed and rolled back, suppressing auto-apply retry
     /// loops (ADR 0009 §3 step 5).
     pub(crate) failed_auto_version: Option<String>,
+    /// Source package digest (`manifest.json` SHA-256) whose first start failed and rolled back
+    /// (ADR 0044 §1). Keyed by digest so other local builds sharing the same version are never
+    /// blocked.
+    pub(crate) failed_source_digest: Option<String>,
+    /// Readable result of the most recent source install attempt (ADR 0044 §1).
+    pub(crate) last_source_install: Option<StoredSourceInstallResult>,
 }
 
 impl PersistedState {
@@ -166,6 +228,14 @@ impl PersistedState {
                 .failed_auto_version
                 .as_deref()
                 .is_none_or(|version| SemVer::parse(version).is_some())
+            && self
+                .failed_source_digest
+                .as_deref()
+                .is_none_or(valid_sha256)
+            && self
+                .last_source_install
+                .as_ref()
+                .is_none_or(StoredSourceInstallResult::is_valid)
     }
 
     fn from_json(bytes: &[u8]) -> Result<Self, StoreError> {
@@ -191,6 +261,8 @@ impl PersistedState {
             dev: stored.channels.dev.into(),
             previous: stored.previous,
             failed_auto_version: stored.failed_auto_version,
+            failed_source_digest: stored.failed_source_digest,
+            last_source_install: stored.last_source_install,
         };
         if state.is_valid() {
             Ok(state)
@@ -209,6 +281,8 @@ impl PersistedState {
             },
             previous: self.previous.clone(),
             failed_auto_version: self.failed_auto_version.clone(),
+            failed_source_digest: self.failed_source_digest.clone(),
+            last_source_install: self.last_source_install.clone(),
         };
         let mut text =
             serde_json::to_string_pretty(&stored).expect("updater state always serializes");
@@ -461,6 +535,83 @@ mod tests {
         bad_failed.failed_auto_version = Some("bad".into());
         assert!(matches!(
             save(&path, &bad_failed),
+            Err(StoreError::Malformed)
+        ));
+    }
+
+    #[test]
+    fn round_trips_source_install_fields_and_rejects_malformed() {
+        let dir = TempDir::new("source-fields");
+        let path = state_path(&dir.0);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let digest = "a".repeat(64);
+        let pkg = "b".repeat(64);
+        let mut state = sample();
+        state.failed_source_digest = Some(pkg.clone());
+        state.last_source_install = Some(StoredSourceInstallResult {
+            outcome: "rolled_back".into(),
+            version: Some("0.1.0-local".into()),
+            commit: commit.into(),
+            source_digest: digest.clone(),
+            package_digest: Some(pkg.clone()),
+            error_code: Some("update_rollback_triggered".into()),
+            reason: None,
+            completed_at_utc: "2026-12-26T22:00:00Z".into(),
+        });
+        save(&path, &state).unwrap();
+        assert_eq!(load(&path).unwrap(), state);
+
+        // Early refusals may omit version and package_digest and carry a structured reason.
+        let mut early_refusal = sample();
+        early_refusal.last_source_install = Some(StoredSourceInstallResult {
+            outcome: "refused".into(),
+            version: None,
+            commit: commit.into(),
+            source_digest: digest.clone(),
+            package_digest: None,
+            error_code: Some("update_archive_invalid".into()),
+            reason: Some("unsupported_source_install".into()),
+            completed_at_utc: "2026-12-26T22:05:00Z".into(),
+        });
+        save(&path, &early_refusal).unwrap();
+        assert_eq!(load(&path).unwrap(), early_refusal);
+
+        let mut bad_non_refusal = state.clone();
+        bad_non_refusal
+            .last_source_install
+            .as_mut()
+            .unwrap()
+            .version = None;
+        assert!(matches!(
+            save(&path, &bad_non_refusal),
+            Err(StoreError::Malformed)
+        ));
+
+        let mut bad_reason = state.clone();
+        bad_reason.last_source_install.as_mut().unwrap().reason = Some("Bad-Reason".into());
+        assert!(matches!(
+            save(&path, &bad_reason),
+            Err(StoreError::Malformed)
+        ));
+
+        let mut bad_digest = sample();
+        bad_digest.failed_source_digest = Some("short".into());
+        assert!(matches!(
+            save(&path, &bad_digest),
+            Err(StoreError::Malformed)
+        ));
+
+        let mut bad_outcome = state.clone();
+        bad_outcome.last_source_install.as_mut().unwrap().outcome = "unknown".into();
+        assert!(matches!(
+            save(&path, &bad_outcome),
+            Err(StoreError::Malformed)
+        ));
+
+        let mut bad_commit = state;
+        bad_commit.last_source_install.as_mut().unwrap().commit = "012345".into();
+        assert!(matches!(
+            save(&path, &bad_commit),
             Err(StoreError::Malformed)
         ));
     }
