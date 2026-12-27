@@ -1098,6 +1098,8 @@ pub(crate) fn valid_sha40(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Refuses text that could break the line or hide something. The zero-width joiners U+200C and
+/// U+200D stay allowed: emoji and some scripts need them.
 fn validate_commit_subject(subject: &str) -> Result<(), SourcePackageError> {
     if subject.chars().count() > MAX_COMMIT_SUBJECT_CHARS {
         return Err(SourcePackageError::ManifestMalformed(format!(
@@ -1108,11 +1110,16 @@ fn validate_commit_subject(subject: &str) -> Result<(), SourcePackageError> {
         c.is_control()
             || matches!(
                 c,
-                '\u{061C}' | '\u{200E}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                '\u{061C}'
+                    | '\u{200B}'
+                    | '\u{200E}'..='\u{200F}'
+                    | '\u{2028}'..='\u{202E}'
+                    | '\u{2060}'..='\u{2069}'
+                    | '\u{FEFF}'
             )
     }) {
         return Err(SourcePackageError::ManifestMalformed(
-            "commit_subject must not contain control or direction formatting characters"
+            "commit_subject must not contain control, line-breaking, invisible or direction characters"
                 .to_owned(),
         ));
     }
@@ -1986,6 +1993,11 @@ mod tests {
         for (label, subject) in [
             ("ctl", "fix\nspoof".to_owned()),
             ("bidi", "fix\u{202E}exe".to_owned()),
+            ("line", "fix\u{2028}spoof".to_owned()),
+            ("para", "fix\u{2029}spoof".to_owned()),
+            ("zwsp", "fix\u{200B}spoof".to_owned()),
+            ("wj", "fix\u{2060}spoof".to_owned()),
+            ("bom", "fix\u{FEFF}spoof".to_owned()),
             ("long", "a".repeat(MAX_COMMIT_SUBJECT_CHARS + 1)),
         ] {
             let mut bad_subject = sample_manifest_value();
@@ -2002,7 +2014,10 @@ mod tests {
 
         let mut ok_meta = sample_manifest_value();
         ok_meta["commit_date"] = serde_json::json!("2026-12-26T16:00:00Z");
-        ok_meta["commit_subject"] = serde_json::json!("é".repeat(MAX_COMMIT_SUBJECT_CHARS));
+        ok_meta["commit_subject"] = serde_json::json!(
+            // An emoji joined with U+200D (3 characters), then the longest accepted text.
+            format!("👩\u{200D}💻{}", "é".repeat(MAX_COMMIT_SUBJECT_CHARS - 3))
+        );
         let (package, _) = write_valid_package(&temp.0.join("ok"), &ok_meta);
         let verified = verify_source_package(&package, &expected_identity()).unwrap();
         assert_eq!(
