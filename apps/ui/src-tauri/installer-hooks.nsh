@@ -39,6 +39,7 @@ Var PtCoreAtOpen  ; 1 when a core ran when the installer window opened.
 Var PtStartResult ; 0 when the core was started again, else an error.
 Var PtFileError   ; Win32 error code from the last file write probe, or 0.
 Var PtFileHolders ; Program/service names holding the last probed file, or "".
+Var PtRmDiag      ; Short Restart Manager status when PtFileHolders returns "".
 Var PtProbeExisted ; 1 when the last failed copy probe found an existing file.
 Var PtTimeH       ; Output high DWORD from PtReadFileTime.
 Var PtTimeL       ; Output low DWORD from PtReadFileTime.
@@ -763,6 +764,7 @@ Function ${UN}PtFileHolders
   Push $R6
   StrCpy $R0 ""
   StrCpy $R1 0
+  StrCpy $PtRmDiag "alloc"
   ; CCH_RM_SESSION_KEY = 32 chars + NUL = 33 WCHARs (66 bytes; allocate 68).
   System::Alloc 68
   Pop $1
@@ -771,7 +773,9 @@ Function ${UN}PtFileHolders
     StrCpy $3 -1
     System::Call 'rstrtmgr::RmStartSession(*i .r2, i 0, p r1) i .r3'
     System::Free $1
-    ${If} $3 == "0"
+    ${If} $3 != "0"
+      StrCpy $PtRmDiag "start=$3"
+    ${Else}
       ; Register one file path via an explicit LPCWSTR[1] array.
       System::Alloc 2048
       Pop $4
@@ -790,12 +794,15 @@ Function ${UN}PtFileHolders
       ${If} $4 P<> 0
         System::Free $4
       ${EndIf}
-      ${If} $3 == "0"
+      ${If} $3 != "0"
+        StrCpy $PtRmDiag "reg=$3"
+      ${Else}
         StrCpy $4 0
         StrCpy $5 0
         StrCpy $6 0
         StrCpy $3 -1
         System::Call 'rstrtmgr::RmGetList(i r2, *i r4 .r4, *i r5 .r5, p 0, *i r6 .r6) i .r3'
+        StrCpy $PtRmDiag "list1=$3/$4"
         ${For} $R5 0 2
           ${If} $3 != "234" ; ERROR_MORE_DATA
           ${OrIf} $4 <= 0
@@ -811,10 +818,12 @@ Function ${UN}PtFileHolders
           System::Alloc $7
           Pop $R1
           ${If} $R1 P= 0
+            StrCpy $PtRmDiag "alloc2"
             ${Break}
           ${EndIf}
           StrCpy $3 -1
           System::Call 'rstrtmgr::RmGetList(i r2, *i r4 .r4, *i r5 .r5, p r11, *i r6 .r6) i .r3'
+          StrCpy $PtRmDiag "list2=$3/$4/$5"
           ${If} $3 == "0"
             ${Break}
           ${EndIf}
@@ -825,6 +834,7 @@ Function ${UN}PtFileHolders
         ${AndIf} $R1 P<> 0
         ${AndIf} $5 > 0
           StrCpy $R3 $5
+          StrCpy $PtRmDiag "names0/$5"
           ${For} $R2 0 $R3
             ${If} $R2 >= $R3
               ${Break}
@@ -927,6 +937,8 @@ Function ${UN}PtFormatFileInUse
   StrCpy $PtFileHolders $2
   ${If} $2 != ""
     StrCpy $0 "before copy: $0 is in use (error $PtFileError, held by: $2)"
+  ${ElseIf} $PtRmDiag != ""
+    StrCpy $0 "before copy: $0 is in use (error $PtFileError, rm: $PtRmDiag)"
   ${Else}
     StrCpy $0 "before copy: $0 is in use (error $PtFileError)"
   ${EndIf}
@@ -1217,6 +1229,8 @@ Function PtProbeCopyFile
     StrCpy $PtFileHolders $4
     ${If} $4 != ""
       StrCpy $0 "$0 (error $3, held by: $4)"
+    ${ElseIf} $PtRmDiag != ""
+      StrCpy $0 "$0 (error $3, rm: $PtRmDiag)"
     ${Else}
       StrCpy $0 "$0 (error $3)"
     ${EndIf}
