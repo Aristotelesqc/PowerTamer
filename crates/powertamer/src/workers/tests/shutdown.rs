@@ -56,10 +56,13 @@ fn issue572_nothing_is_queued_once_the_coordinator_is_abandoned_at_exit() {
     assert_eq!(records.len(), 1);
 
     // What a job can still run when its blocked Windows call returns after the exit gave up on it.
+    // Each call is given time to act: a later Off would cancel a queued restore and hide it.
     h.pool.abandon_coordinator();
     h.pool.request_restore_with_followups(false);
     h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
     h.pool.on_display_change(Some(false), DisplayState::On);
+    h.pool.wait_idle_for_test();
     h.pool.request_off_managed(OffTrigger::DisplayOff);
     h.pool.wait_idle_for_test();
 
