@@ -1035,9 +1035,7 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   folder hold it shared (the UI exits without a window when it cannot). An install closes mock
   launches and is refused (`update_mock_running`) while a mock it launched runs, then drains,
   re-checks admission with live state and runs the ADR 0035 §5 quit routine under its shared lease;
-  only then does the core take the exclusive lease without blocking. Before any file is replaced it
-  also ends an active source build, or refuses the update if that build has not ended after 5 s (ADR
-  0047 §1). A tray Quit, a user
+  only then does the core take the exclusive lease without blocking. A tray Quit, a user
   `core.quit` or an unclassified `WM_CLOSE` before that point abandons the install and exits,
   keeping the staged build (a tray Quit or user `core.quit` restores the lighting; a `require_clean`
   one exits only on a clean outcome; a `WM_CLOSE` queued during the drain counts as before); one
@@ -1046,7 +1044,9 @@ actions, keyboard, dismissal, UI Automation and at-most-once dispatch stay as #1
   its own handle, and `update-tx.json` is removed only once its exit or the release of the lock is
   proven. When the lock cannot be taken back within 5 s, or the session ends, the core logs
   `update_lock_lost` with the holder and exits: the only case where it stays stopped without a
-  user quit. [ADR 0038 §§1–5](0038-resident-update-lock-transition.md#decision)
+  user quit. Before an update replaces any file, the core also ends an active source build, or
+  refuses the update if that build has not ended after 5 s (ADR 0047 §1).
+  [ADR 0038 §§1–5](0038-resident-update-lock-transition.md#decision)
 
 ## Proposed
 
