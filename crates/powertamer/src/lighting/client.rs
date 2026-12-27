@@ -668,6 +668,15 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
+                // Read both requests first: closing a socket with unread bytes resets it on
+                // Windows, and the client would then see that instead of the reply.
+                for _ in 0..2 {
+                    let mut request = [0u8; HEADER_LEN];
+                    stream.read_exact(&mut request).expect("request header");
+                    let size = u32::from_le_bytes(request[12..16].try_into().unwrap());
+                    let mut body = vec![0u8; size as usize];
+                    stream.read_exact(&mut body).expect("request body");
+                }
                 // Header claims 5 bytes (> MAX_VERSION_PAYLOAD = 4) without sending a body.
                 let mut header = MAGIC.to_vec();
                 header.extend(0u32.to_le_bytes());
