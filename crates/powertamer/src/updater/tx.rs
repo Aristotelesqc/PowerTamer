@@ -178,8 +178,6 @@ impl Transaction {
             .from_channel
             .as_deref()
             .is_none_or(|ch| matches!(ch, "stable" | "dev" | "local" | "pr"));
-        let allow_pt_build = self.channel == TxChannel::Local
-            && source_package::pt_build_allowed_for_running_build();
         self.schema_version == TX_SCHEMA_VERSION
             && !self.tx_id.is_empty()
             && !self
@@ -205,8 +203,9 @@ impl Transaction {
                     .iter()
                     .any(|r| r.path.eq_ignore_ascii_case("powertamer.exe")),
             }
-            && file_records_are_safe(&self.old_files, allow_pt_build)
-            && file_records_are_safe(&self.new_files, allow_pt_build)
+            // Any build may have to back up, restore or remove the tool of the build it replaces.
+            && file_records_are_safe(&self.old_files, true)
+            && file_records_are_safe(&self.new_files, self.channel == TxChannel::Local)
     }
 }
 
@@ -341,11 +340,13 @@ pub(crate) fn validate_roots(data_dir: &Path, install_dir: &Path) -> io::Result<
     }
     check_under_root(&updates, &prev_dir(data_dir))?;
     check_under_root(&updates, &source_root_dir(data_dir))?;
-    for name in ["powertamer.exe", "powertamer-ui.exe", CLI_PATH] {
+    for name in [
+        "powertamer.exe",
+        "powertamer-ui.exe",
+        CLI_PATH,
+        PT_BUILD_PATH,
+    ] {
         check_under_root(install_dir, &join_rel(install_dir, name))?;
-    }
-    if source_package::pt_build_allowed_for_running_build() {
-        check_under_root(install_dir, &join_rel(install_dir, PT_BUILD_PATH))?;
     }
     Ok(())
 }
@@ -515,36 +516,19 @@ pub(crate) fn snapshot_old_files(
     install_dir: &Path,
     new_files: &[FileRecord],
 ) -> io::Result<Vec<FileRecord>> {
-    snapshot_old_files_with_pt_build(install_dir, new_files, false)
-}
-
-fn snapshot_old_files_for_channel(
-    install_dir: &Path,
-    new_files: &[FileRecord],
-    channel: TxChannel,
-) -> io::Result<Vec<FileRecord>> {
-    let include_pt_build =
-        channel == TxChannel::Local && source_package::pt_build_allowed_for_running_build();
-    snapshot_old_files_with_pt_build(install_dir, new_files, include_pt_build)
-}
-
-fn snapshot_old_files_with_pt_build(
-    install_dir: &Path,
-    new_files: &[FileRecord],
-    include_pt_build: bool,
-) -> io::Result<Vec<FileRecord>> {
     let mut candidates: Vec<String> = new_files.iter().map(|f| f.path.clone()).collect();
     let mut seen: HashSet<String> = candidates.iter().map(|p| p.to_ascii_lowercase()).collect();
-    // Always inspect `CLI_PATH` so an orphaned `cli/pwrtmr.exe` is cleaned up on `Dev -> Stable`.
-    for standard in ["powertamer.exe", "powertamer-ui.exe", CLI_PATH] {
+    // Always inspect `CLI_PATH` and `PT_BUILD_PATH` so an orphaned tool is backed up for rollback
+    // and removed on commit, including when a signed build replaces a `local` build (ADR 0047 §1).
+    for standard in [
+        "powertamer.exe",
+        "powertamer-ui.exe",
+        CLI_PATH,
+        PT_BUILD_PATH,
+    ] {
         if seen.insert(standard.to_ascii_lowercase()) {
             candidates.push(standard.to_owned());
         }
-    }
-    // On `local` source installs, inspect `PT_BUILD_PATH` so `present -> absent` backs up and
-    // restores on rollback or removes on commit (ADR 0047 §1).
-    if include_pt_build && seen.insert(PT_BUILD_PATH.to_ascii_lowercase()) {
-        candidates.push(PT_BUILD_PATH.to_owned());
     }
     let mut records = Vec::new();
     for rel in candidates {
@@ -592,7 +576,7 @@ pub(crate) fn swap_in(tx: &mut Transaction, tx_file: &Path) -> Result<(), SwapEr
     if tx.phase != TxPhase::Staging || !tx.is_valid() {
         return Err(SwapError::BeforeSwap(UpdateError::ArchiveInvalid));
     }
-    tx.old_files = snapshot_old_files_for_channel(&tx.install_dir, &tx.new_files, tx.channel)
+    tx.old_files = snapshot_old_files(&tx.install_dir, &tx.new_files)
         .map_err(|err| SwapError::BeforeSwap(io_update_error(&err)))?;
     if !tx
         .old_files
@@ -718,9 +702,7 @@ pub(crate) fn rollback_to_prev(tx: &mut Transaction, tx_file: &Path) -> io::Resu
         return Err(err);
     }
     remove_empty_cli_dir_if_unused(&tx.install_dir, &tx.old_files);
-    if tx.channel == TxChannel::Local {
-        remove_empty_tools_dir_if_unused(&tx.install_dir, &tx.old_files);
-    }
+    remove_empty_tools_dir_if_unused(&tx.install_dir, &tx.old_files);
     let _ = remove_dir_if_present(&tx.prev_dir);
     // ADR 0044 §1: delete only the core's internal source copy; never touch signed `updates\staged\`.
     cleanup_source_stage_if_local(tx);
@@ -790,8 +772,8 @@ pub(crate) fn cleanup_all_source_stages(data_dir: &Path) -> io::Result<()> {
 #[allow(dead_code, reason = "Used by post-commit cleanup in milestone 2")]
 pub(crate) fn cleanup_committed(tx: &Transaction, tx_file: &Path) {
     let _ = remove_dir_if_present(&tx.prev_dir);
+    remove_empty_tools_dir_if_unused(&tx.install_dir, &tx.new_files);
     if tx.channel == TxChannel::Local {
-        remove_empty_tools_dir_if_unused(&tx.install_dir, &tx.new_files);
         cleanup_source_stage_if_local(tx);
     } else {
         let _ = remove_dir_if_present(&tx.staged_dir);
@@ -1697,10 +1679,6 @@ mod tests {
             );
         }
 
-        if !source_package::pt_build_allowed_for_running_build() {
-            return;
-        }
-
         // Exercise both rollback and commit for all 4 transitions: (a), (b), (c), (d).
         for (label, old_present, new_present) in [
             ("absent-to-absent", false, false),
@@ -1777,5 +1755,86 @@ mod tests {
             fs::read(tx.install_dir.join("tools").join("note.txt")).unwrap(),
             b"keep"
         );
+
+        // Local build with tools/pt-build.exe replaced by signed Stable / Dev build:
+        // rollback restores OLD_PT_BUILD; commit removes tools/pt-build.exe and empty tools/.
+        for channel in [TxChannel::Stable, TxChannel::Dev] {
+            for do_commit in [false, true] {
+                let tag = format!(
+                    "local-to-{}-{}",
+                    channel.as_str(),
+                    if do_commit { "commit" } else { "rb" }
+                );
+                let root = TempDir::new(&tag);
+                let install = root.0.join("install");
+                let data = root.0.join("data");
+                let to_version = "0.2.0-dev.2";
+                let staged = staged_build_dir(&data, to_version);
+                let payload = staged_payload_dir(&staged);
+                fs::create_dir_all(install.join("cli")).unwrap();
+                fs::create_dir_all(install.join("tools")).unwrap();
+                fs::create_dir_all(payload.join("cli")).unwrap();
+                fs::write(install.join("powertamer.exe"), OLD_CORE).unwrap();
+                fs::write(install.join("powertamer-ui.exe"), OLD_UI).unwrap();
+                fs::write(join_rel(&install, CLI_PATH), b"old cli").unwrap();
+                fs::write(join_rel(&install, PT_BUILD_PATH), OLD_PT_BUILD).unwrap();
+                fs::write(payload.join("powertamer.exe"), NEW_CORE).unwrap();
+                fs::write(payload.join("powertamer-ui.exe"), NEW_UI).unwrap();
+                fs::write(join_rel(&payload, CLI_PATH), NEW_CLI).unwrap();
+
+                let tx_file = tx_path(&data);
+                let tx = Transaction {
+                    schema_version: TX_SCHEMA_VERSION,
+                    tx_id: tag.clone(),
+                    channel,
+                    from_channel: Some("local".into()),
+                    from_version: "0.1.0-local".into(),
+                    from_label: "v0.1.0-local".into(),
+                    to_version: to_version.into(),
+                    to_label: format!("v{to_version}"),
+                    package_digest: None,
+                    to_commit: None,
+                    source_digest: None,
+                    install_dir: install.clone(),
+                    staged_dir: staged,
+                    prev_dir: prev_dir(&data),
+                    supervisor_path: supervisor_exe_path(&data),
+                    config_backup_path: None,
+                    old_files: Vec::new(),
+                    new_files: vec![
+                        rec("powertamer.exe", NEW_CORE),
+                        rec("powertamer-ui.exe", NEW_UI),
+                        rec(CLI_PATH, NEW_CLI),
+                    ],
+                    phase: TxPhase::Staging,
+                    recovery_disposition: RecoveryDisposition::RollBack,
+                    keep_awake_handoff: false,
+                };
+                save_tx(&tx_file, &tx).unwrap();
+                let mut loaded = load_tx(&data, &install).unwrap().unwrap();
+                swap_in(&mut loaded, &tx_file).unwrap();
+                assert!(
+                    !join_rel(&install, PT_BUILD_PATH).exists(),
+                    "{tag}: swapped signed build must remove old pt-build"
+                );
+                assert!(
+                    load_tx(&data, &install).unwrap().is_some(),
+                    "{tag}: post-swap tx with old pt-build must reload cleanly"
+                );
+                if do_commit {
+                    loaded.phase = TxPhase::Committed;
+                    save_tx(&tx_file, &loaded).unwrap();
+                    cleanup_committed(&loaded, &tx_file);
+                    assert!(!join_rel(&install, PT_BUILD_PATH).exists());
+                    assert!(!install.join("tools").exists());
+                } else {
+                    rollback_to_prev(&mut loaded, &tx_file).unwrap();
+                    assert_eq!(
+                        fs::read(join_rel(&install, PT_BUILD_PATH)).unwrap(),
+                        OLD_PT_BUILD
+                    );
+                }
+            }
+        }
     }
 }

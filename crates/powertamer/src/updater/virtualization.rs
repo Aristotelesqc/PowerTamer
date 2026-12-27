@@ -1,11 +1,12 @@
-//! Fail-closed `%APPDATA%` / `%LOCALAPPDATA%` MSIX `LocalCache` virtualization self-probe
-//! (ADR 0047 §5).
+//! Fail-closed Known Folder (`FOLDERID_RoamingAppData` / `FOLDERID_LocalAppData`) MSIX
+//! `LocalCache` virtualization self-probe (ADR 0047 §5).
 //!
-//! Writes a uniquely named temporary probe file in each root and scans
-//! `<local_dir>\Packages\*\LocalCache\{Roaming,Local}\` for those file names. A missing
+//! Checks the resolved folder paths themselves (and `data_dir`), confirms `data_dir` matches
+//! `<local_dir>\PowerTamer`, then writes a uniquely named temporary probe file in each root and
+//! scans `<local_dir>\Packages\*\LocalCache\{Roaming,Local}\` for those file names. A missing
 //! `Packages` directory (or missing `LocalCache` subdirectories for a package) is not
-//! virtualized; any missing environment variable or unexpected I/O error fails closed as
-//! [`VirtualizationStatus::Indeterminate`].
+//! virtualized; any unknown/relative folder, mismatched data root, or unexpected I/O error fails
+//! closed as [`VirtualizationStatus::Indeterminate`] with a fixed path-free detail code.
 
 use std::fs;
 use std::io::{self, Write};
@@ -28,13 +29,28 @@ static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
     reason = "Structured variants distinguish probe failure stages for tests and diagnostics"
 )]
 pub(crate) enum IndeterminateReason {
-    MissingEnvVar,
+    FolderUnknown,
+    RootMismatch,
     WriteFailed,
     ScanFailed,
     CleanupFailed,
 }
 
-/// Outcome of probing `%APPDATA%` and `%LOCALAPPDATA%` for MSIX `LocalCache` redirection.
+impl IndeterminateReason {
+    /// Returns a fixed path-free snake_case detail code for this failure stage.
+    #[cfg(any(windows, test))]
+    pub(crate) fn detail_code(self) -> &'static str {
+        match self {
+            Self::FolderUnknown => "folder_unknown",
+            Self::RootMismatch => "root_mismatch",
+            Self::WriteFailed => "write_failed",
+            Self::ScanFailed => "scan_failed",
+            Self::CleanupFailed => "cleanup_failed",
+        }
+    }
+}
+
+/// Outcome of probing Known Folders for MSIX `LocalCache` redirection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(
     dead_code,
@@ -54,6 +70,15 @@ impl VirtualizationStatus {
             Self::NotVirtualized => None,
             Self::Virtualized { .. } => Some("appdata_virtualized"),
             Self::Indeterminate(_) => Some("virtualization_probe_failed"),
+        }
+    }
+
+    /// Returns a fixed path-free snake_case detail code when the probe was indeterminate.
+    #[cfg(any(windows, test))]
+    pub(crate) fn detail_code(self) -> Option<&'static str> {
+        match self {
+            Self::Indeterminate(reason) => Some(reason.detail_code()),
+            Self::NotVirtualized | Self::Virtualized { .. } => None,
         }
     }
 }
@@ -86,19 +111,51 @@ impl Drop for ProbeFileGuard {
     }
 }
 
-/// Probes the current process's `%APPDATA%` and `%LOCALAPPDATA%` roots (ADR 0047 §5).
+#[cfg(any(windows, test))]
+fn in_package_cache(path: &Path) -> bool {
+    let parts: Vec<String> = path
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    parts
+        .windows(3)
+        .any(|window| window[0] == "packages" && window[2] == "localcache")
+}
+
+#[cfg(any(windows, test))]
+fn expected_local_matches_data_dir(local_dir: &Path, data_dir: &Path) -> bool {
+    super::install_env::normalize_for_compare(data_dir)
+        == super::install_env::normalize_for_compare(&local_dir.join("PowerTamer"))
+}
+
+/// Probes the current process's Known Folders (`FOLDERID_RoamingAppData` and
+/// `FOLDERID_LocalAppData`) and verifies `data_dir` matches `<local_dir>\PowerTamer` (ADR 0047 §5).
 #[cfg(windows)]
-pub(crate) fn probe_current_env() -> VirtualizationStatus {
-    let (Some(roaming), Some(local)) = (
-        std::env::var_os("APPDATA"),
-        std::env::var_os("LOCALAPPDATA"),
+pub(crate) fn probe_own_folders(data_dir: &Path) -> VirtualizationStatus {
+    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_RoamingAppData};
+
+    let (Ok(roaming_dir), Ok(local_dir)) = (
+        crate::paths::known_folder_path(&FOLDERID_RoamingAppData),
+        crate::paths::known_folder_path(&FOLDERID_LocalAppData),
     ) else {
-        return VirtualizationStatus::Indeterminate(IndeterminateReason::MissingEnvVar);
+        return VirtualizationStatus::Indeterminate(IndeterminateReason::FolderUnknown);
     };
-    if roaming.is_empty() || local.is_empty() {
-        return VirtualizationStatus::Indeterminate(IndeterminateReason::MissingEnvVar);
+    if !roaming_dir.is_absolute() || !local_dir.is_absolute() || !data_dir.is_absolute() {
+        return VirtualizationStatus::Indeterminate(IndeterminateReason::FolderUnknown);
     }
-    probe_dirs(Path::new(&roaming), Path::new(&local))
+    let roaming = in_package_cache(&roaming_dir);
+    let local = in_package_cache(&local_dir);
+    let data_in_cache = in_package_cache(data_dir);
+    if roaming || local || data_in_cache {
+        return VirtualizationStatus::Virtualized {
+            roaming,
+            local: local || data_in_cache,
+        };
+    }
+    if !expected_local_matches_data_dir(&local_dir, data_dir) {
+        return VirtualizationStatus::Indeterminate(IndeterminateReason::RootMismatch);
+    }
+    probe_dirs(&roaming_dir, &local_dir)
 }
 
 /// Probes explicit `roaming_dir` and `local_dir` roots using real filesystem probe files.
@@ -115,8 +172,20 @@ pub(crate) fn probe_dirs_with(
     local_dir: &Path,
     write_probe: impl Fn(&Path, &str) -> io::Result<ProbeFileGuard>,
 ) -> VirtualizationStatus {
-    if roaming_dir.as_os_str().is_empty() || local_dir.as_os_str().is_empty() {
-        return VirtualizationStatus::Indeterminate(IndeterminateReason::MissingEnvVar);
+    if roaming_dir.as_os_str().is_empty()
+        || local_dir.as_os_str().is_empty()
+        || !roaming_dir.is_absolute()
+        || !local_dir.is_absolute()
+    {
+        return VirtualizationStatus::Indeterminate(IndeterminateReason::FolderUnknown);
+    }
+    let roaming_in_cache = in_package_cache(roaming_dir);
+    let local_in_cache = in_package_cache(local_dir);
+    if roaming_in_cache || local_in_cache {
+        return VirtualizationStatus::Virtualized {
+            roaming: roaming_in_cache,
+            local: local_in_cache,
+        };
     }
 
     let roaming_name = unique_probe_name(ROAMING_LEAF);
@@ -165,15 +234,27 @@ fn unique_probe_name(leaf: &str) -> String {
 
 #[cfg(any(windows, test))]
 fn create_real_probe(dir: &Path, file_name: &str) -> io::Result<ProbeFileGuard> {
+    create_real_probe_with(dir, file_name, |file| {
+        file.write_all(PROBE_BYTES).and_then(|()| file.sync_all())
+    })
+}
+
+#[cfg(any(windows, test))]
+fn create_real_probe_with(
+    dir: &Path,
+    file_name: &str,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<ProbeFileGuard> {
     let path = dir.join(file_name);
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)?;
-    file.write_all(PROBE_BYTES)?;
-    file.sync_all()?;
+    let guard = ProbeFileGuard::new(path);
+    let written = write(&mut file);
     drop(file);
-    Ok(ProbeFileGuard::new(path))
+    written?;
+    Ok(guard)
 }
 
 #[cfg(any(windows, test))]
@@ -419,9 +500,157 @@ mod tests {
         assert_eq!(count_entries(&roaming), 0);
 
         // Missing/empty root fails closed.
+        let status = probe_dirs(Path::new(""), &local);
         assert_eq!(
-            probe_dirs(Path::new(""), &local),
-            VirtualizationStatus::Indeterminate(IndeterminateReason::MissingEnvVar)
+            status,
+            VirtualizationStatus::Indeterminate(IndeterminateReason::FolderUnknown)
         );
+        assert_eq!(status.detail_code(), Some("folder_unknown"));
+    }
+
+    #[test]
+    fn relative_roots_fail_closed_as_folder_unknown() {
+        let root = TempDir::new("relative-roots");
+        let abs = root.0.join("Local");
+        fs::create_dir_all(&abs).unwrap();
+        for (roaming, local) in [
+            (Path::new("Roaming"), abs.as_path()),
+            (abs.as_path(), Path::new("Local")),
+            (Path::new("Roaming"), Path::new("Local")),
+        ] {
+            let status = probe_dirs(roaming, local);
+            assert_eq!(
+                status,
+                VirtualizationStatus::Indeterminate(IndeterminateReason::FolderUnknown)
+            );
+            assert_eq!(status.refusal_reason(), Some("virtualization_probe_failed"));
+            assert_eq!(status.detail_code(), Some("folder_unknown"));
+        }
+    }
+
+    #[test]
+    fn in_package_cache_detected_directly_without_writing_probes() {
+        assert!(in_package_cache(Path::new(
+            r"C:\Users\example\AppData\Local\Packages\Host.App_123\LocalCache\Roaming"
+        )));
+        assert!(in_package_cache(Path::new(
+            r"C:\Users\example\AppData\Local\packages\Host.App_123\localcache\local"
+        )));
+        assert!(!in_package_cache(Path::new(
+            r"C:\Users\example\AppData\Roaming"
+        )));
+        assert!(!in_package_cache(Path::new(
+            r"C:\Users\example\AppData\Local\PowerTamer"
+        )));
+
+        let root = TempDir::new("direct-cache");
+        let cache_roaming = root
+            .0
+            .join(PACKAGES_DIR)
+            .join("Host.App_123")
+            .join(LOCAL_CACHE_DIR)
+            .join(ROAMING_LEAF);
+        let cache_local = root
+            .0
+            .join(PACKAGES_DIR)
+            .join("Host.App_123")
+            .join(LOCAL_CACHE_DIR)
+            .join(LOCAL_LEAF);
+        let plain_roaming = root.0.join("Roaming");
+        let plain_local = root.0.join("Local");
+        fs::create_dir_all(&cache_roaming).unwrap();
+        fs::create_dir_all(&cache_local).unwrap();
+        fs::create_dir_all(&plain_roaming).unwrap();
+        fs::create_dir_all(&plain_local).unwrap();
+
+        let status = probe_dirs_with(&cache_roaming, &plain_local, |_, _| {
+            panic!("must not write probe when root is already in LocalCache")
+        });
+        assert_eq!(
+            status,
+            VirtualizationStatus::Virtualized {
+                roaming: true,
+                local: false
+            }
+        );
+        assert_eq!(status.detail_code(), None);
+
+        let status = probe_dirs_with(&plain_roaming, &cache_local, |_, _| {
+            panic!("must not write probe when root is already in LocalCache")
+        });
+        assert_eq!(
+            status,
+            VirtualizationStatus::Virtualized {
+                roaming: false,
+                local: true
+            }
+        );
+        assert_eq!(status.detail_code(), None);
+    }
+
+    #[test]
+    fn expected_local_matches_data_dir_normalizes_spelling_and_rejects_mismatch() {
+        assert!(expected_local_matches_data_dir(
+            Path::new(r"C:\Users\example\AppData\Local"),
+            Path::new(r"c:\users\example\appdata\local\powertamer\"),
+        ));
+        assert!(expected_local_matches_data_dir(
+            Path::new(r"C:\Users\example\AppData\Local\"),
+            Path::new(r"C:/Users/example/AppData/Local/PowerTamer"),
+        ));
+        assert!(!expected_local_matches_data_dir(
+            Path::new(r"C:\Users\example\AppData\Local"),
+            Path::new(r"C:\Users\example\AppData\Local\OtherApp"),
+        ));
+        assert!(!expected_local_matches_data_dir(
+            Path::new(r"C:\Users\example\AppData\Local"),
+            Path::new(r"D:\Data\PowerTamer"),
+        ));
+
+        let status = VirtualizationStatus::Indeterminate(IndeterminateReason::RootMismatch);
+        assert_eq!(status.refusal_reason(), Some("virtualization_probe_failed"));
+        assert_eq!(status.detail_code(), Some("root_mismatch"));
+        assert_eq!(
+            IndeterminateReason::WriteFailed.detail_code(),
+            "write_failed"
+        );
+        assert_eq!(IndeterminateReason::ScanFailed.detail_code(), "scan_failed");
+        assert_eq!(
+            IndeterminateReason::CleanupFailed.detail_code(),
+            "cleanup_failed"
+        );
+    }
+
+    #[test]
+    fn valid_matched_pair_with_missing_packages_dir_passes() {
+        let root = TempDir::new("matched-pair");
+        let roaming = root.0.join("Roaming");
+        let local = root.0.join("Local");
+        let data_dir = local.join("PowerTamer");
+        fs::create_dir_all(&roaming).unwrap();
+        fs::create_dir_all(&data_dir).unwrap();
+        assert!(expected_local_matches_data_dir(&local, &data_dir));
+        assert!(!in_package_cache(&roaming));
+        assert!(!in_package_cache(&local));
+        assert!(!in_package_cache(&data_dir));
+        assert_eq!(
+            probe_dirs(&roaming, &local),
+            VirtualizationStatus::NotVirtualized
+        );
+        assert_eq!(count_entries(&roaming), 0);
+        assert_eq!(count_entries(&local), 0);
+    }
+
+    #[test]
+    fn post_create_write_failure_cleans_up_probe_file() {
+        let root = TempDir::new("write-fail-cleanup");
+        let dir = root.0.join("Roaming");
+        fs::create_dir_all(&dir).unwrap();
+
+        let err = create_real_probe_with(&dir, ".powertamer-virt-probe-test", |_| {
+            Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"))
+        });
+        assert!(err.is_err());
+        assert_eq!(count_entries(&dir), 0);
     }
 }

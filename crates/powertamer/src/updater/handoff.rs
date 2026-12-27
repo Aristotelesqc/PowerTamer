@@ -763,11 +763,11 @@ impl Resident {
     /// Runs Phase 1 and Phase 2 for a caller-approved `local` source package (ADR 0044 §§1–2,
     /// ADR 0038 §3, ADR 0047 §§2, 5).
     ///
-    /// Probes `%APPDATA%` / `%LOCALAPPDATA%` for MSIX virtualization and binds
-    /// `expected_package_digest` in both phases. Copies the external `package_path` into
-    /// `updates\source\<package_digest>\` (strictly separate from ADR 0036 `updates\staged\`) and
-    /// cleans up only that internal copy on any refusal or failure. Never modifies or deletes
-    /// `package_path`.
+    /// Probes Known Folders (`FOLDERID_RoamingAppData` / `FOLDERID_LocalAppData`) and `data_dir`
+    /// for MSIX virtualization and binds `expected_package_digest` in both phases. Copies the
+    /// external `package_path` into `updates\source\<package_digest>\` (strictly separate from
+    /// ADR 0036 `updates\staged\`) and cleans up only that internal copy on any refusal or
+    /// failure. Never modifies or deletes `package_path`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn install_source(
         &self,
@@ -796,7 +796,7 @@ impl Resident {
             from_label,
             tx_id,
             install_env::other_session_active,
-            virtualization::probe_current_env,
+            || virtualization::probe_own_folders(data_dir),
         )
     }
 
@@ -853,12 +853,13 @@ impl Resident {
         }
         // Fail-closed MSIX LocalCache virtualization self-probe before staging, copying, or
         // stopping the core (ADR 0047 §5). Never include raw machine paths or usernames.
-        if let Some(reason) = virt_probe().refusal_reason() {
+        let virt = virt_probe();
+        if let Some(reason) = virt.refusal_reason() {
             return refused(
                 UpdateError::FileError,
                 blocked_by(gates),
                 Some(reason),
-                None,
+                virt.detail_code().map(str::to_owned),
                 None,
             );
         }
@@ -2085,13 +2086,14 @@ mod tests {
         //     the core and never include raw paths in `detail` (ADR 0047 §5).
         let sentinel = tx::source_stage_dir(&data, &"8".repeat(64));
         fs::create_dir_all(&sentinel).unwrap();
-        for (status, expected_reason) in [
+        for (status, expected_reason, expected_detail) in [
             (
                 VirtualizationStatus::Virtualized {
                     roaming: true,
                     local: false,
                 },
                 "appdata_virtualized",
+                None,
             ),
             (
                 VirtualizationStatus::Virtualized {
@@ -2099,12 +2101,14 @@ mod tests {
                     local: true,
                 },
                 "appdata_virtualized",
+                None,
             ),
             (
                 VirtualizationStatus::Indeterminate(
                     virtualization::IndeterminateReason::ScanFailed,
                 ),
                 "virtualization_probe_failed",
+                Some("scan_failed"),
             ),
         ] {
             let err = *resident
@@ -2126,7 +2130,7 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err.refusal.error, UpdateError::FileError);
             assert_eq!(err.reason, Some(expected_reason));
-            assert!(err.detail.is_none());
+            assert_eq!(err.detail.as_deref(), expected_detail);
             assert!(err.verified.is_none());
             assert!(sentinel.exists(), "must refuse before sweeping or copying");
             assert!(!internal_stage.exists());
@@ -2458,7 +2462,10 @@ mod tests {
             |_, _, _| Err(SpawnFailure::NotRunning(std::io::Error::other("no spawn"))),
             || false,
         );
-        assert!(matches!(outcome2, Phase2Outcome::AbortedKeepRunning(_, _)));
+        assert!(matches!(
+            outcome2,
+            Phase2Outcome::AbortedKeepRunning(ref r, None) if r.error == UpdateError::FileError
+        ));
         assert!(!tx::tx_path(&data).exists());
         assert!(!internal_stage.exists());
         assert!(ext_pkg.is_dir());

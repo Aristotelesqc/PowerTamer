@@ -51,6 +51,8 @@ const MAX_COMMIT_SUBJECT_CHARS: usize = 200;
 /// Exact allowlist of required payload files (ADR 0034 §2, ADR 0035 §11, `tools/pt-build/src/package.rs`).
 pub(crate) const ALLOWED_FILES: [&str; 3] = ["powertamer.exe", "powertamer-ui.exe", CLI_PATH];
 /// Optional bundled build tool inside `local` source packages (ADR 0047 §1).
+/// Every running build accepts it in a verified `local` source package regardless of the running
+/// build's channel.
 pub(crate) const PT_BUILD_PATH: &str = "tools/pt-build.exe";
 /// Expected `recipe.target` when present in `manifest.json`.
 const EXPECTED_RECIPE_TARGET: &str = "x86_64-pc-windows-msvc";
@@ -59,27 +61,6 @@ const CLI_DIR_NAME: &str = "cli";
 const CLI_FILE_NAME: &str = "pwrtmr.exe";
 const TOOLS_DIR_NAME: &str = "tools";
 const PT_BUILD_FILE_NAME: &str = "pt-build.exe";
-
-/// Whether `channel` may accept bundled `tools/pt-build.exe` (ADR 0047 §1).
-/// Only `local` and `dev` builds carry it; `pr` and `stable` builds refuse it.
-#[cfg(any(powertamer_mock, test))]
-pub(crate) fn pt_build_allowed_for_channel(channel: &str) -> bool {
-    matches!(channel, "local" | "dev")
-}
-
-/// Whether the running build may accept optional bundled `tools/pt-build.exe` (ADR 0047 §1).
-/// `stable` builds exclude it at compile time via `powertamer_mock`, and `pr` builds exclude it
-/// by channel.
-pub(crate) fn pt_build_allowed_for_running_build() -> bool {
-    #[cfg(powertamer_mock)]
-    {
-        pt_build_allowed_for_channel(crate::build_info::channel())
-    }
-    #[cfg(not(powertamer_mock))]
-    {
-        false
-    }
-}
 
 /// Bound identity that a caller approves before replacing the installed core (ADR 0044 §2,
 /// ADR 0046 §1).
@@ -520,13 +501,6 @@ fn check_expected_identity(
 fn inspect_with_raw_manifest(
     package_dir: &Path,
 ) -> Result<(VerifiedSourcePackage, Vec<u8>), SourcePackageError> {
-    inspect_with_raw_manifest_for(package_dir, pt_build_allowed_for_running_build())
-}
-
-fn inspect_with_raw_manifest_for(
-    package_dir: &Path,
-    allow_pt_build: bool,
-) -> Result<(VerifiedSourcePackage, Vec<u8>), SourcePackageError> {
     let clean_dir = sanitize_dir_path(package_dir)?;
     let dir_meta = fs::symlink_metadata(&clean_dir).map_err(SourcePackageError::io)?;
     if is_symlink_or_reparse(&dir_meta) {
@@ -549,7 +523,7 @@ fn inspect_with_raw_manifest_for(
 
     let parsed: RawSourceManifest = serde_json::from_slice(&raw_manifest)
         .map_err(|error| SourcePackageError::ManifestMalformed(error.to_string()))?;
-    let pkg = validate_manifest_with(parsed, package_digest, allow_pt_build)?;
+    let pkg = validate_manifest_with(parsed, package_digest)?;
 
     let mut expected_files: HashMap<&str, (u64, &str)> = pkg
         .files
@@ -607,7 +581,6 @@ fn read_bounded_manifest(path: &Path) -> Result<Vec<u8>, SourcePackageError> {
 fn validate_manifest_with(
     raw: RawSourceManifest,
     package_digest: String,
-    allow_pt_build: bool,
 ) -> Result<VerifiedSourcePackage, SourcePackageError> {
     if raw.schema_version != SOURCE_PACKAGE_SCHEMA_VERSION {
         return Err(SourcePackageError::UnsupportedSchemaVersion(
@@ -667,8 +640,7 @@ fn validate_manifest_with(
     let mut seen = HashSet::new();
     let mut files = Vec::with_capacity(raw.files.len());
     for entry in raw.files {
-        let allowed = ALLOWED_FILES.contains(&entry.path.as_str())
-            || (allow_pt_build && entry.path == PT_BUILD_PATH);
+        let allowed = ALLOWED_FILES.contains(&entry.path.as_str()) || entry.path == PT_BUILD_PATH;
         if !allowed {
             return Err(SourcePackageError::InvalidLayout(format!(
                 "disallowed manifest file entry: {}",
@@ -2101,13 +2073,8 @@ mod tests {
     }
 
     #[test]
-    fn optional_pt_build_is_verified_copied_and_channel_gated() {
+    fn optional_pt_build_is_verified_and_copied_for_local_packages() {
         const PT_BUILD_BYTES: &[u8] = b"pt-build executable payload";
-
-        assert!(pt_build_allowed_for_channel("local"));
-        assert!(pt_build_allowed_for_channel("dev"));
-        assert!(!pt_build_allowed_for_channel("pr"));
-        assert!(!pt_build_allowed_for_channel("stable"));
 
         let dir = TempDir::new("pt-build-opt");
         let mut manifest = sample_manifest_value();
@@ -2128,33 +2095,24 @@ mod tests {
         .unwrap();
         let before = snapshot_tree(&pkg);
 
-        // Accepted when channel allows tools/pt-build.exe.
-        let (inspected, _) = inspect_with_raw_manifest_for(&pkg, true).unwrap();
+        // Accepted and copied intact for a `local` source package regardless of running build.
+        let (inspected, _) = inspect_with_raw_manifest(&pkg).unwrap();
         assert_eq!(inspected.package_digest, pkg_digest);
         assert_eq!(inspected.files.len(), 4);
         assert!(inspected.files.iter().any(|f| f.path == PT_BUILD_PATH));
 
-        // Copied intact when allowed on the running build.
-        if pt_build_allowed_for_running_build() {
-            let dest = dir.0.join("copied-with-pt-build");
-            let copied = copy_and_verify_source_package(&pkg, &dest, &expected_identity()).unwrap();
-            assert_eq!(copied, inspected);
-            assert_eq!(
-                fs::read(dest.join(TOOLS_DIR_NAME).join(PT_BUILD_FILE_NAME)).unwrap(),
-                PT_BUILD_BYTES
-            );
-        }
-
-        // Refused when `stable` / `pr` channel forbids tools/pt-build.exe.
-        assert!(matches!(
-            inspect_with_raw_manifest_for(&pkg, false),
-            Err(SourcePackageError::InvalidLayout(_))
-        ));
+        let dest = dir.0.join("copied-with-pt-build");
+        let copied = copy_and_verify_source_package(&pkg, &dest, &expected_identity()).unwrap();
+        assert_eq!(copied, inspected);
+        assert_eq!(
+            fs::read(dest.join(TOOLS_DIR_NAME).join(PT_BUILD_FILE_NAME)).unwrap(),
+            PT_BUILD_BYTES
+        );
 
         // Extra file under tools/ is rejected.
         fs::write(pkg.join(TOOLS_DIR_NAME).join("other.exe"), b"nope").unwrap();
         assert!(matches!(
-            inspect_with_raw_manifest_for(&pkg, true),
+            inspect_with_raw_manifest(&pkg),
             Err(SourcePackageError::InvalidLayout(_))
         ));
         fs::remove_file(pkg.join(TOOLS_DIR_NAME).join("other.exe")).unwrap();
@@ -2164,7 +2122,7 @@ mod tests {
         tampered[0] ^= 0xAA;
         fs::write(pkg.join(TOOLS_DIR_NAME).join(PT_BUILD_FILE_NAME), &tampered).unwrap();
         assert_eq!(
-            inspect_with_raw_manifest_for(&pkg, true),
+            inspect_with_raw_manifest(&pkg),
             Err(SourcePackageError::ChecksumMismatch {
                 path: PT_BUILD_PATH.to_owned()
             })
@@ -2179,7 +2137,7 @@ mod tests {
         // Missing tools/ directory when listed in manifest is rejected.
         fs::remove_dir_all(pkg.join(TOOLS_DIR_NAME)).unwrap();
         assert!(matches!(
-            inspect_with_raw_manifest_for(&pkg, true),
+            inspect_with_raw_manifest(&pkg),
             Err(SourcePackageError::InvalidLayout(_))
         ));
 
@@ -2193,7 +2151,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            inspect_with_raw_manifest_for(&no_tools_pkg, true),
+            inspect_with_raw_manifest(&no_tools_pkg),
             Err(SourcePackageError::InvalidLayout(_))
         ));
 
@@ -2210,7 +2168,7 @@ mod tests {
             }));
         let (bad_pkg, _) = write_valid_package(&bad_tools_dir.0, &bad_m);
         assert!(matches!(
-            inspect_with_raw_manifest_for(&bad_pkg, true),
+            inspect_with_raw_manifest(&bad_pkg),
             Err(SourcePackageError::InvalidLayout(_))
         ));
 
@@ -2233,7 +2191,7 @@ mod tests {
             let (case_pkg, _) = write_valid_package(&case_dir.0, &case_m);
             assert!(
                 matches!(
-                    inspect_with_raw_manifest_for(&case_pkg, true),
+                    inspect_with_raw_manifest(&case_pkg),
                     Err(SourcePackageError::InvalidLayout(_))
                 ),
                 "expected InvalidLayout for {bad_path}"
