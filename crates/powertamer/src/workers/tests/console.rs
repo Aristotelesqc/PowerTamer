@@ -457,3 +457,53 @@ fn other_blocks_survive_the_return() {
     lock_off(&h);
     assert_eq!(h.ddc.write_count(), 1);
 }
+
+/// Returns twice to the console, with every way a return reads the journal.
+fn return_twice(h: &Harness) {
+    for _ in 0..2 {
+        h.pool.update_auth(auth_console(1));
+        h.pool
+            .refresh_discovery_and_reconcile(Some(true), Some(DisplayState::Off), false, None);
+        h.pool.request_restore_with_followups(false);
+        h.pool.request_restore_owned(false);
+        h.pool.wait_idle_for_test();
+    }
+}
+
+#[test]
+fn issue571_ownership_given_up_while_saving_fails_never_authorizes_a_later_write() {
+    let h = one_monitor("issue571_yield_save_fails");
+    lock_off(&h);
+    let writes = h.ddc.write_count();
+
+    h.fs.set_fail_all_writes(true);
+    h.pool.update_auth(LOST);
+    assert!(h.journal.is_degraded());
+    h.fs.set_fail_all_writes(false);
+
+    return_twice(&h);
+    assert_eq!(h.ddc.write_count(), writes);
+    assert!(!h.journal.is_degraded());
+    assert_eq!(h.journal.entries()[0].phase, EntryPhase::Relinquished);
+    let saved =
+        h.fs.read_raw(&PathBuf::from("journal").join("session-1.json"))
+            .expect("journal file");
+    let saved = crate::journal::codec::parse_journal(&saved).expect("valid json");
+    assert_eq!(saved.entries[0].phase, EntryPhase::Relinquished);
+}
+
+#[test]
+fn issue571_ownership_given_up_while_already_degraded_never_authorizes_a_later_write() {
+    let h = one_monitor("issue571_yield_degraded");
+    // The Off is written, then every attempt to save its outcome is refused.
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
+    lock_off(&h);
+    assert!(h.journal.is_degraded());
+    let writes = h.ddc.write_count();
+
+    // Saving works again, but nothing has tried it before the console is lost.
+    h.pool.update_auth(LOST);
+    return_twice(&h);
+    assert_eq!(h.ddc.write_count(), writes);
+    assert_eq!(h.journal.entries()[0].phase, EntryPhase::Relinquished);
+}

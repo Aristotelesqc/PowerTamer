@@ -571,8 +571,8 @@ impl JournalWriter {
         state.degraded_permanent = true;
     }
 
-    /// Attempts to recover from a transient runtime degradation by re-persisting the last
-    /// committed in-memory snapshot.
+    /// Attempts to recover from a transient runtime degradation by saving the in-memory records
+    /// again: the last committed ones, with any later loss of ownership.
     ///
     /// Returns `true` when the journal is healthy (already healthy or successfully reconciled),
     /// and `false` when degradation is permanent (startup, quarantine, unavailable, or no gate)
@@ -598,7 +598,7 @@ impl JournalWriter {
             }
             state.entries.clone()
         };
-        match persist_entries(&*self.fs, &self.path, &self.tmp_path, &entries) {
+        match persist_with_backoff(&*self.fs, &self.path, &self.tmp_path, &entries) {
             Ok(()) => {
                 {
                     let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -790,7 +790,7 @@ impl JournalWriter {
             }
             upsert_entry(&mut candidate, entry);
         }
-        match persist_outcome_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
+        match persist_with_backoff(&*self.fs, &self.path, &self.tmp_path, &candidate) {
             Ok(()) => {
                 let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                 state.entries = candidate;
@@ -800,6 +800,19 @@ impl JournalWriter {
                 {
                     let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                     state.degraded = true;
+                    // A monitor given up stays given up, saved or not (ADR 0005 §1).
+                    for given_up in candidate
+                        .iter()
+                        .filter(|entry| entry.phase == EntryPhase::Relinquished)
+                    {
+                        if let Some(entry) = state
+                            .entries
+                            .iter_mut()
+                            .find(|entry| entry.record_id == given_up.record_id)
+                        {
+                            entry.clone_from(given_up);
+                        }
+                    }
                 }
                 drop(_io);
                 let rhash = resource_hash(&entries[0].resource_id);
@@ -878,19 +891,50 @@ impl JournalWriter {
     where
         F: FnOnce(&mut Vec<JournalEntry>) -> bool,
     {
+        self.mutate_records(mutator, false, logger)
+    }
+
+    /// Gives up records after a loss of ownership (ADR 0005 §1).
+    ///
+    /// Unlike [`Self::mutate_batch`], the change holds in memory even when it cannot be saved, or
+    /// while the journal is degraded: a monitor given up must never be written to again because a
+    /// later save of the older records succeeded.
+    pub fn relinquish_batch<F>(&self, mutator: F, logger: &Logger) -> Result<(), JournalWriteError>
+    where
+        F: FnOnce(&mut Vec<JournalEntry>) -> bool,
+    {
+        self.mutate_records(mutator, true, logger)
+    }
+
+    fn mutate_records<F>(
+        &self,
+        mutator: F,
+        keep_unsaved: bool,
+        logger: &Logger,
+    ) -> Result<(), JournalWriteError>
+    where
+        F: FnOnce(&mut Vec<JournalEntry>) -> bool,
+    {
         if self.lease.is_none() {
             return Err(JournalWriteError::Degraded);
         }
         let _io = self.io_lock.lock().unwrap_or_else(|p| p.into_inner());
         let mut candidate = {
             let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-            if state.degraded {
+            if state.degraded && !keep_unsaved {
                 return Err(JournalWriteError::Degraded);
             }
             state.entries.clone()
         };
         if !mutator(&mut candidate) {
             return Ok(());
+        }
+        {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.degraded {
+                state.entries = candidate;
+                return Err(JournalWriteError::Degraded);
+            }
         }
         match persist_entries(&*self.fs, &self.path, &self.tmp_path, &candidate) {
             Ok(()) => {
@@ -902,6 +946,9 @@ impl JournalWriter {
                 {
                     let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
                     state.degraded = true;
+                    if keep_unsaved {
+                        state.entries = candidate;
+                    }
                 }
                 drop(_io);
                 logger.error(
@@ -989,9 +1036,10 @@ fn upsert_entry(entries: &mut Vec<JournalEntry>, entry: JournalEntry) {
     }
 }
 
-const OUTCOME_PERSIST_BACKOFF_MS: [u64; 3] = [50, 200, 750];
+/// Waits between save attempts, for callers that are never on the window thread.
+const PERSIST_BACKOFF_MS: [u64; 3] = [50, 200, 750];
 
-fn persist_outcome_entries(
+fn persist_with_backoff(
     fs: &dyn JournalFs,
     target: &Path,
     tmp: &Path,
@@ -1002,7 +1050,7 @@ fn persist_outcome_entries(
         entries: entries.to_vec(),
     };
     let encoded = serialize_journal(&doc);
-    let mut backoff = OUTCOME_PERSIST_BACKOFF_MS.into_iter();
+    let mut backoff = PERSIST_BACKOFF_MS.into_iter();
     loop {
         match fs.write_atomic_replace(target, tmp, encoded.as_bytes()) {
             Ok(()) => return Ok(()),
@@ -1957,7 +2005,8 @@ mod tests {
         let target = jdir.join("session-1.json");
         assert!(target.exists());
 
-        // Hold the target open without FILE_SHARE_DELETE so MoveFileExW hits ERROR_SHARING_VIOLATION.
+        // Hold the target open without FILE_SHARE_DELETE so MoveFileExW is refused
+        // (ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION).
         let lock_handle = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)

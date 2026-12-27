@@ -345,7 +345,7 @@ impl MonitorWorkerPool {
         }
 
         let now = self.shared.clock.now_utc_rfc3339();
-        let _ = self.shared.journal.mutate_batch(
+        let _ = self.shared.journal.relinquish_batch(
             |entries| {
                 let mut changed = false;
                 for entry in entries.iter_mut() {
@@ -399,7 +399,7 @@ impl MonitorWorkerPool {
         }
 
         let now = self.shared.clock.now_utc_rfc3339();
-        let _ = self.shared.journal.mutate_batch(
+        let _ = self.shared.journal.relinquish_batch(
             |entries| {
                 let mut changed = false;
                 if confirmed_on {
@@ -671,7 +671,7 @@ impl MonitorWorkerPool {
                             ("cause", FieldValue::Str(cause.as_str())),
                         ],
                     );
-                    let _ = self.shared.journal.mutate_batch(
+                    let _ = self.shared.journal.relinquish_batch(
                         |list| {
                             if let Some(target) =
                                 list.iter_mut().find(|e| e.record_id == entry.record_id)

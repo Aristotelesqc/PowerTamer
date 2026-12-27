@@ -63,6 +63,8 @@ pub(super) fn worker_loop(shared: &PoolShared, key: &str, resource_id: &str) {
                 );
             }
             WorkerIntent::Restore(intent) => {
+                // The save refused just before this restore may work again by now.
+                shared.reconcile_degraded_journal();
                 let mut saw_present = false;
                 execute_restore_command(
                     shared,
@@ -1989,13 +1991,25 @@ fn finish_restore_command(
     }
 }
 
-fn mark_slot_degraded(shared: &PoolShared, key: &str) {
+pub(super) fn mark_slot_degraded(shared: &PoolShared, key: &str) {
     let callback = {
         let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        // The coordinator may have saved the records since the failure, and then nothing would
+        // ever clear this mark.
+        if !shared.journal.is_degraded() {
+            return;
+        }
         let Some(slot) = state.slots.get_mut(key) else {
             return;
         };
         slot.degraded = true;
+        if matches!(
+            slot.pending.as_ref().map(|cmd| &cmd.intent),
+            Some(WorkerIntent::Restore(_))
+        ) {
+            // The user came back during the failed save: the worker tries the save again first.
+            return;
+        }
         slot.pending = None;
         slot.followups
             .take()

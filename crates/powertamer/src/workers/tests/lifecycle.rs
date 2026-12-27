@@ -1656,3 +1656,66 @@ fn unreadable_journal_at_startup_stays_permanently_blocked_on_return() {
     drop(h);
     let _ = std::fs::remove_dir_all(&log_dir);
 }
+
+#[test]
+fn issue571_return_during_the_outcome_backoff_turns_the_monitor_on() {
+    let h = make_harness(
+        "issue571_return_in_backoff",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.ddc.current_vcp_0xd6(MON_A) != Some(5) {
+        assert!(Instant::now() < deadline, "the Off was never written");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // The outcome is being saved again and again; the journal is not degraded yet.
+    assert!(!h.journal.is_degraded());
+    h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
+
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert!(!h.journal.is_degraded());
+    assert!(!h.pool.is_slot_degraded(MON_A));
+    assert!(h.journal.entries().is_empty());
+}
+
+#[test]
+fn issue571_one_more_refused_save_at_the_return_does_not_leave_the_monitor_dark() {
+    let h = make_harness(
+        "issue571_reconcile_retries",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.fs.queue_write_failures(&[false, true, true, true, true]);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+    assert!(h.journal.is_degraded());
+
+    h.fs.queue_write_failures(&[true, false]);
+    h.pool.request_restore_owned(false);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+}
+
+#[test]
+fn issue571_a_late_failure_mark_does_not_outlive_the_repaired_journal() {
+    let h = make_harness(
+        "issue571_late_mark",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    h.pool.request_off_managed(OffTrigger::DisplayOff);
+    h.pool.wait_idle_for_test();
+
+    // The coordinator repaired the journal between the worker's failed save and its mark.
+    assert!(!h.journal.is_degraded());
+    crate::workers::worker::mark_slot_degraded(&h.pool.shared, &MonitorWorkerPool::key(MON_A));
+    assert!(!h.pool.is_slot_degraded(MON_A));
+}
