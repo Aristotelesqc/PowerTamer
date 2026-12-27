@@ -859,6 +859,45 @@ fn issue570_display_on_during_off_preparation_keeps_monitor_on_with_no_followups
 }
 
 #[test]
+fn issue570_superseded_lock_off_arms_the_lock_timer_again() {
+    let h = make_harness(
+        "issue570_lock_timer",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    let callbacks = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&callbacks);
+    h.pool.set_on_restore_succeeded(Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    let gate = ReadGate::new();
+    h.ddc.before_next_read(gate.hook());
+    h.pool.request_off_managed(OffTrigger::LockDeadline);
+    gate.wait_entered();
+
+    // The mouse moves at the lock screen before the Off has a journal record.
+    h.pool.request_restore_with_followups(true);
+    assert_eq!(callbacks.load(Ordering::SeqCst), 1);
+    assert!(h.pool.has_managed_monitor_to_turn_off());
+    gate.release();
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.write_count(), 0);
+
+    // The next lock deadline turns the monitor off as usual.
+    h.pool.request_off_managed(OffTrigger::LockDeadline);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(5));
+
+    // A restore with nothing to supersede reports only its own success.
+    h.pool.request_restore_owned(true);
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.current_vcp_0xd6(MON_A), Some(1));
+    assert_eq!(callbacks.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn issue570_lock_screen_wake_with_wake_disabled_keeps_off_in_preparation() {
     let h = make_harness(
         "issue570_lock_wake_off",

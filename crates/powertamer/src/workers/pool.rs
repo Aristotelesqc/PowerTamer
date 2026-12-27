@@ -353,7 +353,10 @@ impl MonitorWorkerPool {
         self.request_restore(at_lock_screen, true);
     }
 
+    /// Cancels an Off that is still being prepared: it has no journal record yet, so the restore
+    /// below would not see it and the monitor would go dark after the return (ADR 0005 §5).
     fn supersede_unrecorded_offs(&self, at_lock_screen: bool) {
+        let mut superseded = false;
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         let settings = state.instance_settings.clone();
         for (key, slot) in &mut state.slots {
@@ -369,12 +372,21 @@ impl MonitorWorkerPool {
             }
             slot.generation = slot.generation.saturating_add(1);
             slot.latest_intent = Some(DesiredIntent::On);
+            superseded = true;
             if matches!(
                 slot.pending.as_ref().map(|cmd| &cmd.intent),
                 Some(WorkerIntent::Off { .. })
             ) {
                 slot.pending = None;
             }
+        }
+        // The cancelled Off used up the lock timer, and no restore will run to arm it again.
+        let callback = superseded
+            .then(|| state.on_restore_succeeded.clone())
+            .flatten();
+        drop(state);
+        if let Some(callback) = callback {
+            callback();
         }
     }
 
