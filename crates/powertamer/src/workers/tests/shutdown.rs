@@ -898,6 +898,28 @@ fn issue570_superseded_lock_off_arms_the_lock_timer_again() {
 }
 
 #[test]
+fn issue570_restore_whose_off_left_no_record_arms_the_lock_timer_again() {
+    let h = make_harness(
+        "issue570_lock_timer_no_record",
+        &[(r"\\.\DISPLAY1", MON_A)],
+        QUIRKS_TABLE,
+    );
+    opt_in(&h.pool, MON_A);
+    let callbacks = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&callbacks);
+    h.pool.set_on_restore_succeeded(Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    // The Off had saved its intent when the user came back, then dropped it before its command.
+    h.pool
+        .enqueue_restore(MON_A, crate::workers::RestoreIntent::default());
+    h.pool.wait_idle_for_test();
+    assert_eq!(h.ddc.write_count(), 0);
+    assert_eq!(callbacks.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn issue570_lock_screen_wake_with_wake_disabled_keeps_off_in_preparation() {
     let h = make_harness(
         "issue570_lock_wake_off",
