@@ -1034,7 +1034,9 @@ mod tests {
             package_digest: Some(digest.to_owned()),
             to_commit: Some(f.expected.commit.clone()),
             source_digest: Some(f.expected.source_digest.clone()),
-            install_dir: f.install.clone(),
+            // Match `check_install_folder_with_probe` / `final_path` so 8.3 runner `%TEMP%` paths
+            // compare equal to the resolved install directory.
+            install_dir: install_env::final_path(&f.install).unwrap(),
             staged_dir: stage_dir,
             prev_dir: tx::prev_dir(&f.data),
             supervisor_path: tx::supervisor_exe_path(&f.data),
