@@ -1,5 +1,6 @@
 //! Single bounded query over redirected standard handles (ADR 0035 §3).
 use crate::section_settings::{actions, section_from_name, unavailable};
+use crate::updater::detached_source::{ExclusiveSwapLease, SwapLockError};
 use crate::updater::lock::{LockError, UpdateLease, UpdateLock};
 use powertamer_contracts::{ActionParams, ErrorCode, MAX_FRAME_BYTES, Request, Response, RpcError};
 use serde_json::{Value, json};
@@ -68,12 +69,35 @@ fn exit_code(error: &RpcError) -> u8 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DispatchLock {
+    Shared,
+    ExclusiveSwap,
+}
+
+fn lock_mode_for(method: &str) -> Option<DispatchLock> {
+    match method {
+        "core.status" | "section.get" | "section.action" | "updates.source_install_precheck" => {
+            Some(DispatchLock::Shared)
+        }
+        "updates.source_install_swap" => Some(DispatchLock::ExclusiveSwap),
+        _ => None,
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Request dispatch dependencies are injected for lock-order unit tests"
+)]
 fn answer(
     bytes: &[u8],
     build: Option<&str>,
-    lease: Result<&UpdateLease, LockError>,
+    acquire_shared: impl FnOnce() -> Result<UpdateLease, LockError>,
+    acquire_swap_locks: impl FnOnce() -> Result<ExclusiveSwapLease, SwapLockError>,
     saved: impl FnOnce(&Value) -> Result<Value, RpcError>,
     running: impl FnOnce() -> Result<bool, u32>,
+    precheck: impl FnOnce(&Value) -> Result<Value, RpcError>,
+    swap: impl FnOnce(&Value, ExclusiveSwapLease) -> Result<Value, RpcError>,
 ) -> (u8, Response) {
     let reject = |error| (1, Response::new(None, None, Err(RpcError::new(error))));
     if bytes.len() > MAX_FRAME_BYTES {
@@ -102,32 +126,50 @@ fn answer(
         );
     }
     let error = |code, reason| (code, request.response(Err(RpcError::new(reason))));
-    match lease {
-        Err(LockError::Held) => {
-            return (
-                5,
-                request.response(Err(RpcError::with_details(
-                    ErrorCode::ActionUnavailable,
-                    json!({"unavailable_reason":"update_in_progress"}),
-                ))),
-            );
-        }
-        Err(LockError::Io { .. }) => return error(1, ErrorCode::InternalError),
-        Ok(_) => {}
-    }
     if build != Some(identity().as_str()) {
         return error(13, ErrorCode::VersionMismatch);
     }
-    let result = match request.method.as_str() {
-        "core.status" if request.params != json!({}) => {
-            Err(RpcError::new(ErrorCode::InvalidParams))
+    let Some(mode) = lock_mode_for(request.method.as_str()) else {
+        return error(13, ErrorCode::UnknownMethod);
+    };
+    let result = match mode {
+        DispatchLock::Shared => {
+            let _lease = match acquire_shared() {
+                Ok(lease) => lease,
+                Err(LockError::Held) => {
+                    return (
+                        5,
+                        request.response(Err(RpcError::with_details(
+                            ErrorCode::ActionUnavailable,
+                            json!({"unavailable_reason":"update_in_progress"}),
+                        ))),
+                    );
+                }
+                Err(LockError::Io { .. }) => return error(1, ErrorCode::InternalError),
+            };
+            match request.method.as_str() {
+                "core.status" if request.params != json!({}) => {
+                    Err(RpcError::new(ErrorCode::InvalidParams))
+                }
+                "core.status" => running()
+                    .map(|running| json!({"running":running,"source":"saved"}))
+                    .map_err(|_| RpcError::new(ErrorCode::InternalError)),
+                "section.get" => saved(&request.params),
+                "section.action" => refuse_action(&request.params, running),
+                "updates.source_install_precheck" => precheck(&request.params),
+                _ => return error(13, ErrorCode::UnknownMethod),
+            }
         }
-        "core.status" => running()
-            .map(|running| json!({"running":running,"source":"saved"}))
-            .map_err(|_| RpcError::new(ErrorCode::InternalError)),
-        "section.get" => saved(&request.params),
-        "section.action" => refuse_action(&request.params, running),
-        _ => return error(13, ErrorCode::UnknownMethod),
+        DispatchLock::ExclusiveSwap => {
+            let locks = match acquire_swap_locks() {
+                Ok(locks) => locks,
+                Err(err) => {
+                    let (code, rpc_err) = err.into_rpc_error();
+                    return (code, request.response(Err(rpc_err)));
+                }
+            };
+            swap(&request.params, locks)
+        }
     };
     (
         result.as_ref().err().map_or(0, exit_code),
@@ -160,9 +202,6 @@ fn serve() -> Result<u8, u8> {
     use powertamer_contracts::CONTROL_TIMEOUT;
     use std::fs::File;
     use std::os::windows::io::AsHandle;
-    let lease = crate::paths::default_data_dir()
-        .map_err(|_| LockError::Io { code: 0 })
-        .and_then(|dir| UpdateLock::open(&dir).acquire_shared());
     let mut args = std::env::args_os().skip(2);
     let flag = args.next();
     let build = args.next();
@@ -188,9 +227,20 @@ fn serve() -> Result<u8, u8> {
         Ok(bytes) => answer(
             &bytes,
             build,
-            lease.as_ref().map_err(|err| *err),
+            || {
+                crate::paths::default_data_dir()
+                    .map_err(|_| LockError::Io { code: 0 })
+                    .and_then(|dir| UpdateLock::open(&dir).acquire_shared())
+            },
+            || {
+                let dir =
+                    crate::paths::default_data_dir().map_err(|_| SwapLockError::Io { code: 0 })?;
+                crate::updater::detached_source::acquire_swap_locks(&dir)
+            },
             saved,
             crate::singleton::is_running,
+            crate::updater::detached_source::handle_precheck,
+            crate::updater::detached_source::handle_swap,
         ),
         Err(12) => (
             12,
@@ -216,6 +266,22 @@ pub(crate) fn run() -> ExitCode {
 mod tests {
     use super::*;
     use crate::gate::test_support::FakeConfigLock;
+
+    fn fake_shared() -> Result<UpdateLease, LockError> {
+        UpdateLock::new(Box::new(FakeConfigLock::new())).acquire_shared()
+    }
+
+    fn temp_swap_dir(name: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("pt-req-swap-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn a_writer_holding_stdin_open_cannot_block_the_update_lease() {
         let (reader, writer) = std::io::pipe().unwrap();
@@ -231,16 +297,16 @@ mod tests {
 
     #[test]
     fn observes_only_this_session_and_propagates_ambiguity() {
-        let lease = UpdateLock::new(Box::new(FakeConfigLock::new()))
-            .acquire_shared()
-            .unwrap();
         for state in [Ok(true), Ok(false), Err(5)] {
             let (code, reply) = answer(
                 query().as_bytes(),
                 Some(&identity()),
-                Ok(&lease),
+                fake_shared,
+                || panic!("unexpected exclusive swap lock"),
                 |_| panic!("unexpected read"),
                 || state,
+                |_| panic!("unexpected precheck"),
+                |_, _| panic!("unexpected swap"),
             );
             assert_eq!(reply.id.as_deref(), Some("1"));
             assert_eq!(reply.correlation_id.as_deref(), Some("2"));
@@ -259,18 +325,18 @@ mod tests {
 
     #[test]
     fn reads_saved_settings_without_asking_for_a_core() {
-        let lease = UpdateLock::new(Box::new(FakeConfigLock::new()))
-            .acquire_shared()
-            .unwrap();
         let get = |params: Value| {
             let query = json!({"envelope":"request","id":"1","correlation_id":"2","method":"section.get","params":params});
             let dir = std::env::temp_dir().join("powertamer-no-such-folder");
             answer(
                 query.to_string().as_bytes(),
                 Some(&identity()),
-                Ok(&lease),
+                fake_shared,
+                || panic!("unexpected exclusive swap lock"),
                 |params| crate::pipe::real::saved_section(dir, params),
                 || panic!("unexpected singleton probe"),
+                |_| panic!("unexpected precheck"),
+                |_, _| panic!("unexpected swap"),
             )
         };
         let (code, reply) = get(json!({"section":"keepAwake"}));
@@ -289,9 +355,6 @@ mod tests {
 
     #[test]
     fn an_action_says_whether_a_core_runs() {
-        let lease = UpdateLock::new(Box::new(FakeConfigLock::new()))
-            .acquire_shared()
-            .unwrap();
         for (action, running, code, reason) in [
             ("updates.check_now", false, 10, "requires_core"),
             ("updates.check_now", true, 10, "core_not_answering"),
@@ -301,9 +364,12 @@ mod tests {
             let (exit, reply) = answer(
                 query.to_string().as_bytes(),
                 Some(&identity()),
-                Ok(&lease),
+                fake_shared,
+                || panic!("unexpected exclusive swap lock"),
                 |_| panic!("unexpected read"),
                 || Ok(running),
+                |_| panic!("unexpected precheck"),
+                |_, _| panic!("unexpected swap"),
             );
             assert_eq!(exit, code, "{action}");
             assert_eq!(
@@ -315,35 +381,117 @@ mod tests {
 
     #[test]
     fn refuses_before_observing_on_bad_build_lock_or_request() {
-        let lease = UpdateLock::new(Box::new(FakeConfigLock::new()))
-            .acquire_shared()
-            .unwrap();
-        let check = |s: &str, build: &str, lock| {
+        let check = |s: &str, build: &str, held: bool| {
             answer(
                 s.as_bytes(),
                 Some(build),
-                lock,
+                || {
+                    if held {
+                        Err(LockError::Held)
+                    } else {
+                        fake_shared()
+                    }
+                },
+                || panic!("unexpected exclusive swap lock"),
                 |_| panic!("unexpected read"),
                 || panic!("unexpected singleton probe"),
+                |_| panic!("unexpected precheck"),
+                |_, _| panic!("unexpected swap"),
             )
             .0
         };
         let id = identity();
-        assert_eq!(check(&query(), &id, Err(LockError::Held)), 5);
-        assert_eq!(check(&query(), "other", Ok(&lease)), 13);
+        assert_eq!(check(&query(), &id, true), 5);
+        assert_eq!(check(&query(), "other", false), 13);
+        assert_eq!(check(&query(), "other", true), 13);
         assert_eq!(
-            check(
-                &query().replace("core.status", "core.quit"),
-                &id,
-                Ok(&lease)
-            ),
+            check(&query().replace("core.status", "core.quit"), &id, false),
             13
         );
         assert_eq!(
-            check(&query().replace("{}", r#"{"extra":true}"#), &id, Ok(&lease)),
+            check(&query().replace("{}", r#"{"extra":true}"#), &id, false),
             11
         );
-        assert_eq!(check(&query().repeat(2), &id, Ok(&lease)), 1);
-        assert_eq!(check(&" ".repeat(MAX_FRAME_BYTES + 1), &id, Ok(&lease)), 1);
+        assert_eq!(check(&query().repeat(2), &id, false), 1);
+        assert_eq!(check(&" ".repeat(MAX_FRAME_BYTES + 1), &id, false), 1);
+    }
+
+    #[test]
+    fn source_install_precheck_takes_only_shared_lock_and_swap_takes_only_exclusive_locks() {
+        let id = identity();
+        let precheck_req = json!({
+            "envelope": "request",
+            "id": "p1",
+            "correlation_id": "c1",
+            "method": "updates.source_install_precheck",
+            "params": {}
+        })
+        .to_string();
+        let mut shared_taken = false;
+        let (code, reply) = answer(
+            precheck_req.as_bytes(),
+            Some(&id),
+            || {
+                shared_taken = true;
+                fake_shared()
+            },
+            || panic!("precheck must never take exclusive swap locks"),
+            |_| panic!("unexpected read"),
+            || panic!("unexpected singleton probe"),
+            |_| Ok(json!({"source_install_version": 1})),
+            |_, _| panic!("unexpected swap"),
+        );
+        assert!(shared_taken);
+        assert_eq!(code, 0);
+        assert_eq!(reply.result.unwrap()["source_install_version"], 1);
+
+        let swap_req = json!({
+            "envelope": "request",
+            "id": "s1",
+            "correlation_id": "c2",
+            "method": "updates.source_install_swap",
+            "params": {}
+        })
+        .to_string();
+        let dir = temp_swap_dir("dispatch");
+        let mut swap_taken = false;
+        let (code, reply) = answer(
+            swap_req.as_bytes(),
+            Some(&id),
+            || panic!("swap must never take shared lock first"),
+            || {
+                swap_taken = true;
+                crate::updater::detached_source::acquire_swap_locks(&dir)
+            },
+            |_| panic!("unexpected read"),
+            || panic!("unexpected singleton probe"),
+            |_| panic!("unexpected precheck"),
+            |_, _locks| Ok(json!({"status": "handed_off"})),
+        );
+        assert!(swap_taken);
+        assert_eq!(code, 0);
+        assert_eq!(reply.result.unwrap()["status"], "handed_off");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        for (lock_err, expected_reason) in [
+            (SwapLockError::StagingHeld, "staging_locked"),
+            (SwapLockError::UpdateHeld, "update_in_progress"),
+        ] {
+            let (code, reply) = answer(
+                swap_req.as_bytes(),
+                Some(&id),
+                || panic!("swap must never take shared lock first"),
+                || Err(lock_err),
+                |_| panic!("unexpected read"),
+                || panic!("unexpected singleton probe"),
+                |_| panic!("unexpected precheck"),
+                |_, _| panic!("unexpected swap"),
+            );
+            assert_eq!(code, 5);
+            assert_eq!(
+                reply.error.unwrap().details.unwrap()["unavailable_reason"],
+                expected_reason
+            );
+        }
     }
 }

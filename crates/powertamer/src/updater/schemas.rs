@@ -200,15 +200,14 @@ mod tests {
     }
 
     /// `pt-build` copies this file into the manifest of a source package (ADR 0044 §1). Its
-    /// `source_install` is the version of the source install that a build supports. It stays 0 until
-    /// the whole path is there (#300).
+    /// `source_install` is the version of the source install that a build supports (#300 slice 5).
     #[test]
     fn the_compatibility_file_says_what_the_build_does() {
         let file: serde_json::Value =
             serde_json::from_str(include_str!("../../compatibility.json")).unwrap();
         let expected = serde_json::json!({
             "schema_ceilings": { "config": CONFIG, "journal": JOURNAL },
-            "source_install": 0,
+            "source_install": 1,
         });
         assert_eq!(file, expected);
     }

@@ -10,6 +10,8 @@
 
 pub(crate) mod check;
 #[cfg(windows)]
+pub(crate) mod detached_source;
+#[cfg(windows)]
 pub(crate) mod handoff;
 pub(crate) mod install;
 pub(crate) mod install_env;
