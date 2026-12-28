@@ -11,7 +11,7 @@ use super::check::VerifiedManifest;
 use super::install_env::UninstallRegistry;
 use super::lock::{UpdateLease, UpdateLock};
 use super::machine::{self, BuildRef, Gate, GateInputs, Phase, UpdaterState};
-use super::manifest::UpdateError;
+use super::manifest::{UpdateError, valid_sha256};
 use super::schemas::DiskSchemas;
 use super::semver::SemVer;
 use super::source_package::{self, ExpectedSourceIdentity};
@@ -201,6 +201,7 @@ pub(crate) fn admit_auto_baseline(
 /// Phase 2 can drop it and re-acquire a shared lease cleanly (ADR 0038).
 pub(crate) struct PrepareWithLockError {
     pub(crate) refusal: InstallRefusal,
+    pub(crate) reason: Option<&'static str>,
     pub(crate) exclusive_lock: UpdateLease,
     pub(crate) tx_written: bool,
 }
@@ -269,6 +270,7 @@ pub(crate) fn prepare_install_with_exclusive_lock(
                 blocked_by: machine::blocked_by(gates),
                 quit_outcome: None,
             },
+            reason: None,
             exclusive_lock,
             tx_written: false,
         });
@@ -282,6 +284,7 @@ pub(crate) fn prepare_install_with_exclusive_lock(
                 blocked_by: machine::blocked_by(inputs.gates),
                 quit_outcome: None,
             },
+            reason: None,
             exclusive_lock,
             tx_written: false,
         });
@@ -295,6 +298,7 @@ pub(crate) fn prepare_install_with_exclusive_lock(
                     blocked_by: machine::blocked_by(inputs.gates),
                     quit_outcome: None,
                 },
+                reason: None,
                 exclusive_lock,
                 tx_written: false,
             });
@@ -309,6 +313,7 @@ pub(crate) fn prepare_install_with_exclusive_lock(
                     blocked_by: machine::blocked_by(inputs.gates),
                     quit_outcome: None,
                 },
+                reason: None,
                 exclusive_lock,
                 tx_written: false,
             });
@@ -355,6 +360,7 @@ pub(crate) fn prepare_install_with_exclusive_lock(
                 blocked_by: machine::blocked_by(inputs.gates),
                 quit_outcome: None,
             },
+            reason: None,
             exclusive_lock,
             tx_written: true,
         });
@@ -368,11 +374,12 @@ pub(crate) fn prepare_install_with_exclusive_lock(
 }
 
 /// Prepares a `local` source-install transaction under an already-acquired exclusive
-/// `update.lock` lease (ADR 0038 §3 Phase 2, ADR 0044 §1).
+/// `update.lock` lease (ADR 0038 §3 Phase 2, ADR 0044 §1, ADR 0047 §2).
 ///
-/// Re-verifies the core's internal `updates\source\<package_digest>\` copy, live disk schema
-/// ceilings, peer sessions, and transaction cleanliness before staging the known-good supervisor
-/// and writing `update-tx.json` (`Staging`).
+/// Re-verifies the core's internal `updates\source\<package_digest>\` copy, bound
+/// `expected_package_digest`, live disk schema ceilings, peer sessions, and transaction
+/// cleanliness before staging the known-good supervisor and writing `update-tx.json`
+/// (`Staging`).
 pub(crate) fn prepare_source_install_with_exclusive_lock(
     exclusive_lock: UpdateLease,
     inputs: SourcePrepareInputs<'_>,
@@ -387,6 +394,19 @@ pub(crate) fn prepare_source_install_with_exclusive_lock(
                 blocked_by: machine::blocked_by(gates),
                 quit_outcome: None,
             },
+            reason: Some("other_session_active"),
+            exclusive_lock,
+            tx_written: false,
+        });
+    }
+    if !valid_sha256(inputs.expected_package_digest) {
+        return Err(PrepareWithLockError {
+            refusal: InstallRefusal {
+                error: UpdateError::ArchiveInvalid,
+                blocked_by: machine::blocked_by(inputs.gates),
+                quit_outcome: None,
+            },
+            reason: Some("invalid_expected_package_digest"),
             exclusive_lock,
             tx_written: false,
         });
@@ -400,6 +420,7 @@ pub(crate) fn prepare_source_install_with_exclusive_lock(
                 blocked_by: machine::blocked_by(inputs.gates),
                 quit_outcome: None,
             },
+            reason: Some("tx_in_progress"),
             exclusive_lock,
             tx_written: false,
         });
@@ -414,6 +435,7 @@ pub(crate) fn prepare_source_install_with_exclusive_lock(
                 blocked_by: machine::blocked_by(inputs.gates),
                 quit_outcome: None,
             },
+            reason: Some("invalid_stage_dir"),
             exclusive_lock,
             tx_written: false,
         });
@@ -428,6 +450,7 @@ pub(crate) fn prepare_source_install_with_exclusive_lock(
                         blocked_by: machine::blocked_by(inputs.gates),
                         quit_outcome: None,
                     },
+                    reason: Some(err.reason_code()),
                     exclusive_lock,
                     tx_written: false,
                 });
@@ -440,6 +463,7 @@ pub(crate) fn prepare_source_install_with_exclusive_lock(
                 blocked_by: machine::blocked_by(inputs.gates),
                 quit_outcome: None,
             },
+            reason: Some("expected_package_digest_mismatch"),
             exclusive_lock,
             tx_written: false,
         });
@@ -453,6 +477,7 @@ pub(crate) fn prepare_source_install_with_exclusive_lock(
                     blocked_by: machine::blocked_by(inputs.gates),
                     quit_outcome: None,
                 },
+                reason: Some("disk_schemas_unreadable"),
                 exclusive_lock,
                 tx_written: false,
             });
@@ -465,6 +490,7 @@ pub(crate) fn prepare_source_install_with_exclusive_lock(
                 blocked_by: machine::blocked_by(inputs.gates),
                 quit_outcome: None,
             },
+            reason: Some(err.reason_code()),
             exclusive_lock,
             tx_written: false,
         });
@@ -478,6 +504,7 @@ pub(crate) fn prepare_source_install_with_exclusive_lock(
                     blocked_by: machine::blocked_by(inputs.gates),
                     quit_outcome: None,
                 },
+                reason: Some("supervisor_stage_failed"),
                 exclusive_lock,
                 tx_written: false,
             });
@@ -523,6 +550,7 @@ pub(crate) fn prepare_source_install_with_exclusive_lock(
                 blocked_by: machine::blocked_by(inputs.gates),
                 quit_outcome: None,
             },
+            reason: Some("tx_write_failed"),
             exclusive_lock,
             tx_written: true,
         });
@@ -2861,6 +2889,58 @@ mod tests {
             .err()
             .expect("tampered internal copy must refuse");
             assert_eq!(err.refusal.error, UpdateError::ChecksumMismatch);
+            drop(err.exclusive_lock);
+
+            // Restore manifest/payload, then verify Phase 2 refuses mismatched or malformed
+            // `expected_package_digest` under exclusive lock (ADR 0047 §2).
+            let other_stage = tx::source_stage_dir(&data, &"9".repeat(64));
+            fs::remove_dir_all(&internal_stage).unwrap();
+            source_package::copy_and_verify_source_package(&ext_pkg, &other_stage, &expected)
+                .unwrap();
+            let err = prepare_source_install_with_exclusive_lock(
+                lock.acquire_exclusive().unwrap(),
+                SourcePrepareInputs {
+                    gates: GateInputs::CLEAR,
+                    current_exe: &exe,
+                    install_dir: &install,
+                    data_dir: &data,
+                    from_channel: "local",
+                    from_version: "0.1.0-local",
+                    from_label: "v0.1.0-local",
+                    tx_id: "src-pkg-digest-mismatch",
+                    internal_stage_dir: &other_stage,
+                    expected: &expected,
+                    expected_package_digest: &"9".repeat(64),
+                },
+                |_| false,
+            )
+            .err()
+            .expect("Phase 2 package digest mismatch must refuse");
+            assert_eq!(err.refusal.error, UpdateError::ChecksumMismatch);
+            assert_eq!(err.reason, Some("expected_package_digest_mismatch"));
+            drop(err.exclusive_lock);
+
+            let err = prepare_source_install_with_exclusive_lock(
+                lock.acquire_exclusive().unwrap(),
+                SourcePrepareInputs {
+                    gates: GateInputs::CLEAR,
+                    current_exe: &exe,
+                    install_dir: &install,
+                    data_dir: &data,
+                    from_channel: "local",
+                    from_version: "0.1.0-local",
+                    from_label: "v0.1.0-local",
+                    tx_id: "src-pkg-digest-bad",
+                    internal_stage_dir: &other_stage,
+                    expected: &expected,
+                    expected_package_digest: "NOT-A-DIGEST",
+                },
+                |_| false,
+            )
+            .err()
+            .expect("Phase 2 invalid package digest format must refuse");
+            assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
+            assert_eq!(err.reason, Some("invalid_expected_package_digest"));
             drop(err.exclusive_lock);
             assert!(ext_pkg.is_dir());
         }

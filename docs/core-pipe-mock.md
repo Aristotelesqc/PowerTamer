@@ -176,18 +176,33 @@ missing config lease takes precedence. Check takes an empty object. Set mode tak
 and `{ "target": { "version": "...", "label": "...", "channel": "..." } }` matching the
 confirmed offer. It remains unavailable until the resident can hand off its lock safely.
 `updates.install_source` ([ADR 0044](adr/0044-source-install-through-core.md) §§1–3,
-[ADR 0046](adr/0046-source-install-gates.md) §1) waives `non_release_build`, empty `TRUSTED_KEYS`
-and the version-newer check, while keeping `not_installed`, `install_location_unsupported`,
-`developer_mode_off` and all hard safety gates (including an open installed mock). It requires
-`expected_revision` and
-`{ "package_path", "expected_commit", "expected_source_digest", "expected_installed_version", "expected_installed_commit" }`
-with full lowercase hex `SHA-40` commits and `SHA-256` source digest, and refuses with
-`installed_build_mismatch` when the running executable version or commit differs. It copies the
-verified package to `updates\source\<package_digest>\` (separate from signed `updates\staged\`),
-cleans up only that internal copy on completion, refusal or failure, and never deletes or modifies
-the caller's `package_path`. A `package_path` that is `updates\source\` or lies inside it is
-refused with the reason `invalid_package_path`, and nothing in it is deleted. The most recent outcome is exposed in
-`observed_context.updates.last_source_install` (`null` until a source install runs, otherwise
+[ADR 0046](adr/0046-source-install-gates.md) §1,
+[ADR 0047](adr/0047-background-source-preparation.md) §§1–2, 5) waives `non_release_build`, empty
+`TRUSTED_KEYS` and the version-newer check, while keeping `not_installed`,
+`install_location_unsupported`, `developer_mode_off` and all hard safety gates (including an open
+installed mock). Before staging, copying or stopping the core, it resolves Known Folders
+(`FOLDERID_RoamingAppData` and `FOLDERID_LocalAppData`), confirms `data_dir` matches
+`<LOCALAPPDATA>\PowerTamer`, runs a fail-closed MSIX `LocalCache` virtualization self-probe and
+refuses with `appdata_virtualized` or `virtualization_probe_failed` (no bypass flag, no raw paths
+in logs or state). When the probe is indeterminate, `detail` carries one of the fixed path-free
+codes `folder_unknown`, `root_mismatch`, `write_failed`, `scan_failed`, or `cleanup_failed`. It
+requires `expected_revision` and
+`{ "package_path", "expected_commit", "expected_source_digest", "expected_package_digest", "expected_installed_version", "expected_installed_commit" }`
+with full lowercase hex `SHA-40` commits and canonical `SHA-256` source and package digests. It
+refuses with `expected_package_digest_mismatch` in both Phase 1 and Phase 2 when the verified
+package's `manifest.json` `SHA-256` disagrees (no raw paths in logs or state), and with
+`installed_build_mismatch` when the running executable version or commit differs. `stable` and
+`pr` builds never ship `tools\pt-build.exe`, while any running build accepts optional
+`tools\pt-build.exe` in a verified `local` source package (same regular-file, no-reparse-point,
+size and `SHA-256` checks as `cli\pwrtmr.exe`) and backs up, restores on rollback, or removes an
+old `tools\pt-build.exe` (and empty `tools\`) when replaced by a signed build; signed
+`updates\staged\` manifests remain unchanged. It copies the verified package to
+`updates\source\<package_digest>\` (separate from
+signed `updates\staged\`), cleans up only that internal copy on completion, refusal or failure, and
+never deletes or modifies the caller's `package_path`. A `package_path` that is `updates\source\` or
+lies inside it is refused with the reason `invalid_package_path`, and nothing in it is deleted. The
+most recent outcome is exposed in `observed_context.updates.last_source_install` (`null` until a
+source install runs, otherwise
 `{ outcome, version, commit, source_digest, package_digest, error_code, reason, completed_at_utc }`,
 where `version` and `package_digest` are `null` when an early refusal happened before package
 verification and `reason` is an optional structured snake_case token).

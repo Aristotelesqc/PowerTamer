@@ -28,5 +28,6 @@ pub(crate) mod stage;
 pub(crate) mod startup;
 pub(crate) mod store;
 pub(crate) mod tx;
+pub(crate) mod virtualization;
 #[cfg(windows)]
 pub(crate) mod winhttp;
