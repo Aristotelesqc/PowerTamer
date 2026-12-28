@@ -1124,7 +1124,9 @@ mod tests {
                     assert_eq!(record.phase, phase);
                     assert_eq!(
                         install_env::normalize_for_compare(install_dir),
-                        install_env::normalize_for_compare(&f.install)
+                        install_env::normalize_for_compare(
+                            &install_env::final_path(&f.install).unwrap()
+                        )
                     );
                     recovered = true;
                     Ok(())
