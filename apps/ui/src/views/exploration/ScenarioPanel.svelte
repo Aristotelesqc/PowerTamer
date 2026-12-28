@@ -81,7 +81,7 @@
   {statusMessage(status)}
 </div>
 {#if current}
-  {@const selected = current}
+  {const selected = $derived(current)}
   {#snippet details()}
     {#if route.id === 'profiles'}
       <ProfilesSpace {epoch} scenario={scenarios[selected]} />

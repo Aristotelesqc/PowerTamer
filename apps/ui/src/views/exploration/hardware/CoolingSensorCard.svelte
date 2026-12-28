@@ -265,7 +265,7 @@
         aria-label={t('cooling-aggregate-cores-label', { name: displayName, count: amount(CORE_COUNT) })}
       >
         {#each cores ?? [] as core, i (i)}
-          {@const height = Math.max(1, ((clamp(core, 20, 100) - 20) / 80) * 30)}
+          {const height = $derived(Math.max(1, ((clamp(core, 20, 100) - 20) / 80) * 30))}
           <rect
             class="core-bar"
             data-top={core >= hottestFloor ? 'true' : undefined}

@@ -266,7 +266,7 @@
     {/if}
     <ul class="grid" role="list">
       {#each active as item, index (item.id)}
-        {@const destination = catalogue[item.id].route}
+        {const destination = $derived(catalogue[item.id].route)}
         <li class="widget-slot" data-widget={item.id}
           data-dragging={handle === item.id} data-target={target === item.id && handle !== item.id}
           style:--span-medium={medium[index]} style:--span-wide={wide[index]} style:--span-expanded={expanded[index]}

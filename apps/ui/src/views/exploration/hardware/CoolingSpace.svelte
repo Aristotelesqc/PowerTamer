@@ -598,7 +598,7 @@
 
         <div class="thermal-sliders">
           {#each PHYSICAL_SENSORS as source (source.id)}
-            {@const tempVal = coolingState.temps[source.id]}
+            {const tempVal = $derived(coolingState.temps[source.id])}
             <Slider
               label={t(source.nameKey)}
               value={tempVal}
@@ -681,7 +681,7 @@
           {#if !controlsCollapsed}
             <div class="card-grid" data-align="start">
               {#each coolingState.controls as control (control.id)}
-                {@const out = evaluation.controlOutputs.get(control.id)}
+                {const out = $derived(evaluation.controlOutputs.get(control.id))}
                 <CoolingControlCard
                   {control}
                   target={out?.target ?? null}
@@ -746,15 +746,15 @@
           {#if !curvesCollapsed}
             <div class="card-grid" data-align="stretch">
               {#each coolingState.curves as curve (curve.id)}
-                {@const evalCurve = evaluation.curveOutputs.get(curve.id)}
-                {@const availableCurvesToAdd = coolingState.curves
+                {const evalCurve = $derived(evaluation.curveOutputs.get(curve.id))}
+                {const availableCurvesToAdd = $derived(coolingState.curves
                   .filter((candidate) =>
                     candidate.id !== curve.id
                     && (curve.kind !== 'mix' || !curve.curveIds.includes(candidate.id))
                     && !wouldCreateCurveCycle(coolingState.curves, curve.id, candidate.id),
                   )
-                  .map((candidate) => ({ value: candidate.id, label: curveName(candidate) }))}
-                {@const memberInfos = curve.kind === 'mix'
+                  .map((candidate) => ({ value: candidate.id, label: curveName(candidate) })))}
+                {const memberInfos = $derived(curve.kind === 'mix'
                   ? curve.curveIds.map((cid) => {
                       const member = coolingState.curves.find((item) => item.id === cid);
                       return {
@@ -763,7 +763,7 @@
                         percent: evaluation.curveOutputs.get(cid)?.percent ?? null,
                       };
                     })
-                  : []}
+                  : [])}
                 <CoolingCurveCard
                   {curve}
                   outputPercent={evalCurve?.percent ?? null}
@@ -837,24 +837,26 @@
           {#if !sensorsCollapsed}
             <div class="card-grid" data-align="stretch">
               {#each coolingState.sensors as sensor (sensor.id)}
-                {@const validSourceIds = [
+                {const validSourceIds = $derived([
                   ...PHYSICAL_SENSORS.map((s) => s.id),
                   ...coolingState.sensors
                     .filter((candidate) => !wouldCreateSensorCycle(coolingState.sensors, sensor.id, candidate.id))
                     .map((candidate) => candidate.id),
-                ]}
-                {@const sourceOptions = validSourceIds.map((id) => ({ value: id, label: sensorOptionLabel(id) }))}
-                {@const listsSources = sensor.kind === 'mix' || (sensor.kind === 'aggregate' && sensor.group === 'sources')}
-                {@const availableSourcesToAdd = listsSources
-                  ? sourceOptions.filter((opt) => !sensor.sourceIds.includes(opt.value))
-                  : []}
-                {@const memberInfos = listsSources
-                  ? sensor.sourceIds.map((sid) => ({
+                ])}
+                {const sourceOptions = $derived(validSourceIds.map((id) => ({ value: id, label: sensorOptionLabel(id) })))}
+                {const listedSourceIds = $derived(sensor.kind === 'mix' || (sensor.kind === 'aggregate' && sensor.group === 'sources')
+                  ? sensor.sourceIds
+                  : undefined)}
+                {const availableSourcesToAdd = $derived(listedSourceIds
+                  ? sourceOptions.filter((opt) => !listedSourceIds.includes(opt.value))
+                  : [])}
+                {const memberInfos = $derived(listedSourceIds
+                  ? listedSourceIds.map((sid) => ({
                       id: sid,
                       name: sensorName(sid),
                       reading: evaluation.sensorReadings.get(sid) ?? { state: 'unavailable' },
                     }))
-                  : []}
+                  : [])}
                 <CoolingSensorCard
                   {sensor}
                   reading={evaluation.sensorReadings.get(sensor.id) ?? { state: 'unavailable' }}
