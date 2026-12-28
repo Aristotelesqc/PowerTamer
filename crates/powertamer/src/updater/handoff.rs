@@ -45,7 +45,7 @@ use crate::{journal::store::JournalWriter, platform::wts, workers::MonitorWorker
 const EXCLUSIVE_RETRY_ATTEMPTS: usize = 5;
 const EXCLUSIVE_RETRY_DELAY: Duration = Duration::from_millis(20);
 /// ADR 0038 §3 (owner decision D1): how long Phase 2 polls to take the shared lease back.
-const SHARED_REACQUIRE_BUDGET: Duration = Duration::from_secs(5);
+pub(super) const SHARED_REACQUIRE_BUDGET: Duration = Duration::from_secs(5);
 const SHARED_REACQUIRE_DELAY: Duration = Duration::from_millis(50);
 
 /// Polls for the shared lease without blocking on it. Nothing is written and no binary is
@@ -59,7 +59,7 @@ fn reacquire_shared_with(
 }
 
 /// Polls a non-blocking lock attempt until it succeeds, the budget ends, or the session ends.
-fn poll_lock(
+pub(super) fn poll_lock(
     budget: Duration,
     session_ending: impl Fn() -> bool,
     mut attempt: impl FnMut() -> Result<UpdateLease, LockError>,
@@ -85,7 +85,7 @@ pub(crate) enum LockLost {
 
 /// Whether Windows is shutting down or signing out. Read without the message loop, which is
 /// busy with the handoff, so nothing re-enters the window procedure.
-fn session_ending() -> bool {
+pub(super) fn session_ending() -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};

@@ -2,6 +2,7 @@
 use crate::section_settings::{actions, section_from_name, unavailable};
 use crate::updater::detached_source::{ExclusiveSwapLease, SwapLockError};
 use crate::updater::lock::{LockError, UpdateLease, UpdateLock};
+use crate::updater::virtualization::{self, IndeterminateReason, VirtualizationStatus};
 use powertamer_contracts::{ActionParams, ErrorCode, MAX_FRAME_BYTES, Request, Response, RpcError};
 use serde_json::{Value, json};
 use std::{
@@ -92,6 +93,7 @@ fn lock_mode_for(method: &str) -> Option<DispatchLock> {
 fn answer(
     bytes: &[u8],
     build: Option<&str>,
+    virt_probe: impl FnOnce() -> VirtualizationStatus,
     acquire_shared: impl FnOnce() -> Result<UpdateLease, LockError>,
     acquire_swap_locks: impl FnOnce() -> Result<ExclusiveSwapLease, SwapLockError>,
     saved: impl FnOnce(&Value) -> Result<Value, RpcError>,
@@ -132,6 +134,21 @@ fn answer(
     let Some(mode) = lock_mode_for(request.method.as_str()) else {
         return error(13, ErrorCode::UnknownMethod);
     };
+    if matches!(
+        request.method.as_str(),
+        "updates.source_install_precheck" | "updates.source_install_swap"
+    ) {
+        let virt = virt_probe();
+        if let Some(reason) = virt.refusal_reason() {
+            return (
+                5,
+                request.response(Err(crate::updater::detached_source::unavailable(
+                    reason,
+                    virt.detail_code(),
+                ))),
+            );
+        }
+    }
     let result = match mode {
         DispatchLock::Shared => {
             let _lease = match acquire_shared() {
@@ -222,25 +239,40 @@ fn serve() -> Result<u8, u8> {
             .try_clone_to_owned()
             .map_err(|_| 1u8)?,
     );
+    let data_dir = crate::paths::default_data_dir().ok();
     let bytes = bounded_io(CONTROL_TIMEOUT, move || read_input(File::from(input)));
     let (code, response) = match bytes {
         Ok(bytes) => answer(
             &bytes,
             build,
-            || {
-                crate::paths::default_data_dir()
-                    .map_err(|_| LockError::Io { code: 0 })
-                    .and_then(|dir| UpdateLock::open(&dir).acquire_shared())
+            || match data_dir.as_deref() {
+                Some(dir) => virtualization::probe_own_folders(dir),
+                None => VirtualizationStatus::Indeterminate(IndeterminateReason::FolderUnknown),
             },
-            || {
-                let dir =
-                    crate::paths::default_data_dir().map_err(|_| SwapLockError::Io { code: 0 })?;
-                crate::updater::detached_source::acquire_swap_locks(&dir)
+            || match data_dir.as_deref() {
+                Some(dir) => UpdateLock::open(dir).acquire_shared(),
+                None => Err(LockError::Io { code: 0 }),
+            },
+            || match data_dir.as_deref() {
+                Some(dir) => crate::updater::detached_source::acquire_swap_locks(dir),
+                None => Err(SwapLockError::Io { code: 0 }),
             },
             saved,
             crate::singleton::is_running,
-            crate::updater::detached_source::handle_precheck,
-            crate::updater::detached_source::handle_swap,
+            |params| match data_dir.as_deref() {
+                Some(dir) => crate::updater::detached_source::handle_precheck(dir, params),
+                None => Err(crate::updater::detached_source::unavailable(
+                    "not_installed",
+                    None,
+                )),
+            },
+            |params, locks| match data_dir.as_deref() {
+                Some(dir) => crate::updater::detached_source::handle_swap(dir, params, locks),
+                None => Err(crate::updater::detached_source::unavailable(
+                    "not_installed",
+                    None,
+                )),
+            },
         ),
         Err(12) => (
             12,
@@ -301,6 +333,7 @@ mod tests {
             let (code, reply) = answer(
                 query().as_bytes(),
                 Some(&identity()),
+                || panic!("unexpected virt probe"),
                 fake_shared,
                 || panic!("unexpected exclusive swap lock"),
                 |_| panic!("unexpected read"),
@@ -331,6 +364,7 @@ mod tests {
             answer(
                 query.to_string().as_bytes(),
                 Some(&identity()),
+                || panic!("unexpected virt probe"),
                 fake_shared,
                 || panic!("unexpected exclusive swap lock"),
                 |params| crate::pipe::real::saved_section(dir, params),
@@ -364,6 +398,7 @@ mod tests {
             let (exit, reply) = answer(
                 query.to_string().as_bytes(),
                 Some(&identity()),
+                || panic!("unexpected virt probe"),
                 fake_shared,
                 || panic!("unexpected exclusive swap lock"),
                 |_| panic!("unexpected read"),
@@ -385,6 +420,7 @@ mod tests {
             answer(
                 s.as_bytes(),
                 Some(build),
+                || panic!("unexpected virt probe"),
                 || {
                     if held {
                         Err(LockError::Held)
@@ -431,6 +467,7 @@ mod tests {
         let (code, reply) = answer(
             precheck_req.as_bytes(),
             Some(&id),
+            || VirtualizationStatus::NotVirtualized,
             || {
                 shared_taken = true;
                 fake_shared()
@@ -458,6 +495,7 @@ mod tests {
         let (code, reply) = answer(
             swap_req.as_bytes(),
             Some(&id),
+            || VirtualizationStatus::NotVirtualized,
             || panic!("swap must never take shared lock first"),
             || {
                 swap_taken = true;
@@ -480,6 +518,7 @@ mod tests {
             let (code, reply) = answer(
                 swap_req.as_bytes(),
                 Some(&id),
+                || VirtualizationStatus::NotVirtualized,
                 || panic!("swap must never take shared lock first"),
                 || Err(lock_err),
                 |_| panic!("unexpected read"),
@@ -492,6 +531,71 @@ mod tests {
                 reply.error.unwrap().details.unwrap()["unavailable_reason"],
                 expected_reason
             );
+        }
+    }
+
+    #[test]
+    fn source_install_methods_refuse_on_virtualized_or_indeterminate_before_acquiring_locks() {
+        let id = identity();
+        for method in [
+            "updates.source_install_precheck",
+            "updates.source_install_swap",
+        ] {
+            for (status, expected_reason, expected_detail) in [
+                (
+                    VirtualizationStatus::Virtualized {
+                        roaming: true,
+                        local: false,
+                    },
+                    "appdata_virtualized",
+                    None,
+                ),
+                (
+                    VirtualizationStatus::Indeterminate(IndeterminateReason::RootMismatch),
+                    "virtualization_probe_failed",
+                    Some("root_mismatch"),
+                ),
+            ] {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let data_dir = std::env::temp_dir()
+                    .join(format!("pt-req-virt-refuse-{}-{nanos}", std::process::id()));
+                assert!(!data_dir.exists());
+                let req = json!({
+                    "envelope": "request",
+                    "id": "v1",
+                    "correlation_id": "cv1",
+                    "method": method,
+                    "params": {}
+                })
+                .to_string();
+                let (code, reply) = answer(
+                    req.as_bytes(),
+                    Some(&id),
+                    || status,
+                    || panic!("shared lock must not be acquired when virtualization probe fails"),
+                    || panic!("swap locks must not be acquired when virtualization probe fails"),
+                    |_| panic!("unexpected read"),
+                    || panic!("unexpected singleton probe"),
+                    |_| panic!("unexpected precheck"),
+                    |_, _| panic!("unexpected swap"),
+                );
+                assert_eq!(code, 5, "{method}");
+                let err = reply.error.unwrap();
+                assert_eq!(err.error_code, ErrorCode::ActionUnavailable);
+                let details = err.details.unwrap();
+                assert_eq!(details["unavailable_reason"], expected_reason);
+                assert_eq!(
+                    details.get("detail").and_then(Value::as_str),
+                    expected_detail
+                );
+                assert!(!data_dir.join("updates").exists());
+                assert!(!data_dir.join("updates").join("staging.lock").exists());
+                assert!(!data_dir.join("updates").join("update.lock").exists());
+                assert!(!data_dir.exists());
+            }
         }
     }
 }

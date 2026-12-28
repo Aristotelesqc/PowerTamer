@@ -15,13 +15,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use powertamer_contracts::{ErrorCode, RpcError};
 use serde_json::{Value, json};
 
 use super::{
-    handoff::SourceStageGuard,
-    install::{self, PreparedInstall, SourcePrepareInputs, SpawnFailure},
+    handoff::{self, LockLost, SourceStageGuard},
+    install::{self, PreparedInstall, SourcePrepareInputs, SpawnFailure, UnresolvedSupervisor},
     install_env::{self, HkcuUninstallRegistry, InstallEligibility, UninstallRegistry},
     lock::{LockError, StagingLease, UpdateLease, UpdateLock},
     manifest::UpdateError,
@@ -290,9 +291,7 @@ fn precheck_with(
 }
 
 /// Production entry point for `updates.source_install_precheck`.
-pub(crate) fn handle_precheck(params: &Value) -> Result<Value, RpcError> {
-    let data_dir =
-        crate::paths::default_data_dir().map_err(|_| unavailable("not_installed", None))?;
+pub(crate) fn handle_precheck(data_dir: &Path, params: &Value) -> Result<Value, RpcError> {
     let exe_path = std::env::current_exe().map_err(|_| unavailable("not_installed", None))?;
     let env = BuildIdentity {
         channel: build_info::channel(),
@@ -301,10 +300,10 @@ pub(crate) fn handle_precheck(params: &Value) -> Result<Value, RpcError> {
         running_label: build_info::label(),
         running_commit: build_info::commit_sha(),
         exe_path: &exe_path,
-        data_dir: &data_dir,
+        data_dir,
     };
     precheck_with(params, &env, &HkcuUninstallRegistry, || {
-        virtualization::probe_own_folders(&data_dir)
+        virtualization::probe_own_folders(data_dir)
     })
 }
 
@@ -338,6 +337,67 @@ fn persist_refusal_under_lock(
     }
 }
 
+/// Resolves an unacknowledged detached supervisor using the same bounded `update.lock`
+/// ownership proof as ADR 0038 §3. Keeps `supervisor` and `_staging_lease` alive throughout.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Supervisor resolution dependencies are injected for deterministic tests"
+)]
+fn resolve_unacked_detached_supervisor(
+    prepared: PreparedInstall,
+    supervisor: UnresolvedSupervisor,
+    _staging_lease: StagingLease,
+    stage_guard: SourceStageGuard,
+    data_dir: &Path,
+    install_dir: &Path,
+    expected: &ExpectedSourceIdentity,
+    copied: &VerifiedSourcePackage,
+    reacquire_budget: Duration,
+    reacquire_exclusive: impl FnMut() -> Result<UpdateLease, LockError>,
+    session_ending: impl Fn() -> bool + Copy,
+) -> RpcError {
+    drop(prepared.exclusive_lock);
+    let reacquired_exclusive =
+        match handoff::poll_lock(reacquire_budget, session_ending, reacquire_exclusive) {
+            Ok(lease) => lease,
+            Err(LockLost::SessionEnd) => {
+                stage_guard.disarm();
+                drop(supervisor);
+                return unavailable("session_end", None);
+            }
+            Err(LockLost::Lock(_)) => {
+                stage_guard.disarm();
+                drop(supervisor);
+                return unavailable("supervisor_unresolved", None);
+            }
+        };
+
+    // No supervisor holds `update.lock`; inspect `update-tx.json` before cleaning anything.
+    let resumable = match tx::load_tx(data_dir, install_dir) {
+        Ok(None) => true,
+        Ok(Some(rec)) => rec.phase == TxPhase::Staging,
+        Err(_) => false,
+    };
+    if resumable && tx::recover_incomplete_tx(data_dir, install_dir).is_ok() {
+        stage_guard.cleanup_now();
+        persist_refusal_under_lock(
+            data_dir,
+            expected,
+            Some(copied),
+            UpdateError::FileError,
+            "supervisor_spawn_failed",
+        );
+        drop(reacquired_exclusive);
+        drop(supervisor);
+        return unavailable("supervisor_spawn_failed", None);
+    }
+
+    stage_guard.disarm();
+    drop(reacquired_exclusive);
+    drop(supervisor);
+    unavailable("journal_unreconciled", None)
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "Swap dependencies are injected for deterministic tests"
@@ -349,9 +409,12 @@ fn swap_with(
     registry: &dyn UninstallRegistry,
     running: impl FnOnce() -> Result<bool, u32>,
     other_session_check: impl Fn(&Path) -> bool,
-    virt_probe: impl FnOnce() -> VirtualizationStatus,
+    virt_probe: impl Fn() -> VirtualizationStatus,
     recover_interrupted: impl FnOnce(&Transaction, &UpdateLease, &Path) -> Result<(), &'static str>,
     spawn: impl FnOnce(&PreparedInstall, u32, bool) -> Result<(), SpawnFailure>,
+    reacquire_exclusive: impl FnMut() -> Result<UpdateLease, LockError>,
+    reacquire_budget: Duration,
+    session_ending: impl Fn() -> bool + Copy,
     tx_id: &str,
 ) -> Result<Value, RpcError> {
     let ExclusiveSwapLease {
@@ -367,6 +430,14 @@ fn swap_with(
     }
 
     let parsed = parse_params(params)?;
+
+    // Fail-closed MSIX LocalCache virtualization check before ANY filesystem, recovery, or
+    // state-persistence side effect (ADR 0047 §5).
+    let virt = virt_probe();
+    if let Some(reason) = virt.refusal_reason() {
+        return Err(unavailable(reason, virt.detail_code()));
+    }
+
     let expected = parsed.expected_identity();
     let refuse = |error: UpdateError,
                   reason: &'static str,
@@ -447,10 +518,10 @@ fn swap_with(
             }
         }
         Ok(Some(record)) => {
-            // BackingUp / Swapping / Verifying / RollingBack: run recovery as at ordinary start
+            // BackingUp / Swapping / Verifying / RollingBack: start recovery as at ordinary start
             // and refuse to overwrite the interrupted swap.
             return match recover_interrupted(&record, &exclusive_lock, &install_dir) {
-                Ok(()) => Err(unavailable("interrupted_swap_recovered", None)),
+                Ok(()) => Err(unavailable("interrupted_swap_recovery_started", None)),
                 Err(reason) => Err(unavailable(reason, None)),
             };
         }
@@ -592,19 +663,28 @@ fn swap_with(
                 Some(&copied),
             )
         }
-        Err(SpawnFailure::Unresolved(_supervisor)) => {
-            // Supervisor may still own the inherited lock and transaction; keep both
-            // update-tx.json and updates\source\<digest>\ intact (ADR 0038 §3).
-            stage_guard.disarm();
-            Err(unavailable("supervisor_unresolved", None))
-        }
+        Err(SpawnFailure::Unresolved(supervisor)) => Err(resolve_unacked_detached_supervisor(
+            prepared,
+            supervisor,
+            _staging_lease,
+            stage_guard,
+            env.data_dir,
+            &prechecked.install_dir,
+            &expected,
+            &copied,
+            reacquire_budget,
+            reacquire_exclusive,
+            session_ending,
+        )),
     }
 }
 
 /// Production entry point for `updates.source_install_swap`.
-pub(crate) fn handle_swap(params: &Value, locks: ExclusiveSwapLease) -> Result<Value, RpcError> {
-    let data_dir =
-        crate::paths::default_data_dir().map_err(|_| unavailable("not_installed", None))?;
+pub(crate) fn handle_swap(
+    data_dir: &Path,
+    params: &Value,
+    locks: ExclusiveSwapLease,
+) -> Result<Value, RpcError> {
     let exe_path = std::env::current_exe().map_err(|_| unavailable("not_installed", None))?;
     let env = BuildIdentity {
         channel: build_info::channel(),
@@ -613,13 +693,14 @@ pub(crate) fn handle_swap(params: &Value, locks: ExclusiveSwapLease) -> Result<V
         running_label: build_info::label(),
         running_commit: build_info::commit_sha(),
         exe_path: &exe_path,
-        data_dir: &data_dir,
+        data_dir,
     };
     let tx_id = format!(
         "src-detached-{}-{}",
         std::process::id(),
         SystemClock::new().now_utc_ms()
     );
+    let lock = UpdateLock::open(data_dir);
     swap_with(
         params,
         locks,
@@ -627,7 +708,7 @@ pub(crate) fn handle_swap(params: &Value, locks: ExclusiveSwapLease) -> Result<V
         &HkcuUninstallRegistry,
         crate::singleton::is_running,
         install_env::other_session_active,
-        || virtualization::probe_own_folders(&data_dir),
+        || virtualization::probe_own_folders(data_dir),
         |record, exclusive_lock, install_dir| {
             if !tx::verified_supervisor(record) || install_env::other_session_active(install_dir) {
                 return Err("interrupted_swap_recovery_failed");
@@ -636,6 +717,9 @@ pub(crate) fn handle_swap(params: &Value, locks: ExclusiveSwapLease) -> Result<V
                 .map_err(|_| "interrupted_swap_recovery_failed")
         },
         install::spawn_supervisor,
+        || lock.acquire_exclusive(),
+        handoff::SHARED_REACQUIRE_BUDGET,
+        handoff::session_ending,
         &tx_id,
     )
 }
@@ -644,7 +728,6 @@ pub(crate) fn handle_swap(params: &Value, locks: ExclusiveSwapLease) -> Result<V
 mod tests {
     use super::*;
     use crate::updater::{
-        install::UnresolvedSupervisor,
         sha256, stage,
         tx::{FileRecord, RecoveryDisposition},
         virtualization::IndeterminateReason,
@@ -996,11 +1079,70 @@ mod tests {
             || VirtualizationStatus::NotVirtualized,
             |_, _, _| panic!("must not recover"),
             |_, _, _| panic!("must not spawn"),
+            || panic!("must not reacquire"),
+            Duration::from_millis(50),
+            || false,
             "tx-running",
         )
         .unwrap_err();
         assert_eq!(reason_of(&err), "core_still_running");
         assert!(!tx::tx_path(&f.data).exists());
+    }
+
+    #[test]
+    fn swap_refuses_virtualization_and_probe_failure_before_any_side_effect() {
+        for (name, phase, status, expected_reason, expected_detail) in [
+            (
+                "swap-virt-backing-up",
+                TxPhase::BackingUp,
+                VirtualizationStatus::Virtualized {
+                    roaming: true,
+                    local: false,
+                },
+                "appdata_virtualized",
+                None,
+            ),
+            (
+                "swap-virt-indeterminate-swapping",
+                TxPhase::Swapping,
+                VirtualizationStatus::Indeterminate(IndeterminateReason::RootMismatch),
+                "virtualization_probe_failed",
+                Some("root_mismatch"),
+            ),
+        ] {
+            let f = Fixture::new(name);
+            let sentinel_digest = "a".repeat(64);
+            let sentinel_dir = tx::source_stage_dir(&f.data, &sentinel_digest);
+            write_local_tx(&f, phase, &sentinel_digest, true);
+            let sentinel_file = sentinel_dir.join("sentinel");
+            fs::write(&sentinel_file, b"keep-sentinel").unwrap();
+            let tx_before = fs::read(tx::tx_path(&f.data)).unwrap();
+            assert!(!store::state_path(&f.data).exists());
+
+            let locks = acquire_swap_locks(&f.data).unwrap();
+            let err = swap_with(
+                &f.params(),
+                locks,
+                &f.env(),
+                &f.registry(),
+                || Ok(false),
+                |_| false,
+                || status,
+                |_, _, _| panic!("must not call recover_interrupted"),
+                |_, _, _| panic!("must not call spawn"),
+                || panic!("must not reacquire"),
+                Duration::from_millis(50),
+                || false,
+                "tx-virt",
+            )
+            .unwrap_err();
+            assert_eq!(err.error_code, ErrorCode::ActionUnavailable);
+            assert_eq!(reason_of(&err), expected_reason);
+            assert_eq!(detail_of(&err), expected_detail);
+            assert!(!store::state_path(&f.data).exists());
+            assert_eq!(fs::read(&sentinel_file).unwrap(), b"keep-sentinel");
+            assert_eq!(fs::read(tx::tx_path(&f.data)).unwrap(), tx_before);
+        }
     }
 
     fn write_local_tx(
@@ -1082,6 +1224,9 @@ mod tests {
                     assert!(!old_stage.exists());
                     Ok(())
                 },
+                || panic!("must not reacquire"),
+                Duration::from_millis(50),
+                || false,
                 "tx-next",
             )
             .unwrap();
@@ -1132,11 +1277,14 @@ mod tests {
                     Ok(())
                 },
                 |_, _, _| panic!("must not spawn new swap"),
+                || panic!("must not reacquire"),
+                Duration::from_millis(50),
+                || false,
                 "tx-new",
             )
             .unwrap_err();
             assert!(recovered);
-            assert_eq!(reason_of(&err), "interrupted_swap_recovered");
+            assert_eq!(reason_of(&err), "interrupted_swap_recovery_started");
             assert!(tx::tx_path(&f.data).exists());
         }
 
@@ -1153,6 +1301,9 @@ mod tests {
             || VirtualizationStatus::NotVirtualized,
             |_, _, _| Err("interrupted_swap_recovery_failed"),
             |_, _, _| panic!("must not spawn new swap"),
+            || panic!("must not reacquire"),
+            Duration::from_millis(50),
+            || false,
             "tx-new",
         )
         .unwrap_err();
@@ -1174,6 +1325,9 @@ mod tests {
             || VirtualizationStatus::NotVirtualized,
             |_, _, _| panic!("must not recover"),
             |_, _, _| panic!("must not spawn"),
+            || panic!("must not reacquire"),
+            Duration::from_millis(50),
+            || false,
             "tx-session",
         )
         .unwrap_err();
@@ -1203,6 +1357,9 @@ mod tests {
             || VirtualizationStatus::NotVirtualized,
             |_, _, _| panic!("must not recover"),
             |_, _, _| Err(SpawnFailure::NotRunning(io::Error::other("no spawn"))),
+            || panic!("must not reacquire"),
+            Duration::from_millis(50),
+            || false,
             "tx-nospawn",
         )
         .unwrap_err();
@@ -1224,8 +1381,10 @@ mod tests {
     }
 
     #[test]
-    fn swap_disarms_stage_guard_on_unresolved_supervisor() {
-        let f = Fixture::new("swap-unresolved");
+    fn swap_unresolved_supervisor_lock_held_preserves_tx_and_stage() {
+        let f = Fixture::new("swap-unresolved-held");
+        let lock = UpdateLock::open(&f.data);
+        let mut other_holder: Option<UpdateLease> = None;
         let locks = acquire_swap_locks(&f.data).unwrap();
         let err = swap_with(
             &f.params(),
@@ -1241,12 +1400,172 @@ mod tests {
                     UnresolvedSupervisor::without_handle("exit_wait_timed_out"),
                 ))
             },
-            "tx-unresolved",
+            || {
+                if other_holder.is_none() {
+                    other_holder = Some(lock.acquire_exclusive().unwrap());
+                }
+                lock.acquire_exclusive()
+            },
+            Duration::from_millis(50),
+            || false,
+            "tx-unresolved-held",
         )
         .unwrap_err();
         assert_eq!(reason_of(&err), "supervisor_unresolved");
         assert!(tx::tx_path(&f.data).exists());
         assert!(tx::source_stage_dir(&f.data, &f.pkg_digest).exists());
+        assert!(!store::state_path(&f.data).exists());
+        assert!(f.ext_pkg.exists());
+        drop(other_holder);
+    }
+
+    #[test]
+    fn swap_unresolved_supervisor_session_end_stops_early_and_preserves_tx_and_stage() {
+        let f = Fixture::new("swap-unresolved-session-end");
+        let lock = UpdateLock::open(&f.data);
+        let mut other_holder: Option<UpdateLease> = None;
+        let mut attempts = 0usize;
+        let locks = acquire_swap_locks(&f.data).unwrap();
+        let err = swap_with(
+            &f.params(),
+            locks,
+            &f.env(),
+            &f.registry(),
+            || Ok(false),
+            |_| false,
+            || VirtualizationStatus::NotVirtualized,
+            |_, _, _| panic!("must not recover"),
+            |_, _, _| {
+                Err(SpawnFailure::Unresolved(
+                    UnresolvedSupervisor::without_handle("exit_wait_timed_out"),
+                ))
+            },
+            || {
+                attempts += 1;
+                if other_holder.is_none() {
+                    other_holder = Some(lock.acquire_exclusive().unwrap());
+                }
+                lock.acquire_exclusive()
+            },
+            Duration::from_secs(5),
+            || true,
+            "tx-unresolved-session-end",
+        )
+        .unwrap_err();
+        assert_eq!(attempts, 1);
+        assert_eq!(reason_of(&err), "session_end");
+        assert!(tx::tx_path(&f.data).exists());
+        assert!(tx::source_stage_dir(&f.data, &f.pkg_digest).exists());
+        assert!(!store::state_path(&f.data).exists());
+        assert!(f.ext_pkg.exists());
+        drop(other_holder);
+    }
+
+    #[test]
+    fn swap_unresolved_supervisor_reacquired_staging_cleans_up_and_persists_spawn_failed() {
+        let f = Fixture::new("swap-unresolved-staging");
+        let lock = UpdateLock::open(&f.data);
+        let locks = acquire_swap_locks(&f.data).unwrap();
+        let err = swap_with(
+            &f.params(),
+            locks,
+            &f.env(),
+            &f.registry(),
+            || Ok(false),
+            |_| false,
+            || VirtualizationStatus::NotVirtualized,
+            |_, _, _| panic!("must not recover"),
+            |_, _, _| {
+                Err(SpawnFailure::Unresolved(
+                    UnresolvedSupervisor::without_handle("exit_wait_timed_out"),
+                ))
+            },
+            || lock.acquire_exclusive(),
+            Duration::from_millis(50),
+            || false,
+            "tx-unresolved-staging",
+        )
+        .unwrap_err();
+        assert_eq!(reason_of(&err), "supervisor_spawn_failed");
+        assert!(!tx::tx_path(&f.data).exists());
+        assert!(!tx::source_stage_dir(&f.data, &f.pkg_digest).exists());
+        assert!(f.ext_pkg.exists());
+        let state = store::load(&store::state_path(&f.data)).unwrap();
+        let last = state.last_source_install.as_ref().unwrap();
+        assert_eq!(last.outcome, "refused");
+        assert_eq!(last.reason.as_deref(), Some("supervisor_spawn_failed"));
+    }
+
+    #[test]
+    fn swap_unresolved_supervisor_reacquired_past_staging_returns_journal_unreconciled() {
+        let f = Fixture::new("swap-unresolved-swapping");
+        let lock = UpdateLock::open(&f.data);
+        let locks = acquire_swap_locks(&f.data).unwrap();
+        let err = swap_with(
+            &f.params(),
+            locks,
+            &f.env(),
+            &f.registry(),
+            || Ok(false),
+            |_| false,
+            || VirtualizationStatus::NotVirtualized,
+            |_, _, _| panic!("must not recover"),
+            |prepared, _, _| {
+                let mut advanced = prepared.tx.clone();
+                advanced.phase = TxPhase::Swapping;
+                advanced.old_files = vec![FileRecord {
+                    path: "powertamer.exe".into(),
+                    size_bytes: b"old-core".len() as u64,
+                    sha256: sha256::to_hex(&sha256::digest(b"old-core")),
+                }];
+                tx::save_tx(&tx::tx_path(&f.data), &advanced).unwrap();
+                Err(SpawnFailure::Unresolved(
+                    UnresolvedSupervisor::without_handle("exit_wait_timed_out"),
+                ))
+            },
+            || lock.acquire_exclusive(),
+            Duration::from_millis(50),
+            || false,
+            "tx-unresolved-swapping",
+        )
+        .unwrap_err();
+        assert_eq!(reason_of(&err), "journal_unreconciled");
+        assert!(tx::tx_path(&f.data).exists());
+        assert!(tx::source_stage_dir(&f.data, &f.pkg_digest).exists());
+        assert!(!store::state_path(&f.data).exists());
+        assert!(f.ext_pkg.exists());
+    }
+
+    #[test]
+    fn swap_unresolved_supervisor_reacquired_corrupt_tx_returns_journal_unreconciled() {
+        let f = Fixture::new("swap-unresolved-corrupt");
+        let lock = UpdateLock::open(&f.data);
+        let locks = acquire_swap_locks(&f.data).unwrap();
+        let err = swap_with(
+            &f.params(),
+            locks,
+            &f.env(),
+            &f.registry(),
+            || Ok(false),
+            |_| false,
+            || VirtualizationStatus::NotVirtualized,
+            |_, _, _| panic!("must not recover"),
+            |_, _, _| {
+                fs::write(tx::tx_path(&f.data), b"{corrupt-json").unwrap();
+                Err(SpawnFailure::Unresolved(
+                    UnresolvedSupervisor::without_handle("exit_wait_timed_out"),
+                ))
+            },
+            || lock.acquire_exclusive(),
+            Duration::from_millis(50),
+            || false,
+            "tx-unresolved-corrupt",
+        )
+        .unwrap_err();
+        assert_eq!(reason_of(&err), "journal_unreconciled");
+        assert!(tx::tx_path(&f.data).exists());
+        assert!(tx::source_stage_dir(&f.data, &f.pkg_digest).exists());
+        assert!(!store::state_path(&f.data).exists());
         assert!(f.ext_pkg.exists());
     }
 
@@ -1266,6 +1585,9 @@ mod tests {
             || VirtualizationStatus::NotVirtualized,
             |_, _, _| panic!("must not recover"),
             |_, _, _| panic!("must not spawn"),
+            || panic!("must not reacquire"),
+            Duration::from_millis(50),
+            || false,
             "tx-tamper",
         )
         .unwrap_err();
