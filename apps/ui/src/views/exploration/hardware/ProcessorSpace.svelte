@@ -30,7 +30,7 @@
         {#if processor.state.state === 'fresh'}
           <ol class="cores" aria-label={t('exploration-cpu-' + kind)}>
             {#each cores as threads, index (index)}
-              {@const load = Math.round(threads.reduce((total, reading) => total + reading, 0) / threads.length)}
+              {const load = $derived(Math.round(threads.reduce((total, reading) => total + reading, 0) / threads.length))}
               <li><LoadMeter label={t('hardware-core-label', { core: index + 1 })} value={load} valueText={percent(load)} /></li>
             {/each}
           </ol>

@@ -334,7 +334,7 @@
     <main aria-labelledby={headingId} bind:this={main}
       data-workspace={admitted?.widePages?.includes(route.id) ? 'wide' : undefined}>
       <div class="page-header">
-        <h1 id={headingId} tabindex="-1" bind:this={heading} class:settings-title={!!SettingsNavigation}>
+        <h1 id={headingId} tabindex="-1" bind:this={heading} class={{ 'settings-title': !!SettingsNavigation }}>
           {#if SettingsNavigation}
             <!-- Reserve the tallest translated heading at this width and text scale. -->
             {#each settingsRoutes as destination (destination.id)}

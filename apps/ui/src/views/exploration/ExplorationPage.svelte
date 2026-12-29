@@ -38,7 +38,7 @@
     <SettingsCard title={t('exploration-settings-about-license')} description={t('exploration-settings-about-license-description')} />
     <SettingsCard title={t('exploration-settings-about-security')} description={t('exploration-settings-about-security-description')} />
   {:else if isModule(route.id)}
-    {@const moduleId = route.id}
+    {const moduleId = $derived(route.id)}
     {#key moduleId}
       <ModuleSetting id={moduleId} onState={(value) => { modulePreference = { id: moduleId, enabled: value }; }} />
     {/key}
