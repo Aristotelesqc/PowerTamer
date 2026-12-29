@@ -349,7 +349,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#296](https://github.com/Aristotelesqc/PowerTamer/issues/296) Monitors: per-code VCP probes, write qualification, and general DDC/CI controls | backlog | — | — | — | — |
 | [#298](https://github.com/Aristotelesqc/PowerTamer/issues/298) Developer Preview Manager: multi-source discovery catalog and isolated preview launcher | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
 | [#299](https://github.com/Aristotelesqc/PowerTamer/issues/299) Developer Preview Manager: in-app on-demand compilation, approval gate, and progress UI | backlog | — | [#180](https://github.com/Aristotelesqc/PowerTamer/issues/180) | — | — |
-| [#300](https://github.com/Aristotelesqc/PowerTamer/issues/300) Installation Manager: permanent dual-mode install.ps1 and explicit local-to-official transition | backlog | — | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | [#591](https://github.com/Aristotelesqc/PowerTamer/pull/591) (draft) | — |
+| [#300](https://github.com/Aristotelesqc/PowerTamer/issues/300) Installation Manager: permanent dual-mode install.ps1 and explicit local-to-official transition | backlog | — | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | [#591](https://github.com/Aristotelesqc/PowerTamer/pull/591) | — |
 | [#308](https://github.com/Aristotelesqc/PowerTamer/issues/308) Lighting rule engine and lighting meta-profiles | backlog | — | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) | — | — |
 | [#309](https://github.com/Aristotelesqc/PowerTamer/issues/309) Lighting: coexist with Windows Dynamic Lighting (LampArray) | backlog | — | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) | — | — |
 | [#310](https://github.com/Aristotelesqc/PowerTamer/issues/310) OpenRGB: detect multiple instances, portable copies and runtimes | backlog | — | [#70](https://github.com/Aristotelesqc/PowerTamer/issues/70) | — | — |
@@ -434,7 +434,7 @@ Label [area:core](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissu
 | [#547](https://github.com/Aristotelesqc/PowerTamer/issues/547) Flaky Windows test: the core start-up test gives the config lock 500 ms | backlog | — | — | — | bug |
 | [#560](https://github.com/Aristotelesqc/PowerTamer/issues/560) Pre-flight locked-PC automation readiness diagnostic (pwrtmr diagnose locked) | backlog | — | — | — | enhancement |
 | [#564](https://github.com/Aristotelesqc/PowerTamer/issues/564) Configurable notifications across PowerTamer, Windows, the tray and the taskbar | backlog | — | — | — | — |
-| [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | [#591](https://github.com/Aristotelesqc/PowerTamer/pull/591) (draft) | — |
+| [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | [#591](https://github.com/Aristotelesqc/PowerTamer/pull/591) | — |
 | [#568](https://github.com/Aristotelesqc/PowerTamer/issues/568) Adversarial audit of the Rust engine: safety, security, performance, shared modules, and expansion readiness | backlog | — | — | — | — |
 | [#582](https://github.com/Aristotelesqc/PowerTamer/issues/582) Identify processes that keep growing or hold the CPU on an always-on PC (handles, memory, CPU) | backlog | — | — | — | enhancement |
 
@@ -640,7 +640,7 @@ Label [area:ui](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3Aissue+
 | [#554](https://github.com/Aristotelesqc/PowerTamer/issues/554) PopupMenu: the keyboard focus stays on the button when the menu opens with a click, Enter or Space | backlog | — | [#27](https://github.com/Aristotelesqc/PowerTamer/issues/27) | — | accessibility, bug |
 | [#559](https://github.com/Aristotelesqc/PowerTamer/issues/559) UI scripts: mitigate Windows local-account lockout risk from fresh-profile Chrome launches | backlog | — | — | — | bug |
 | [#564](https://github.com/Aristotelesqc/PowerTamer/issues/564) Configurable notifications across PowerTamer, Windows, the tray and the taskbar | backlog | — | — | — | — |
-| [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | [#591](https://github.com/Aristotelesqc/PowerTamer/pull/591) (draft) | — |
+| [#565](https://github.com/Aristotelesqc/PowerTamer/issues/565) Prepare development builds in the background and install only on explicit confirmation | backlog | — | — | [#591](https://github.com/Aristotelesqc/PowerTamer/pull/591) | — |
 | [#568](https://github.com/Aristotelesqc/PowerTamer/issues/568) Adversarial audit of the Rust engine: safety, security, performance, shared modules, and expansion readiness | backlog | — | — | — | — |
 
 ## Area: platform
@@ -681,7 +681,7 @@ Label [area:platform](https://github.com/Aristotelesqc/PowerTamer/issues?q=is%3A
 | [#574](https://github.com/Aristotelesqc/PowerTamer/issues/574) Small hardening items from the review of \#568 | backlog | p2 | [#11](https://github.com/Aristotelesqc/PowerTamer/issues/11) | — | enhancement |
 | [#531](https://github.com/Aristotelesqc/PowerTamer/issues/531) Show which accepted ADRs have no tracked work | backlog | p3 | [#5](https://github.com/Aristotelesqc/PowerTamer/issues/5) | — | enhancement |
 | [#258](https://github.com/Aristotelesqc/PowerTamer/issues/258) RenderRail: evaluate Vision-as-a-Tool and hybrid perceptual inspection | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
-| [#300](https://github.com/Aristotelesqc/PowerTamer/issues/300) Installation Manager: permanent dual-mode install.ps1 and explicit local-to-official transition | backlog | — | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | [#591](https://github.com/Aristotelesqc/PowerTamer/pull/591) (draft) | — |
+| [#300](https://github.com/Aristotelesqc/PowerTamer/issues/300) Installation Manager: permanent dual-mode install.ps1 and explicit local-to-official transition | backlog | — | [#39](https://github.com/Aristotelesqc/PowerTamer/issues/39) | [#591](https://github.com/Aristotelesqc/PowerTamer/pull/591) | — |
 | [#331](https://github.com/Aristotelesqc/PowerTamer/issues/331) RenderRail: shared typed operations for the workbench and a local CLI | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#333](https://github.com/Aristotelesqc/PowerTamer/issues/333) RenderRail: run the workbench against the isolated WebView2 mock window | backlog | — | [#202](https://github.com/Aristotelesqc/PowerTamer/issues/202) | — | enhancement |
 | [#340](https://github.com/Aristotelesqc/PowerTamer/issues/340) Scriptable command-line interface for the running core | backlog | — | — | — | enhancement |
