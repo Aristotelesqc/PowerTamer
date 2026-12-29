@@ -208,6 +208,63 @@ where `version` and `package_digest` are `null` when an early refusal happened b
 verification and `reason` is an optional structured snake_case token).
 Failed source first-starts are tracked by package digest, never by version, leaving signed channel
 high-water marks and `failed_auto_version` untouched.
+
+For `install.ps1 -FromSource` and recovery after a forced stop ([ADR
+0044 §4](adr/0044-source-install-through-core.md#4-when-the-clean-stop-fails-the-steps-of-decision-5c),
+[ADR 0035 §3](adr/0035-command-line-client.md#3-the-internal-channel-powertamerexe---request)),
+the installed `powertamer.exe --request --client-build <identity>` channel parses and validates the
+bounded JSON request and `--client-build` identity first. For `updates.source_install_precheck` and
+`updates.source_install_swap` only, it runs the fail-closed MSIX `LocalCache` virtualization
+self-probe against the resolved `data_dir` before creating any directory or acquiring
+`update.lock` / `staging.lock` (returning `appdata_virtualized` or `virtualization_probe_failed`
+with path-free `detail`, exit 5, without touching locks or `updates\`). It then acquires locks per
+method:
+
+- `updates.source_install_precheck` takes a non-blocking shared `update.lock` lease (same as
+  `core.status`, `section.get`, and `section.action`). It accepts the same `SourceInstallParams`
+  object, stops nothing, copies nothing, and writes nothing to `updates\`. It checks installed
+  location (without writing a probe file), running executable version/commit, the fail-closed MSIX
+  `LocalCache` self-probe, developer mode, `package_path` outside `updates\source\`, read-only
+  package verification and bound commit/source/package digests, and live on-disk schema versions
+  against `schema_ceilings`. On success it returns
+  `{ source_install_version, developer_mode, installed_version, installed_commit, package: { version, commit, source_digest, package_digest, commit_date, commit_subject } }`;
+  on refusal it returns `action_unavailable` (exit 5) with `unavailable_reason` (such as
+  `not_installed`, `install_location_unsupported`, `installed_build_mismatch`,
+  `appdata_virtualized`, `virtualization_probe_failed` with path-free `detail`,
+  `developer_mode_off`, `invalid_package_path`, `identity_mismatch`,
+  `expected_package_digest_mismatch`, `unsupported_source_install`, `schema_too_new`, or
+  `schema_unreadable`), or `invalid_params` (exit 11).
+- `updates.source_install_swap` takes `staging.lock`, then `update.lock` exclusively without
+  waiting and without ever taking a shared lease first (returning `staging_locked` or
+  `update_in_progress`, exit 5, if either is held). It refuses with `core_still_running` while a
+  core runs in this session, then repeats the fail-closed virtualization check before any
+  install-folder probe, transaction cleanup, recovery, or `updates\state.json` write. It inspects
+  `update-tx.json`: cleaning `Staging` (recording `interrupted_before_swap` for `local`
+  transactions) and `Committed`, or spawning recovery as at an ordinary start and refusing
+  (`interrupted_swap_recovery_started` / `interrupted_swap_recovery_failed`) on `BackingUp`,
+  `Swapping`, `Verifying`, or `RollingBack` (recovery handoff only starts the supervisor, which
+  waits for the parent process to exit; the caller must verify completion separately), and failing
+  closed with `tx_unreadable`. It repeats the full pre-check plus `other_session_active` under the
+  exclusive lock, copies into `updates\source\<package_digest>\`, writes `update-tx.json` and the
+  known-good supervisor copy, and spawns the supervisor with the inherited exclusive `update.lock`
+  handle. Once acknowledged, it returns
+  `{ status: "handed_off", tx_id, package_digest, version, commit }`. On `NotRunning` spawn failure
+  it removes the transaction and internal copy without touching the caller's package or signed
+  `updates\staged\`. On an unresolved supervisor it drops the parent's `update.lock` handle and
+  polls non-blocking exclusive reacquisition under the same bounded budget as ADR 0038 §3 while
+  keeping the supervisor and `staging.lock` alive:
+  - if Windows is ending the session, it preserves `update-tx.json` and the internal copy, leaves
+    `updates\state.json` untouched, and returns `session_end`;
+  - if another holder still holds `update.lock` when the budget expires, it preserves both, leaves
+    `updates\state.json` untouched, and returns `supervisor_unresolved`;
+  - if exclusive `update.lock` is reacquired and `update-tx.json` is absent or still `Staging`
+    (and cleanup succeeds), it cleans up the transaction and internal copy, records
+    `supervisor_spawn_failed` in `updates\state.json`, and returns `supervisor_spawn_failed`;
+  - if exclusive `update.lock` is reacquired and `update-tx.json` is past `Staging`,
+    corrupt/unreadable, or cannot be cleaned, it preserves both and returns `journal_unreconciled`
+    for reconciliation at next startup.
+  Refusals recorded before handing off update `updates\state.json`'s `last_source_install` without
+  touching `failed_auto_version` or signed high-water marks.
 A configured resident checks at startup in Ask and Automatic. Manual schedules no check. The UI never decides eligibility itself (ADR 0006): it shows
 these actions and their reasons as the core reports them. The `update_channel` and
 `developer_mode` settings arrive with the ADR 0027 slice.

@@ -153,6 +153,15 @@ impl UpdateLock {
         })
     }
 
+    /// Acquires exclusive `staging.lock` without taking `update.lock`, preserving [`LockError`]
+    /// so the detached swap path can distinguish `staging_locked` from I/O errors (ADR 0044 §4).
+    #[cfg(windows)]
+    pub(super) fn acquire_staging_raw(&self, data_dir: &Path) -> Result<StagingLease, LockError> {
+        let path = check_update_paths(data_dir).map_err(|_| LockError::Io { code: 0 })?;
+        let writer = win32::acquire(&path, true)?;
+        Ok(StagingLease { _writer: writer })
+    }
+
     /// Readers may coexist with downloads. Only one session can change the staged tree
     /// and state.json at a time. Always take the shared install lease first.
     pub(super) fn begin_mutation(&self, data_dir: &Path) -> Result<MutationLease, UpdateError> {
