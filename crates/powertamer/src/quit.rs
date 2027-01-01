@@ -1135,6 +1135,35 @@ mod tests {
         assert!(done.exiting && done.outcome.permits(ticket.requirement));
     }
 
+    /// ADR 0044 §4: only a stop that was not clean, with no quit joined, may be forced later.
+    #[test]
+    fn a_joined_quit_is_the_cause_of_a_refused_install_whether_the_core_stays_or_not() {
+        use crate::updater::handoff::RefusalCause;
+
+        let cause = |joined: Option<QuitParams>, outcome| {
+            let coordinator = Coordinator::default();
+            let _wait = coordinator.request_updater(false, |_| true).unwrap();
+            assert!(coordinator.begin_run(1));
+            let _ticket = joined.map(|quit| {
+                coordinator
+                    .request_pipe(quit, |_| panic!("a join posts nothing"))
+                    .unwrap()
+            });
+            let decision = coordinator.decide(outcome);
+            let cause = RefusalCause::after_stop(decision.exit, decision.user_quit_joined);
+            (decision.exit, cause)
+        };
+        assert_eq!(cause(None, clean()), (true, None));
+        assert_eq!(
+            cause(None, unclean()),
+            (false, Some(RefusalCause::NotClean))
+        );
+        let user = Some(RefusalCause::UserQuit);
+        assert_eq!(cause(Some(QuitParams::default()), unclean()), (true, user));
+        assert_eq!(cause(Some(clean_quit()), clean()), (true, user));
+        assert_eq!(cause(Some(clean_quit()), unclean()), (false, user));
+    }
+
     #[test]
     fn a_plain_quit_exits_while_a_joined_clean_quit_learns_it_was_not_clean() {
         let coordinator = Coordinator::default();

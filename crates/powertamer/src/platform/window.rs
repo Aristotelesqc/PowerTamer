@@ -923,24 +923,27 @@ impl WindowContext<'_> {
 
         // `decide` read the joined flag atomically with the move to `Finishing`, so no quit can
         // join after this point: it is the cutoff before Phase 2 (ADR 0038 §3, D2).
-        if decision.user_quit_joined && decision.exit {
+        let refused = RefusalCause::after_stop(decision.exit, decision.user_quit_joined);
+        if let Some(cause) = refused
+            && decision.exit
+        {
             handoff.target.cleanup_source_stage_if_local();
             let refusal = InstallRefusal {
                 error: UpdateError::InProgress,
                 blocked_by: blocked_by(handoff.target.gates()),
                 quit_outcome: Some(outcome),
             };
-            let result =
-                handoff
-                    .target
-                    .refusal(&handoff.staging_lease, refusal, RefusalCause::UserQuit);
+            let result = handoff
+                .target
+                .refusal(&handoff.staging_lease, refusal, cause);
             drop(handoff.staging_lease);
             let _ = handoff.reply.send(result);
             commit_exit(decision);
             return 0;
         }
 
-        if !decision.exit {
+        // The core stays: the stop was not clean for the updater or for the quit that joined.
+        if let Some(cause) = refused {
             {
                 let mut core = self.core.borrow_mut();
                 let mut observer = self.observer.borrow_mut();
@@ -958,10 +961,9 @@ impl WindowContext<'_> {
                 quit_outcome: Some(outcome),
             };
             handoff.target.cleanup_source_stage_if_local();
-            let result =
-                handoff
-                    .target
-                    .refusal(&handoff.staging_lease, refusal, RefusalCause::NotClean);
+            let result = handoff
+                .target
+                .refusal(&handoff.staging_lease, refusal, cause);
             drop(handoff.staging_lease);
             let _ = handoff.reply.send(result);
             self.refresh_tray(hwnd, Refresh::StateChanged);

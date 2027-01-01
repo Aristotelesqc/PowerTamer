@@ -122,7 +122,7 @@ pub(crate) enum RefusalRecord {
 /// Why the window thread gives an install back (ADR 0038 §3, ADR 0044 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RefusalCause {
-    /// Another quit request joined, and the core follows it. It wins over any other cause.
+    /// Another quit request joined, so the install is abandoned. It wins over any other cause.
     UserQuit,
     /// The stop was not clean, so the core keeps running.
     NotClean,
@@ -138,6 +138,16 @@ impl RefusalCause {
     /// The cause to report when a quit request may have joined the attempt meanwhile.
     pub(crate) fn unless_user_quit(self, joined: bool) -> Self {
         if joined { Self::UserQuit } else { self }
+    }
+
+    /// The cause once the quit routine ended, or `None` when Phase 2 may start. A joined
+    /// `require_clean` quit abandons the install too, even when the core then stays.
+    pub(crate) fn after_stop(exit: bool, user_quit_joined: bool) -> Option<Self> {
+        match (exit, user_quit_joined) {
+            (_, true) => Some(Self::UserQuit),
+            (false, false) => Some(Self::NotClean),
+            (true, false) => None,
+        }
     }
 }
 

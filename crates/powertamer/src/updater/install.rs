@@ -1290,9 +1290,10 @@ mod win32 {
         )
     }
 
-    /// Same, for a request that a script started: no supervisor inside a job that would end it
-    /// with the script, perhaps between two file moves. Fails with `JobNoBreakaway` instead,
-    /// before any program file moves.
+    /// Same, for a request that a script started: no supervisor inside the script's own job, which
+    /// could end it between two file moves. Fails with `JobNoBreakaway` instead, before any
+    /// program file moves. An outer job that forbids leaving it goes unseen here, because Windows
+    /// then starts the child in that one without an error.
     pub(crate) fn spawn_supervisor_outside_job(
         prepared: &PreparedInstall,
         parent_pid: u32,
