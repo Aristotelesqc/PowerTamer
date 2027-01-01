@@ -9,10 +9,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::manifest::{Channel, Manifest, State, valid_sha256, valid_timestamp};
+use super::manifest::{Channel, Manifest, State, UpdateError, valid_sha256, valid_timestamp};
 use super::semver::SemVer;
-use super::source_package;
+use super::source_package::{self, ExpectedSourceIdentity};
+use crate::clock::{Clock, SystemClock};
 use crate::journal::store::{temp_path_for, write_atomic_replace_file};
+use crate::quit::Outcome;
 
 /// The only schema this build reads and writes.
 pub(crate) const SCHEMA_VERSION: u32 = 1;
@@ -108,6 +110,32 @@ impl StoredBuildRef {
     }
 }
 
+/// How the stop ended when it was not clean, with the field names of a quit reply. Kept as text,
+/// so that an older build can still read a word that a later one adds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredQuitOutcome {
+    pub(crate) restoration: String,
+    pub(crate) unresolved_records: u64,
+    pub(crate) workers_in_flight: u64,
+    pub(crate) ui_exited: bool,
+}
+
+impl StoredQuitOutcome {
+    pub(crate) fn from_outcome(outcome: Outcome) -> Option<Self> {
+        serde_json::to_value(outcome)
+            .and_then(serde_json::from_value)
+            .ok()
+    }
+}
+
+/// A snake_case word that a program compares, never a sentence or a path.
+fn is_token(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
 /// Persisted result of the most recent source install attempt (ADR 0044 §1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StoredSourceInstallResult {
@@ -122,10 +150,34 @@ pub(crate) struct StoredSourceInstallResult {
     pub(crate) error_code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reason: Option<String>,
+    /// Present only with the reason `restoration_not_clean` (ADR 0044 §4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) quit_outcome: Option<StoredQuitOutcome>,
     pub(crate) completed_at_utc: String,
 }
 
 impl StoredSourceInstallResult {
+    /// A refusal that ends now. `package` is the version and the digest, once both are known.
+    pub(crate) fn refused(
+        expected: &ExpectedSourceIdentity,
+        package: Option<(&str, &str)>,
+        error: UpdateError,
+        reason: Option<&str>,
+    ) -> Self {
+        let now = SystemClock::new().now_utc_rfc3339();
+        Self {
+            outcome: "refused".to_owned(),
+            version: package.map(|(version, _)| version.to_owned()),
+            commit: expected.commit.clone(),
+            source_digest: expected.source_digest.clone(),
+            package_digest: package.map(|(_, digest)| digest.to_owned()),
+            error_code: Some(error.code().to_owned()),
+            reason: reason.map(str::to_owned),
+            quit_outcome: None,
+            completed_at_utc: format!("{}Z", &now[..19]),
+        }
+    }
+
     fn is_valid(&self) -> bool {
         let outcome_ok = matches!(
             self.outcome.as_str(),
@@ -138,12 +190,11 @@ impl StoredSourceInstallResult {
             .as_deref()
             .is_none_or(|version| SemVer::parse(version).is_some());
         let package_digest_ok = self.package_digest.as_deref().is_none_or(valid_sha256);
-        let reason_ok = self.reason.as_deref().is_none_or(|reason| {
-            !reason.is_empty()
-                && reason
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        });
+        let reason_ok = self.reason.as_deref().is_none_or(is_token);
+        let quit_outcome_ok = self
+            .quit_outcome
+            .as_ref()
+            .is_none_or(|quit| is_token(&quit.restoration));
         outcome_ok
             && identities_present
             && version_ok
@@ -155,6 +206,7 @@ impl StoredSourceInstallResult {
                 .as_deref()
                 .is_none_or(|code| !code.is_empty())
             && reason_ok
+            && quit_outcome_ok
             && valid_timestamp(&self.completed_at_utc)
     }
 }
@@ -288,6 +340,17 @@ impl PersistedState {
             serde_json::to_string_pretty(&stored).expect("updater state always serializes");
         text.push('\n');
         text
+    }
+}
+
+/// Records a source install result and keeps everything else in `state.json`. The caller holds
+/// `staging.lock` and `update.lock`, so this never takes them: a second `begin_mutation` would
+/// fail. Best effort, as the answer does not depend on it.
+pub(crate) fn save_source_result(data_dir: &Path, result: &StoredSourceInstallResult) {
+    let path = state_path(data_dir);
+    if let Ok(mut persisted) = load(&path) {
+        persisted.last_source_install = Some(result.clone());
+        let _ = save(&path, &persisted);
     }
 }
 
@@ -556,6 +619,7 @@ mod tests {
             package_digest: Some(pkg.clone()),
             error_code: Some("update_rollback_triggered".into()),
             reason: None,
+            quit_outcome: None,
             completed_at_utc: "2026-12-26T22:00:00Z".into(),
         });
         save(&path, &state).unwrap();
@@ -571,10 +635,37 @@ mod tests {
             package_digest: None,
             error_code: Some("update_archive_invalid".into()),
             reason: Some("unsupported_source_install".into()),
+            quit_outcome: None,
             completed_at_utc: "2026-12-26T22:05:00Z".into(),
         });
         save(&path, &early_refusal).unwrap();
         assert_eq!(load(&path).unwrap(), early_refusal);
+
+        // A stop that was not clean says how it ended. An older file has no such field.
+        let mut not_clean = early_refusal.clone();
+        let last = not_clean.last_source_install.as_mut().unwrap();
+        last.reason = Some("restoration_not_clean".into());
+        last.quit_outcome = StoredQuitOutcome::from_outcome(Outcome {
+            restoration: crate::quit::Restoration::RestoredUnverified,
+            unresolved_records: 2,
+            workers_in_flight: 1,
+            ui_exited: false,
+        });
+        assert_eq!(
+            last.quit_outcome,
+            Some(StoredQuitOutcome {
+                restoration: "restored_unverified".into(),
+                unresolved_records: 2,
+                workers_in_flight: 1,
+                ui_exited: false,
+            })
+        );
+        save(&path, &not_clean).unwrap();
+        assert_eq!(load(&path).unwrap(), not_clean);
+        let mut bad_stop = not_clean;
+        let last = bad_stop.last_source_install.as_mut().unwrap();
+        last.quit_outcome.as_mut().unwrap().restoration = "Not A Token".into();
+        assert!(matches!(save(&path, &bad_stop), Err(StoreError::Malformed)));
 
         let mut bad_non_refusal = state.clone();
         bad_non_refusal

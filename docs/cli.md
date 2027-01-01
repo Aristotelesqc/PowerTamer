@@ -116,10 +116,12 @@ The installer-only `--installer-stop` flag marks a quit as maintenance, preservi
 restoration for the successor. It grants no additional permissions. The client invokes
 `powertamer.exe --request --client-build <identity>` with redirected standard handles.
 The standalone methods are `core.status` with empty parameters, `section.get` from the saved
-settings, and `section.action`, which only says why the action cannot run without a core. It reads one
-request envelope (at most 256 KiB) and returns one response without a length prefix.
-The core takes a shared update lock and bounds standard input and output independently.
-This path never starts a resident instance.
+settings, and `section.action`, which only says why the action cannot run without a core. Two more
+serve only `install.ps1 -FromSource`: `updates.source_install_precheck` and
+`updates.source_install_swap` (see [core-pipe-mock.md](core-pipe-mock.md)). It reads one request
+envelope (at most 256 KiB) and returns one response without a length prefix. It reads the request
+first, then takes the update lock: shared, or exclusive for the swap. Standard input and output are
+bounded independently. Only the swap leads to a core start, through the supervisor.
 
 Agents can use the CLI for setup and inspection. To validate a graphical interaction,
 exercise the actual control and observe the result in the product.

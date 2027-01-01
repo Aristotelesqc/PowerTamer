@@ -135,6 +135,20 @@ mod tests {
         let refused = ask(&core, "section.action", &params, timeout).unwrap_err();
         assert_eq!(refused.0, 10);
         assert_eq!(refused.1["reason"], "requires_core");
+        // The build folder is not an install, so the pre-check stops at its first question. To get
+        // there, it has passed the real probe of the data folders (ADR 0047 §5).
+        let params = json!({
+            "package_path": "C:\\no-such-package",
+            "expected_commit": "1".repeat(40),
+            "expected_source_digest": "2".repeat(64),
+            "expected_package_digest": "3".repeat(64),
+            "expected_installed_version": "0.1.0",
+            "expected_installed_commit": "4".repeat(40),
+        });
+        let precheck = "updates.source_install_precheck";
+        let refused = ask(&core, precheck, &params, timeout).unwrap_err();
+        assert_eq!(refused.0, 5);
+        assert_eq!(refused.1["reason"], "not_installed");
         let input=json!({"envelope":"request","method":"test.unsupported","id":"a","correlation_id":"a","params":{}}).to_string();
         let (code, bytes) = launch::exchange(&core, input.as_bytes(), timeout).unwrap();
         assert_eq!(code, 13);
