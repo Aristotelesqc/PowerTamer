@@ -207,20 +207,20 @@ source install runs, otherwise
 where `version` and `package_digest` are `null` when an early refusal happened before package
 verification and `reason` is an optional structured snake_case token).
 
-A core that gives the install back once it asked for the stop says why. Each write is best effort.
+A core that gives the install back once it has asked for the stop says why. Each write is best effort.
 
 | `reason` | What happened | The core | `last_source_install` |
 |---|---|---|---|
 | `restoration_not_clean` | The stop was not clean. `quit_outcome` holds `{ restoration, unresolved_records, workers_in_flight, ui_exited }`, as in a quit reply. It is `null` with every other reason. | keeps running | written before the answer |
-| `user_quit` | Another quit request joined, from a person or a client. It wins over every other reason. | ends, unless that quit asked for a clean stop and did not get one | written before the answer |
+| `user_quit` | Another quit request joined, from a person or a client. It wins over every other reason, except those of the last row. | ends, unless that quit asked for a clean stop and did not get one | written before the answer |
 | `drain_refused` | The core could not begin this stop, for example because another quit was already running. | may be ending | written, unless the core ends first |
 | `hard_gate_blocked` | A hard gate came back after the first check. `blocked_by` names it. | keeps running | written |
 | `update_lock_lost`, `session_end`, `supervisor_unresolved`, `journal_unreconciled` | The core cannot tell who owns the install. Its log names the cause under `update_lock_lost`. | ends | left as it was |
 
 Any other refusal at that point, such as `checksum_mismatch` or `phase2_refused`, leaves the core
-running and is written. `user_quit` and `drain_refused` can mean
-that someone quit PowerTamer, so a caller does not start it again by itself. A caller that loses the core without an answer reads the record, and treats
-one that did not change as unknown.
+running and is written. `user_quit` and `drain_refused` can mean that someone quit PowerTamer, so a
+caller does not start it again by itself. A caller that loses the core without an answer reads the
+record, and treats one that did not change as unknown.
 
 Failed source first-starts are tracked by package digest, never by version, leaving signed channel
 high-water marks and `failed_auto_version` untouched.

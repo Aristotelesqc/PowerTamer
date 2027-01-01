@@ -122,7 +122,8 @@ pub(crate) enum RefusalRecord {
 /// Why the window thread gives an install back (ADR 0038 §3, ADR 0044 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RefusalCause {
-    /// Another quit request joined, so the install is abandoned. It wins over any other cause.
+    /// Another quit request joined, so the install is abandoned. It wins over any other cause
+    /// except `OwnerUnknown`, where the update ends the core and not the request.
     UserQuit,
     /// The stop was not clean, so the core keeps running.
     NotClean,

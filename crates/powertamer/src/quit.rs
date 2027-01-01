@@ -1135,7 +1135,8 @@ mod tests {
         assert!(done.exiting && done.outcome.permits(ticket.requirement));
     }
 
-    /// ADR 0044 §4: only a stop that was not clean, with no quit joined, may be forced later.
+    /// ADR 0044 §4: a stop that gave way to another quit never reads as `restoration_not_clean`,
+    /// which allows the forced steps.
     #[test]
     fn a_joined_quit_is_the_cause_of_a_refused_install_whether_the_core_stays_or_not() {
         use crate::updater::handoff::RefusalCause;
