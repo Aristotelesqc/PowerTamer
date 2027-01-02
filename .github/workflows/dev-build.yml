@@ -10,6 +10,11 @@ on:
     paths:
       - .github/workflows/dev-build.yml
       - scripts/test-installer*
+      - scripts/test-source-*
+      - scripts/source-install/**
+      - locales/*/install.ftl
+      - install.ps1
+      - install-from-source.cmd
       - apps/ui/package.json
       - apps/ui/src-tauri/installer-*.nsh
       - apps/ui/src-tauri/tauri.conf.json
@@ -127,6 +132,18 @@ jobs:
           ./scripts/test-installer.ps1 `
             -Installer "target/dev-package/$env:PACKAGE_INSTALLER_NAME" `
             -Built "$env:CARGO_TARGET_DIR/release"
+      # Exercise the actual installed programs in this ephemeral Windows VM. A PR head is
+      # not merged, so only the isolated builder test can seal it (ADR 0044 section 1).
+      - name: Build the source candidate for the installer test
+        env:
+          PT_BUILD_TEST_CACHE: C:\t\candidate-cache
+          PT_BUILD_TEST_PACKAGE: C:\t\candidate
+        run: cargo test --locked -p pt-build compile::tests::end_to_end -- --ignored --exact --nocapture
+      - name: Exercise source installation as a standard user
+        run: |
+          ./scripts/test-source-real.ps1 `
+            -Installer "target/dev-package/$env:PACKAGE_INSTALLER_NAME" `
+            -Package C:\t\candidate
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ github.ref == 'refs/heads/dev' }}
         with:
