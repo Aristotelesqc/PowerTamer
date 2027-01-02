@@ -92,7 +92,13 @@ fn current() -> Result<Option<CoreWindow>, RpcError> {
 }
 
 fn from_install(folder: &Path, root: &Path) -> bool {
-    install_env::normalize_for_compare(folder) == install_env::normalize_for_compare(root)
+    let (Ok(folder), Ok(root)) = (
+        install_env::final_path(folder),
+        install_env::final_path(root),
+    ) else {
+        return false;
+    };
+    install_env::normalize_for_compare(&folder) == install_env::normalize_for_compare(&root)
 }
 
 pub(super) fn snapshot(root: &Path) -> Result<Value, RpcError> {
@@ -422,6 +428,7 @@ mod tests {
     #[test]
     fn locates_running_hung_absent_foreign_and_ignores_mock_windows() {
         let install = TempCore::new("pt-ready-install");
+        let install_final = install_env::final_path(&install.dir).unwrap();
         let other = TempCore::new("pt-ready-other");
         let core_class = unique_id("PowerTamerCoreTest");
         let mock_class = unique_id("PowerTamerMockTest");
@@ -429,13 +436,13 @@ mod tests {
         // 1. Absent core.
         let absent = locate(&core_class, || Ok(false)).unwrap();
         assert!(absent.is_none());
-        let snap = snapshot_from(&install.dir, Ok(absent), |_| false, || true).unwrap();
+        let snap = snapshot_from(&install_final, Ok(absent), |_| false, || true).unwrap();
         assert_eq!(snap["core"]["running"], false);
         assert_eq!(snap["core"]["from_install_folder"], false);
         assert!(snap["core"]["folder"].is_null());
         assert!(snap["core"]["pid"].is_null());
         assert_eq!(
-            close(None, &install.dir, 500).unwrap(),
+            close(None, &install_final, 500).unwrap(),
             json!({"closed": false})
         );
 
@@ -449,8 +456,9 @@ mod tests {
         let found = locate(&core_class, || Ok(true)).unwrap().unwrap();
         assert_eq!(found.pid, running_pid);
         assert!(from_install(&found.folder, &install.dir));
+        assert!(from_install(&found.folder, &install_final));
         let snap = snapshot_from(
-            &install.dir,
+            &install_final,
             Ok(locate(&core_class, || Ok(true)).unwrap()),
             |_| false,
             || true,
@@ -460,7 +468,7 @@ mod tests {
         assert_eq!(snap["core"]["from_install_folder"], true);
         assert_eq!(snap["core"]["pid"], running_pid);
         assert_eq!(
-            close(Some(found), &install.dir, 5_000).unwrap(),
+            close(Some(found), &install_final, 5_000).unwrap(),
             json!({"closed": true})
         );
         let mut running_tail = String::new();
@@ -472,7 +480,7 @@ mod tests {
         let hung_pid = hung.id();
         let found = locate(&core_class, || Ok(true)).unwrap().unwrap();
         assert_eq!(found.pid, hung_pid);
-        let err = close(Some(found), &install.dir, 200).unwrap_err();
+        let err = close(Some(found), &install_final, 200).unwrap_err();
         assert_eq!(err.error_code, ErrorCode::Timeout);
         assert_eq!(err.details, Some(json!({"stage": "exiting"})));
         assert!(hung.try_wait().unwrap().is_none());
@@ -485,8 +493,9 @@ mod tests {
         let found = locate(&core_class, || Ok(true)).unwrap().unwrap();
         assert_eq!(found.pid, foreign_pid);
         assert!(!from_install(&found.folder, &install.dir));
+        assert!(!from_install(&found.folder, &install_final));
         let snap = snapshot_from(
-            &install.dir,
+            &install_final,
             Ok(locate(&core_class, || Ok(true)).unwrap()),
             |_| false,
             || true,
@@ -495,7 +504,7 @@ mod tests {
         assert_eq!(snap["core"]["running"], true);
         assert_eq!(snap["core"]["from_install_folder"], false);
         assert_eq!(snap["core"]["pid"], foreign_pid);
-        let err = close(Some(found), &install.dir, 5_000).unwrap_err();
+        let err = close(Some(found), &install_final, 5_000).unwrap_err();
         assert_eq!(err.error_code, ErrorCode::ActionUnavailable);
         assert_eq!(reason_of(&err), Some("core_outside_install_folder"));
         assert!(foreign.try_wait().unwrap().is_none());

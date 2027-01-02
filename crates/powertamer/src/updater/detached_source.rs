@@ -1693,7 +1693,7 @@ mod tests {
         let result = readiness_with(&f.env(), &f.registry(), |root| {
             assert_eq!(
                 install_env::normalize_for_compare(root),
-                install_env::normalize_for_compare(&f.install)
+                install_env::normalize_for_compare(&install_env::final_path(&f.install).unwrap())
             );
             Ok(json!({
                 "core": {
