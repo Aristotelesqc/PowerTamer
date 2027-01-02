@@ -203,9 +203,25 @@ never deletes or modifies the caller's `package_path`. A `package_path` that is 
 lies inside it is refused with the reason `invalid_package_path`, and nothing in it is deleted. The
 most recent outcome is exposed in `observed_context.updates.last_source_install` (`null` until a
 source install runs, otherwise
-`{ outcome, version, commit, source_digest, package_digest, error_code, reason, completed_at_utc }`,
+`{ outcome, version, commit, source_digest, package_digest, error_code, reason, quit_outcome, completed_at_utc }`,
 where `version` and `package_digest` are `null` when an early refusal happened before package
 verification and `reason` is an optional structured snake_case token).
+
+A core that gives the install back once it has asked for the stop says why. Each write is best effort.
+
+| `reason` | What happened | The core | `last_source_install` |
+|---|---|---|---|
+| `restoration_not_clean` | The stop was not clean. `quit_outcome` holds `{ restoration, unresolved_records, workers_in_flight, ui_exited }`, as in a quit reply. It is `null` with every other reason. | keeps running | written before the answer |
+| `user_quit` | Another quit request joined, from a person or a client. It wins over every other reason, except those of the last row. | ends, unless that quit asked for a clean stop and did not get one | written before the answer |
+| `drain_refused` | The core could not begin this stop, for example because another quit was already running. | may be ending | written, unless the core ends first |
+| `hard_gate_blocked` | A hard gate came back after the first check. `blocked_by` names it. | keeps running | written |
+| `update_lock_lost`, `session_end`, `supervisor_unresolved`, `journal_unreconciled` | The core cannot tell who owns the install. Its log names the cause under `update_lock_lost`. | ends | left as it was |
+
+Any other refusal at that point, such as `checksum_mismatch` or `phase2_refused`, leaves the core
+running and is written. `user_quit` and `drain_refused` can mean that someone quit PowerTamer, so a
+caller does not start it again by itself. A caller that loses the core without an answer reads the
+record, and treats one that did not change as unknown.
+
 Failed source first-starts are tracked by package digest, never by version, leaving signed channel
 high-water marks and `failed_auto_version` untouched.
 
@@ -222,7 +238,8 @@ method:
 
 - `updates.source_install_precheck` takes a non-blocking shared `update.lock` lease (same as
   `core.status`, `section.get`, and `section.action`). It accepts the same `SourceInstallParams`
-  object, stops nothing, copies nothing, and writes nothing to `updates\`. It checks installed
+  object, stops nothing and copies nothing. It writes nothing except the lock file, when it is
+  missing, and the probe's short-lived files in `%APPDATA%` and `%LOCALAPPDATA%`. It checks installed
   location (without writing a probe file), running executable version/commit, the fail-closed MSIX
   `LocalCache` self-probe, developer mode, `package_path` outside `updates\source\`, read-only
   package verification and bound commit/source/package digests, and live on-disk schema versions
@@ -232,12 +249,14 @@ method:
   `not_installed`, `install_location_unsupported`, `installed_build_mismatch`,
   `appdata_virtualized`, `virtualization_probe_failed` with path-free `detail`,
   `developer_mode_off`, `invalid_package_path`, `identity_mismatch`,
-  `expected_package_digest_mismatch`, `unsupported_source_install`, `schema_too_new`, or
-  `schema_unreadable`), or `invalid_params` (exit 11).
+  `expected_package_digest_mismatch`, `unsupported_source_install`, `newer_data_on_disk`, or
+  `disk_schemas_unreadable`), or `invalid_params` (exit 11).
 - `updates.source_install_swap` takes `staging.lock`, then `update.lock` exclusively without
   waiting and without ever taking a shared lease first (returning `staging_locked` or
-  `update_in_progress`, exit 5, if either is held). It refuses with `core_still_running` while a
-  core runs in this session, then repeats the fail-closed virtualization check before any
+  `update_in_progress`, exit 5, if either is held; a running installed core holds `update.lock`, so
+  it gives `update_in_progress`). It refuses with `core_still_running` when a core that does not
+  hold that lock runs in this session, for example from a build folder, then repeats the
+  fail-closed virtualization check before any
   install-folder probe, transaction cleanup, recovery, or `updates\state.json` write. It inspects
   `update-tx.json`: cleaning `Staging` (recording `interrupted_before_swap` for `local`
   transactions) and `Committed`, or spawning recovery as at an ordinary start and refusing
@@ -247,8 +266,12 @@ method:
   closed with `tx_unreadable`. It repeats the full pre-check plus `other_session_active` under the
   exclusive lock, copies into `updates\source\<package_digest>\`, writes `update-tx.json` and the
   known-good supervisor copy, and spawns the supervisor with the inherited exclusive `update.lock`
-  handle. Once acknowledged, it returns
-  `{ status: "handed_off", tx_id, package_digest, version, commit }`. On `NotRunning` spawn failure
+  handle. It never starts that supervisor inside the immediate job of its caller, which could end
+  both between two file moves: when that job forbids leaving it, the answer is `job_no_breakaway`.
+  An outer job that forbids it goes unseen here, so a caller checks that before it stops anything.
+  Once acknowledged, it returns
+  `{ status: "handed_off", tx_id, package_digest, version, commit }`. When no supervisor
+  runs (`supervisor_spawn_failed` or `job_no_breakaway`), no program file has moved, and
   it removes the transaction and internal copy without touching the caller's package or signed
   `updates\staged\`. On an unresolved supervisor it drops the parent's `update.lock` handle and
   polls non-blocking exclusive reacquisition under the same bounded budget as ADR 0038 §3 while
@@ -263,7 +286,8 @@ method:
   - if exclusive `update.lock` is reacquired and `update-tx.json` is past `Staging`,
     corrupt/unreadable, or cannot be cleaned, it preserves both and returns `journal_unreconciled`
     for reconciliation at next startup.
-  Refusals recorded before handing off update `updates\state.json`'s `last_source_install` without
+  A build that is not the installed one answers `not_installed` and leaves `updates\state.json`
+  alone. Other refusals recorded before handing off update its `last_source_install` without
   touching `failed_auto_version` or signed high-water marks.
 A configured resident checks at startup in Ask and Automatic. Manual schedules no check. The UI never decides eligibility itself (ADR 0006): it shows
 these actions and their reasons as the core reports them. The `update_channel` and

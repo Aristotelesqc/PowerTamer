@@ -244,16 +244,16 @@ fn run_precheck(
         Err(error) => {
             return Err(Box::new(PrecheckFailure {
                 update_error: error,
-                reason: "schema_unreadable",
+                reason: "disk_schemas_unreadable",
                 detail: None,
                 verified: Some(verified),
             }));
         }
     };
-    if verified.check_schema_compatibility(&disk_schemas).is_err() {
+    if let Err(err) = verified.check_schema_compatibility(&disk_schemas) {
         return Err(Box::new(PrecheckFailure {
-            update_error: UpdateError::ArchiveInvalid,
-            reason: "schema_too_new",
+            update_error: err.update_error(),
+            reason: err.reason_code(),
             detail: None,
             verified: Some(verified),
         }));
@@ -316,25 +316,9 @@ fn persist_refusal_under_lock(
     error: UpdateError,
     reason: &str,
 ) {
-    let completed_at_utc = {
-        let now = SystemClock::new().now_utc_rfc3339();
-        format!("{}Z", &now[..19])
-    };
-    let result = StoredSourceInstallResult {
-        outcome: "refused".to_owned(),
-        version: verified.map(|pkg| pkg.version.clone()),
-        commit: expected.commit.clone(),
-        source_digest: expected.source_digest.clone(),
-        package_digest: verified.map(|pkg| pkg.package_digest.clone()),
-        error_code: Some(error.code().to_owned()),
-        reason: Some(reason.to_owned()),
-        completed_at_utc,
-    };
-    let path = store::state_path(data_dir);
-    if let Ok(mut persisted) = store::load(&path) {
-        persisted.last_source_install = Some(result);
-        let _ = store::save(&path, &persisted);
-    }
+    let package = verified.map(|pkg| (pkg.version.as_str(), pkg.package_digest.as_str()));
+    let result = StoredSourceInstallResult::refused(expected, package, error, Some(reason));
+    store::save_source_result(data_dir, &result);
 }
 
 /// Resolves an unacknowledged detached supervisor using the same bounded `update.lock`
@@ -455,6 +439,10 @@ fn swap_with(
         true,
     ) {
         InstallEligibility::Eligible(dir) => dir,
+        // Not the installed build: the record of the installed one is not its to write.
+        InstallEligibility::Unavailable("not_installed") => {
+            return Err(unavailable("not_installed", None));
+        }
         InstallEligibility::Unavailable(reason) => {
             return refuse(UpdateError::InProgress, reason, None, None);
         }
@@ -589,16 +577,11 @@ fn swap_with(
     let disk_after_copy = match DiskSchemas::read(env.data_dir) {
         Ok(disk) => disk,
         Err(error) => {
-            return refuse(error, "schema_unreadable", None, Some(&copied));
+            return refuse(error, "disk_schemas_unreadable", None, Some(&copied));
         }
     };
-    if copied.check_schema_compatibility(&disk_after_copy).is_err() {
-        return refuse(
-            UpdateError::ArchiveInvalid,
-            "schema_too_new",
-            None,
-            Some(&copied),
-        );
+    if let Err(err) = copied.check_schema_compatibility(&disk_after_copy) {
+        return refuse(err.update_error(), err.reason_code(), None, Some(&copied));
     }
 
     // 6. Prepare update-tx.json and copy known-good supervisor under exclusive lock.
@@ -653,15 +636,14 @@ fn swap_with(
                 "commit": commit,
             }))
         }
-        Err(SpawnFailure::NotRunning(_)) => {
+        Err(failure @ (SpawnFailure::NotRunning(_) | SpawnFailure::JobNoBreakaway)) => {
             install::abort_before_swap(prepared);
             stage_guard.cleanup_now();
-            refuse(
-                UpdateError::FileError,
-                "supervisor_spawn_failed",
-                None,
-                Some(&copied),
-            )
+            let reason = match failure {
+                SpawnFailure::JobNoBreakaway => "job_no_breakaway",
+                _ => "supervisor_spawn_failed",
+            };
+            refuse(UpdateError::FileError, reason, None, Some(&copied))
         }
         Err(SpawnFailure::Unresolved(supervisor)) => Err(resolve_unacked_detached_supervisor(
             prepared,
@@ -716,7 +698,7 @@ pub(crate) fn handle_swap(
             install::spawn_recovery(record, exclusive_lock)
                 .map_err(|_| "interrupted_swap_recovery_failed")
         },
-        install::spawn_supervisor,
+        install::spawn_supervisor_outside_job,
         || lock.acquire_exclusive(),
         handoff::SHARED_REACQUIRE_BUDGET,
         handoff::session_ending,
@@ -973,14 +955,14 @@ mod tests {
     }
 
     #[test]
-    fn precheck_refuses_schema_too_new_and_unsupported_source_install() {
+    fn precheck_refuses_newer_data_and_unsupported_source_install() {
         let f = Fixture::new("precheck-schema");
         f.write_schema_file("config", "general.json", 2);
         let err = precheck_with(&f.params(), &f.env(), &f.registry(), || {
             VirtualizationStatus::NotVirtualized
         })
         .unwrap_err();
-        assert_eq!(reason_of(&err), "schema_too_new");
+        assert_eq!(reason_of(&err), "newer_data_on_disk");
 
         let f2 = Fixture::new("precheck-unsupported");
         let manifest_path = f2.ext_pkg.join("manifest.json");
@@ -1013,7 +995,7 @@ mod tests {
             VirtualizationStatus::NotVirtualized
         })
         .unwrap_err();
-        assert_eq!(reason_of(&err), "schema_unreadable");
+        assert_eq!(reason_of(&err), "disk_schemas_unreadable");
         drop(held);
 
         let err2 = precheck_with(&f.params(), &f.env(), &FixedRegistry(None), || {
@@ -1143,6 +1125,69 @@ mod tests {
             assert_eq!(fs::read(&sentinel_file).unwrap(), b"keep-sentinel");
             assert_eq!(fs::read(tx::tx_path(&f.data)).unwrap(), tx_before);
         }
+    }
+
+    /// A build that is not the installed one answers, but never writes the installed one's record.
+    #[test]
+    fn swap_from_outside_the_install_leaves_its_record_alone() {
+        let f = Fixture::new("swap-not-installed");
+        let swap = || {
+            swap_with(
+                &f.params(),
+                acquire_swap_locks(&f.data).unwrap(),
+                &f.env(),
+                &FixedRegistry(None),
+                || Ok(false),
+                |_| false,
+                || VirtualizationStatus::NotVirtualized,
+                |_, _, _| panic!("must not recover"),
+                |_, _, _| panic!("must not spawn"),
+                || panic!("must not reacquire"),
+                Duration::from_millis(50),
+                || false,
+                "tx-outside",
+            )
+            .unwrap_err()
+        };
+        assert_eq!(reason_of(&swap()), "not_installed");
+        assert!(!store::state_path(&f.data).exists());
+
+        store::save(
+            &store::state_path(&f.data),
+            &store::PersistedState::default(),
+        )
+        .unwrap();
+        let before = fs::read(store::state_path(&f.data)).unwrap();
+        assert_eq!(reason_of(&swap()), "not_installed");
+        assert_eq!(fs::read(store::state_path(&f.data)).unwrap(), before);
+    }
+
+    /// The swap uses the same word as the resident core when the data is newer than the package.
+    #[test]
+    fn swap_refuses_newer_data_and_records_it() {
+        let f = Fixture::new("swap-newer-data");
+        f.write_schema_file("config", "general.json", 2);
+        let err = swap_with(
+            &f.params(),
+            acquire_swap_locks(&f.data).unwrap(),
+            &f.env(),
+            &f.registry(),
+            || Ok(false),
+            |_| false,
+            || VirtualizationStatus::NotVirtualized,
+            |_, _, _| panic!("must not recover"),
+            |_, _, _| panic!("must not spawn"),
+            || panic!("must not reacquire"),
+            Duration::from_millis(50),
+            || false,
+            "tx-newer",
+        )
+        .unwrap_err();
+        assert_eq!(reason_of(&err), "newer_data_on_disk");
+        let state = store::load(&store::state_path(&f.data)).unwrap();
+        let last = state.last_source_install.unwrap();
+        assert_eq!(last.reason.as_deref(), Some("newer_data_on_disk"));
+        assert!(!tx::source_stage_dir(&f.data, &f.pkg_digest).exists());
     }
 
     fn write_local_tx(
@@ -1341,6 +1386,18 @@ mod tests {
 
     #[test]
     fn swap_cleans_internal_copy_on_not_running_without_touching_external_or_signed_staged() {
+        for (failure, reason) in [
+            (
+                SpawnFailure::NotRunning(io::Error::other("no spawn")),
+                "supervisor_spawn_failed",
+            ),
+            (SpawnFailure::JobNoBreakaway, "job_no_breakaway"),
+        ] {
+            check_swap_without_supervisor(failure, reason);
+        }
+    }
+
+    fn check_swap_without_supervisor(failure: SpawnFailure, reason: &str) {
         let f = Fixture::new("swap-not-running");
         let signed_stage = stage::staged_build_dir(&f.data, "0.2.0-dev.9");
         fs::create_dir_all(&signed_stage).unwrap();
@@ -1356,18 +1413,19 @@ mod tests {
             |_| false,
             || VirtualizationStatus::NotVirtualized,
             |_, _, _| panic!("must not recover"),
-            |_, _, _| Err(SpawnFailure::NotRunning(io::Error::other("no spawn"))),
+            |_, _, _| Err(failure),
             || panic!("must not reacquire"),
             Duration::from_millis(50),
             || false,
             "tx-nospawn",
         )
         .unwrap_err();
-        assert_eq!(reason_of(&err), "supervisor_spawn_failed");
+        assert_eq!(reason_of(&err), reason);
         assert!(!tx::tx_path(&f.data).exists());
         assert!(!tx::source_stage_dir(&f.data, &f.pkg_digest).exists());
         assert!(f.ext_pkg.exists());
         assert_eq!(fs::read(signed_stage.join("keep")).unwrap(), b"signed");
+        assert_eq!(fs::read(&f.exe).unwrap(), b"old-core");
         let state = store::load(&store::state_path(&f.data)).unwrap();
         assert_eq!(
             state
@@ -1376,7 +1434,7 @@ mod tests {
                 .unwrap()
                 .reason
                 .as_deref(),
-            Some("supervisor_spawn_failed")
+            Some(reason)
         );
     }
 

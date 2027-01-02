@@ -2,7 +2,7 @@
 //! registry, HTTP and admission work stays off the request loop.
 use super::{
     check::{self, CheckInputs, TRUSTED_KEYS, VerifiedManifest},
-    handoff::Resident,
+    handoff::{RefusalRecord, Resident, SourceInstallError},
     install::{InstallPolicy, InstallRefusal, PrepareInputs},
     install_env::{self, HkcuUninstallRegistry, InstallEligibility, UninstallRegistry},
     lock::UpdateLock,
@@ -183,6 +183,7 @@ fn source_result_json(result: Option<&StoredSourceInstallResult>) -> Value {
             "package_digest": r.package_digest,
             "error_code": r.error_code,
             "reason": r.reason,
+            "quit_outcome": r.quit_outcome,
             "completed_at_utc": r.completed_at_utc,
         }),
         None => Value::Null,
@@ -196,30 +197,35 @@ fn persist_source_refusal(
     error: UpdateError,
     reason: Option<&str>,
 ) -> StoredSourceInstallResult {
-    let completed_at_utc = {
-        let now = SystemClock::new().now_utc_rfc3339();
-        format!("{}Z", &now[..19])
-    };
-    let result = StoredSourceInstallResult {
-        outcome: "refused".to_owned(),
-        version: verified.map(|pkg| pkg.version.clone()),
-        commit: expected.commit.clone(),
-        source_digest: expected.source_digest.clone(),
-        package_digest: verified.map(|pkg| pkg.package_digest.clone()),
-        error_code: Some(error.code().to_owned()),
-        reason: reason.map(str::to_owned),
-        completed_at_utc,
-    };
+    let package = verified.map(|pkg| (pkg.version.as_str(), pkg.package_digest.as_str()));
+    let result = StoredSourceInstallResult::refused(expected, package, error, reason);
     let lock = UpdateLock::open(data);
     if let Ok(_lease) = lock.begin_mutation(data) {
-        let path = store::state_path(data);
-        if let Ok(mut persisted) = store::load(&path) {
-            persisted.last_source_install = Some(result.clone());
-            let _ = store::save(&path, &persisted);
-        }
+        store::save_source_result(data, &result);
     }
     result
 }
+
+/// Gives the result to show after a refusal, and writes it unless the window thread already
+/// settled the record.
+fn settle_source_refusal(
+    data: &Path,
+    expected: &ExpectedSourceIdentity,
+    error: &SourceInstallError,
+) -> Option<StoredSourceInstallResult> {
+    match &error.record {
+        RefusalRecord::ByWorker => Some(persist_source_refusal(
+            data,
+            expected,
+            error.verified.as_ref(),
+            error.refusal.error,
+            error.reason,
+        )),
+        RefusalRecord::Written(result) => Some((**result).clone()),
+        RefusalRecord::Untouched => None,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Request {
     Startup,
@@ -866,16 +872,10 @@ impl Service {
                         }
                         logger.warn("source_install_refused", &fields);
                     }
-                    let last = persist_source_refusal(
-                        &ready.data,
-                        &expected,
-                        err.verified.as_ref(),
-                        err.refusal.error,
-                        err.reason,
-                    );
+                    let last = settle_source_refusal(&ready.data, &expected, &err);
                     Completion::Source {
                         refusal: Some(Box::new(err.refusal)),
-                        last_source_install: Some(Box::new(last)),
+                        last_source_install: last.map(Box::new),
                         exiting: false,
                     }
                 }
@@ -1460,6 +1460,7 @@ mod tests {
             package_digest: Some("b".repeat(64)),
             error_code: Some("update_mock_running".into()),
             reason: Some("mock_running".into()),
+            quit_outcome: None,
             completed_at_utc: "2026-12-26T22:00:00Z".into(),
         };
         service.complete(Completion::Source {
@@ -1489,6 +1490,7 @@ mod tests {
             package_digest: Some("b".repeat(64)),
             error_code: None,
             reason: None,
+            quit_outcome: None,
             completed_at_utc: "2026-12-26T22:00:00Z".into(),
         };
         let mut initial = store::PersistedState::default();
@@ -1513,7 +1515,38 @@ mod tests {
             Some("unsupported_source_install")
         );
         let reloaded = store::load(&store::state_path(&data)).unwrap();
+        assert_eq!(reloaded.last_source_install, Some(persisted.clone()));
+
+        // The worker writes only when the window thread left the record to it.
+        let refusal = |reason, record| SourceInstallError {
+            refusal: InstallRefusal {
+                error: UpdateError::InProgress,
+                blocked_by: Vec::new(),
+                quit_outcome: None,
+            },
+            reason: Some(reason),
+            detail: None,
+            verified: None,
+            record,
+        };
+        let written = StoredSourceInstallResult::refused(
+            &expected,
+            None,
+            UpdateError::InProgress,
+            Some("user_quit"),
+        );
+        let record = RefusalRecord::Written(Box::new(written.clone()));
+        let shown = settle_source_refusal(&data, &expected, &refusal("user_quit", record));
+        assert_eq!(shown, Some(written));
+        let lost = refusal("supervisor_unresolved", RefusalRecord::Untouched);
+        assert_eq!(settle_source_refusal(&data, &expected, &lost), None);
+        let reloaded = store::load(&store::state_path(&data)).unwrap();
         assert_eq!(reloaded.last_source_install, Some(persisted));
+        let gate = refusal("hard_gate_blocked", RefusalRecord::ByWorker);
+        let shown = settle_source_refusal(&data, &expected, &gate);
+        let reloaded = store::load(&store::state_path(&data)).unwrap();
+        assert_eq!(reloaded.last_source_install, shown);
+        assert_eq!(shown.unwrap().reason.as_deref(), Some("hard_gate_blocked"));
         let _ = fs::remove_dir_all(data);
     }
 }

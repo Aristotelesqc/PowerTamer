@@ -34,7 +34,7 @@ use super::{
     source_package::{self, ExpectedSourceIdentity, VerifiedSourcePackage},
     stage::{self, VerifyStagedInputs},
     startup,
-    store::updates_dir,
+    store::{self, StoredQuitOutcome, StoredSourceInstallResult, updates_dir},
     tx,
     virtualization::{self, VirtualizationStatus},
 };
@@ -104,6 +104,52 @@ pub(crate) enum HandoffResult {
     CommittedAndExiting,
     Refused(InstallRefusal),
     RefusedWithReason(InstallRefusal, &'static str),
+    /// The window thread already decided what `last_source_install` holds.
+    RefusedAndSettled(InstallRefusal, &'static str, RefusalRecord),
+}
+
+/// Who writes `last_source_install` after a refused source install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RefusalRecord {
+    /// The updater worker, once it has the answer.
+    ByWorker,
+    /// The window thread wrote this while it still held `staging.lock`.
+    Written(Box<StoredSourceInstallResult>),
+    /// Nobody: another process may own the install and the record.
+    Untouched,
+}
+
+/// Why the window thread gives an install back (ADR 0038 §3, ADR 0044 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefusalCause {
+    /// Another quit request joined, so the install is abandoned. It wins over any other cause
+    /// except `OwnerUnknown`, where the update ends the core and not the request.
+    UserQuit,
+    /// The stop was not clean, so the core keeps running.
+    NotClean,
+    /// A hard gate came back before the stop began.
+    Gate,
+    /// Phase 2 refused, and the core keeps running.
+    Phase2(Option<&'static str>),
+    /// The core exits without knowing who owns the install.
+    OwnerUnknown(&'static str),
+}
+
+impl RefusalCause {
+    /// The cause to report when a quit request may have joined the attempt meanwhile.
+    pub(crate) fn unless_user_quit(self, joined: bool) -> Self {
+        if joined { Self::UserQuit } else { self }
+    }
+
+    /// The cause once the quit routine ended, or `None` when Phase 2 may start. A joined
+    /// `require_clean` quit abandons the install too, even when the core then stays.
+    pub(crate) fn after_stop(exit: bool, user_quit_joined: bool) -> Option<Self> {
+        match (exit, user_quit_joined) {
+            (_, true) => Some(Self::UserQuit),
+            (false, false) => Some(Self::NotClean),
+            (true, false) => None,
+        }
+    }
 }
 
 impl HandoffResult {
@@ -229,6 +275,8 @@ pub(crate) struct OwnedSourcePrepareInputs {
     pub(crate) internal_stage_dir: PathBuf,
     pub(crate) expected: ExpectedSourceIdentity,
     pub(crate) expected_package_digest: String,
+    /// The version of the verified package, for the record of a refusal.
+    pub(crate) package_version: String,
     pub(crate) stage_guard: SourceStageGuard,
 }
 
@@ -276,6 +324,46 @@ impl OwnedInstallTarget {
             Self::Signed(inputs) => &inputs.install_dir,
             Self::Source(inputs) => &inputs.install_dir,
         }
+    }
+
+    /// The answer to give back with an install that the window thread refuses.
+    ///
+    /// For a source install whose stop failed or gave way to another quit, this also writes
+    /// `last_source_install`. The caller still holds `staging.lock`, as `_staging` shows, and the
+    /// shared `update.lock`. The worker could not do it: after a quit, this process may end first.
+    pub(crate) fn refusal(
+        &self,
+        _staging: &StagingLease,
+        refusal: InstallRefusal,
+        cause: RefusalCause,
+    ) -> HandoffResult {
+        let (reason, quit_outcome) = match cause {
+            RefusalCause::UserQuit => ("user_quit", None),
+            RefusalCause::NotClean => ("restoration_not_clean", refusal.quit_outcome),
+            RefusalCause::Gate => {
+                return HandoffResult::RefusedWithReason(refusal, "hard_gate_blocked");
+            }
+            RefusalCause::Phase2(reason) => return HandoffResult::refused(refusal, reason),
+            RefusalCause::OwnerUnknown(reason) => {
+                return HandoffResult::RefusedAndSettled(refusal, reason, RefusalRecord::Untouched);
+            }
+        };
+        let Self::Source(inputs) = self else {
+            return HandoffResult::RefusedWithReason(refusal, reason);
+        };
+        let package = (
+            inputs.package_version.as_str(),
+            inputs.expected_package_digest.as_str(),
+        );
+        let mut result = StoredSourceInstallResult::refused(
+            &inputs.expected,
+            Some(package),
+            refusal.error,
+            Some(reason),
+        );
+        result.quit_outcome = quit_outcome.and_then(StoredQuitOutcome::from_outcome);
+        store::save_source_result(&inputs.data_dir, &result);
+        HandoffResult::RefusedAndSettled(refusal, reason, RefusalRecord::Written(Box::new(result)))
     }
 
     pub(crate) fn cleanup_source_stage_if_local(&self) {
@@ -421,11 +509,12 @@ fn phase2_handoff_with(
                     blocked_by: blocked_by(next),
                     quit_outcome: None,
                 };
+                let reason = peer_active.then_some("other_session_active");
                 target.cleanup_source_stage_if_local();
                 return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
                     Ok(shared) => {
                         *slot = Some(shared);
-                        Phase2Outcome::AbortedKeepRunning(refusal, None)
+                        Phase2Outcome::AbortedKeepRunning(refusal, reason)
                     }
                     Err(lost) => Phase2Outcome::ExitWithoutSupervisor(refusal, lost),
                 };
@@ -473,7 +562,7 @@ fn phase2_handoff_with(
         };
         match failure {
             // No supervisor runs: the transaction is this core's to remove.
-            SpawnFailure::NotRunning(_) => {
+            SpawnFailure::NotRunning(_) | SpawnFailure::JobNoBreakaway => {
                 install::abort_before_swap(prepared);
                 target.cleanup_source_stage_if_local();
             }
@@ -572,6 +661,7 @@ pub(crate) struct SourceInstallError {
     pub(crate) reason: Option<&'static str>,
     pub(crate) detail: Option<String>,
     pub(crate) verified: Option<VerifiedSourcePackage>,
+    pub(crate) record: RefusalRecord,
 }
 
 /// Do not extend monitor or journal lease lifetimes through a background task.
@@ -749,9 +839,11 @@ impl Resident {
         handoff_ctx.trigger.request_updater_quit(pending)?;
         match reply_rx.blocking_recv() {
             Ok(HandoffResult::CommittedAndExiting) => Ok(()),
-            Ok(HandoffResult::Refused(refusal) | HandoffResult::RefusedWithReason(refusal, _)) => {
-                Err(refusal)
-            }
+            Ok(
+                HandoffResult::Refused(refusal)
+                | HandoffResult::RefusedWithReason(refusal, _)
+                | HandoffResult::RefusedAndSettled(refusal, _, _),
+            ) => Err(refusal),
             Err(_) => Err(InstallRefusal {
                 error: UpdateError::InProgress,
                 blocked_by: blocked_by(gates),
@@ -831,6 +923,7 @@ impl Resident {
                 reason,
                 detail,
                 verified,
+                record: RefusalRecord::ByWorker,
             }))
         };
         let Some(handoff_ctx) = &self.handoff else {
@@ -885,6 +978,7 @@ impl Resident {
                 reason: Some("hard_gate_blocked"),
                 detail: None,
                 verified: None,
+                record: RefusalRecord::ByWorker,
             }));
         }
         if other_session_check(install_dir) {
@@ -1097,6 +1191,7 @@ impl Resident {
                 internal_stage_dir,
                 expected: expected.clone(),
                 expected_package_digest,
+                package_version: copied.version.clone(),
                 stage_guard,
             }),
             staging_lease,
@@ -1112,32 +1207,37 @@ impl Resident {
                 reason: Some("drain_refused"),
                 detail: None,
                 verified: Some(copied),
+                record: RefusalRecord::ByWorker,
             }));
         }
-        match reply_rx.blocking_recv() {
-            Ok(HandoffResult::CommittedAndExiting) => Ok(copied),
-            Ok(HandoffResult::Refused(refusal)) => Err(Box::new(SourceInstallError {
-                refusal,
-                reason: Some("phase2_refused"),
-                detail: None,
-                verified: Some(copied),
-            })),
-            Ok(HandoffResult::RefusedWithReason(refusal, reason)) => {
-                Err(Box::new(SourceInstallError {
-                    refusal,
-                    reason: Some(reason),
-                    detail: None,
-                    verified: Some(copied),
-                }))
+        let (refusal, reason, record) = match reply_rx.blocking_recv() {
+            Ok(HandoffResult::CommittedAndExiting) => return Ok(copied),
+            Ok(HandoffResult::Refused(refusal)) => {
+                (refusal, "phase2_refused", RefusalRecord::ByWorker)
             }
-            Err(_) => refused(
-                UpdateError::InProgress,
-                blocked_by(gates),
-                Some("drain_refused"),
-                None,
-                Some(copied),
-            ),
-        }
+            Ok(HandoffResult::RefusedWithReason(refusal, reason)) => {
+                (refusal, reason, RefusalRecord::ByWorker)
+            }
+            Ok(HandoffResult::RefusedAndSettled(refusal, reason, record)) => {
+                (refusal, reason, record)
+            }
+            Err(_) => {
+                return refused(
+                    UpdateError::InProgress,
+                    blocked_by(gates),
+                    Some("drain_refused"),
+                    None,
+                    Some(copied),
+                );
+            }
+        };
+        Err(Box::new(SourceInstallError {
+            refusal,
+            reason: Some(reason),
+            detail: None,
+            verified: Some(copied),
+            record,
+        }))
     }
 
     /// A snapshot for reporting, never permission to restart. Automatic admission
@@ -1489,7 +1589,25 @@ mod tests {
             |_, v, _| Ok(fake_verified(v)),
             |_, _, _| panic!("must not spawn supervisor when update.lock is contended"),
         );
-        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_, _)));
+        assert!(matches!(
+            outcome,
+            Phase2Outcome::AbortedKeepRunning(_, None)
+        ));
+        // A core of another session keeps its own name, as in Phase 1.
+        let outcome = phase2_handoff(
+            &slot,
+            &lock,
+            &inputs,
+            false,
+            |_| true,
+            |_, v, _| Ok(fake_verified(v)),
+            |_, _, _| panic!("must not spawn supervisor when update.lock is contended"),
+        );
+        assert!(matches!(
+            outcome,
+            Phase2Outcome::AbortedKeepRunning(ref r, Some("other_session_active"))
+                if r.error == UpdateError::OtherSessionActive
+        ));
         // Core re-acquired shared update.lock into the slot.
         assert!(slot.lock().unwrap().is_some());
         assert!(!tx::tx_path(&data).exists());
@@ -2011,6 +2129,121 @@ mod tests {
         let _ = fs::remove_dir_all(data);
     }
 
+    /// ADR 0044 §4: the caller of a source install can tell a stop that was not clean from a
+    /// person who quit, and the record says the same as the answer.
+    #[cfg(windows)]
+    #[test]
+    fn a_refused_stop_keeps_its_cause_and_settles_its_record() {
+        use crate::quit::{Outcome, Restoration};
+
+        let data = temp_dir("refusal-cause");
+        let lock = UpdateLock::open(&data);
+        let shared = lock.acquire_shared().unwrap();
+        let staging = lock.acquire_staging_only(&data).unwrap();
+        let digest = "b".repeat(64);
+        let stage_dir = tx::source_stage_dir(&data, &digest);
+        let source = OwnedInstallTarget::Source(OwnedSourcePrepareInputs {
+            gates: GateInputs::CLEAR,
+            current_exe: data.join("powertamer.exe"),
+            install_dir: data.clone(),
+            data_dir: data.clone(),
+            from_channel: "dev".into(),
+            from_version: "0.1.0-dev.1".into(),
+            from_label: "v0.1.0-dev.1".into(),
+            tx_id: "cause".into(),
+            internal_stage_dir: stage_dir.clone(),
+            expected: ExpectedSourceIdentity {
+                commit: "0123456789abcdef0123456789abcdef01234567".into(),
+                source_digest: "a".repeat(64),
+            },
+            expected_package_digest: digest.clone(),
+            package_version: "0.1.0-local".into(),
+            stage_guard: SourceStageGuard::new(stage_dir),
+        });
+        let refusal = InstallRefusal {
+            error: UpdateError::InProgress,
+            blocked_by: vec![crate::updater::machine::Gate::Lease],
+            quit_outcome: Some(Outcome {
+                restoration: Restoration::Incomplete,
+                unresolved_records: 1,
+                workers_in_flight: 0,
+                ui_exited: true,
+            }),
+        };
+        let record = || {
+            store::load(&store::state_path(&data))
+                .unwrap()
+                .last_source_install
+        };
+
+        // The worker, or nobody, writes for these: `state.json` does not even appear.
+        let untouched = |cause: RefusalCause, expected: HandoffResult| {
+            assert_eq!(source.refusal(&staging, refusal.clone(), cause), expected);
+            assert!(!store::state_path(&data).exists());
+        };
+        untouched(
+            RefusalCause::Gate,
+            HandoffResult::RefusedWithReason(refusal.clone(), "hard_gate_blocked"),
+        );
+        untouched(
+            RefusalCause::Phase2(None),
+            HandoffResult::Refused(refusal.clone()),
+        );
+        untouched(
+            RefusalCause::Phase2(Some("checksum_mismatch")),
+            HandoffResult::RefusedWithReason(refusal.clone(), "checksum_mismatch"),
+        );
+        for reason in [
+            "update_lock_lost",
+            "session_end",
+            "supervisor_unresolved",
+            "journal_unreconciled",
+        ] {
+            untouched(
+                RefusalCause::OwnerUnknown(reason),
+                HandoffResult::RefusedAndSettled(refusal.clone(), reason, RefusalRecord::Untouched),
+            );
+        }
+
+        for (cause, reason) in [
+            (RefusalCause::NotClean, "restoration_not_clean"),
+            (RefusalCause::UserQuit, "user_quit"),
+            // A quit that joined wins over the gate that came back.
+            (RefusalCause::Gate.unless_user_quit(true), "user_quit"),
+        ] {
+            let answer = source.refusal(&staging, refusal.clone(), cause);
+            let HandoffResult::RefusedAndSettled(_, told, RefusalRecord::Written(written)) = answer
+            else {
+                panic!("{reason}: the window thread must settle the record");
+            };
+            assert_eq!(told, reason);
+            assert_eq!(record().as_ref(), Some(&*written));
+            assert_eq!(written.outcome, "refused");
+            assert_eq!(written.reason.as_deref(), Some(reason));
+            assert_eq!(written.version.as_deref(), Some("0.1.0-local"));
+            assert_eq!(written.package_digest.as_deref(), Some(digest.as_str()));
+            let restoration = written.quit_outcome.map(|quit| quit.restoration);
+            let expected = (reason == "restoration_not_clean").then(|| "incomplete".to_owned());
+            assert_eq!(restoration, expected);
+        }
+        assert_eq!(
+            RefusalCause::Gate.unless_user_quit(false),
+            RefusalCause::Gate
+        );
+
+        // A signed install has no such record, so nothing about the last one changes.
+        let before = record();
+        let exe = data.join("powertamer.exe");
+        let signed = OwnedInstallTarget::Signed(owned_inputs(&data, &exe, "1.2.3"));
+        assert_eq!(
+            signed.refusal(&staging, refusal.clone(), RefusalCause::NotClean),
+            HandoffResult::RefusedWithReason(refusal, "restoration_not_clean")
+        );
+        assert_eq!(record(), before);
+        drop((staging, shared));
+        let _ = fs::remove_dir_all(data);
+    }
+
     #[cfg(windows)]
     #[test]
     fn install_source_never_deletes_external_folder_and_cleans_internal_copy_on_refusal_or_tamper()
@@ -2320,7 +2553,7 @@ mod tests {
             handoff: Some(HandoffContext {
                 lease_slot: Arc::new(Mutex::new(Some(lock.acquire_shared().unwrap()))),
                 update_draining: Arc::new(AtomicBool::new(false)),
-                trigger: refuse_trigger,
+                trigger: refuse_trigger.clone(),
                 #[cfg(powertamer_mock)]
                 close_mock_launches: no_mocks(),
             }),
@@ -2344,10 +2577,41 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.refusal.error, UpdateError::InProgress);
         assert_eq!(err.reason, Some("phase2_refused"));
+        assert_eq!(err.record, RefusalRecord::ByWorker);
         assert_eq!(err.verified.unwrap().package_digest, pkg_digest);
         assert!(!internal_stage.exists());
         assert!(ext_pkg.is_dir());
         assert!(signed_stage.join("keep-signed").exists());
+
+        // 3b. What the window thread settled reaches the caller unchanged.
+        *refuse_trigger.result.lock().unwrap() = Some(HandoffResult::RefusedAndSettled(
+            InstallRefusal {
+                error: UpdateError::InProgress,
+                blocked_by: Vec::new(),
+                quit_outcome: None,
+            },
+            "supervisor_unresolved",
+            RefusalRecord::Untouched,
+        ));
+        let err = *refusing_resident
+            .install_source_with(
+                &ext_pkg,
+                &expected,
+                &pkg_digest,
+                GateInputs::CLEAR,
+                &exe,
+                &install,
+                &data,
+                "local",
+                "0.1.0-local",
+                "v0.1.0-local",
+                "src-3b",
+                |_| false,
+                || VirtualizationStatus::NotVirtualized,
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, Some("supervisor_unresolved"));
+        assert_eq!(err.record, RefusalRecord::Untouched);
 
         // Drop earlier Phase 1 residents so their shared `update.lock` leases do not block
         // Phase 2's exclusive acquisition.
@@ -2376,6 +2640,7 @@ mod tests {
             internal_stage_dir: internal_stage.clone(),
             expected: expected.clone(),
             expected_package_digest: pkg_digest.clone(),
+            package_version: "0.1.0-local".into(),
             stage_guard: SourceStageGuard::new(internal_stage.clone()),
         });
         let outcome = phase2_handoff_with(
@@ -2414,6 +2679,7 @@ mod tests {
             internal_stage_dir: wrong_stage.clone(),
             expected: expected.clone(),
             expected_package_digest: wrong_pkg_digest,
+            package_version: "0.1.0-local".into(),
             stage_guard: SourceStageGuard::new(wrong_stage.clone()),
         });
         let outcome_mismatch = phase2_handoff_with(
@@ -2450,6 +2716,7 @@ mod tests {
             internal_stage_dir: internal_stage.clone(),
             expected,
             expected_package_digest: pkg_digest,
+            package_version: "0.1.0-local".into(),
             stage_guard: SourceStageGuard::new(internal_stage.clone()),
         });
         let outcome2 = phase2_handoff_with(

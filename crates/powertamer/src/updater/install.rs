@@ -580,6 +580,9 @@ pub(crate) fn abort_before_swap(prepared: PreparedInstall) {
 pub(crate) enum SpawnFailure {
     /// No supervisor was started, or the one started is proven to have exited.
     NotRunning(io::Error),
+    /// No supervisor was started, because the job of this process forbids leaving it. Only
+    /// `spawn_supervisor_outside_job` gives this answer.
+    JobNoBreakaway,
     /// A supervisor was started, did not ACK, and its exit could not be proven: it may still own
     /// the inherited exclusive `update.lock` and may have read the transaction.
     Unresolved(UnresolvedSupervisor),
@@ -714,6 +717,7 @@ fn source_result_for_tx(
         package_digest: Some(tx.package_digest.clone()?),
         error_code: error_code.map(str::to_owned),
         reason: reason.map(str::to_owned),
+        quit_outcome: None,
         completed_at_utc: utc_now_sec(),
     })
 }
@@ -905,6 +909,8 @@ use win32::RealSupervisorOps;
 #[cfg(windows)]
 #[allow(unused_imports, reason = "Invoked by the updater service in #354")]
 pub(crate) use win32::spawn_supervisor;
+#[cfg(windows)]
+pub(crate) use win32::spawn_supervisor_outside_job;
 #[cfg(all(test, windows))]
 pub(crate) use win32::spawn_with_handles;
 #[cfg(windows)]
@@ -934,12 +940,14 @@ mod win32 {
         ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, GetLastError, HANDLE, HANDLE_FLAG_INHERIT,
         SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
+    use windows_sys::Win32::System::JobObjects::IsProcessInJob;
     use windows_sys::Win32::System::Threading::{
         CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
         DETACHED_PROCESS, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-        InitializeProcThreadAttributeList, OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-        PROCESS_INFORMATION, STARTF_FORCEOFFFEEDBACK, STARTUPINFOEXW, STARTUPINFOW,
-        TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+        GetCurrentProcess, InitializeProcThreadAttributeList, OpenProcess,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, STARTF_FORCEOFFFEEDBACK,
+        STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute,
+        WaitForSingleObject,
     };
 
     const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
@@ -1058,6 +1066,36 @@ mod win32 {
         extra_flags: u32,
         extra_env: &[(&str, &OsStr)],
     ) -> io::Result<OwnedHandle> {
+        spawn_child(
+            exe,
+            command_line,
+            cwd,
+            handles,
+            extra_flags,
+            extra_env,
+            CallerJob::LeaveIfAllowed,
+        )
+    }
+
+    /// What to do with the job of this process, which can end every process inside it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum CallerJob {
+        /// Start the child inside the job when the job forbids leaving it. A core that someone
+        /// uses, a recovery and the first start of a build do better there than not at all.
+        LeaveIfAllowed,
+        /// Start nothing then.
+        MustLeave,
+    }
+
+    fn spawn_child(
+        exe: &Path,
+        command_line: &OsStr,
+        cwd: &Path,
+        handles: &mut [HANDLE],
+        extra_flags: u32,
+        extra_env: &[(&str, &OsStr)],
+        job: CallerJob,
+    ) -> io::Result<OwnedHandle> {
         let image = wide_nul(exe.as_os_str())?;
         let directory = wide_nul(cwd.as_os_str())?;
         let command_template: Vec<u16> = command_line.encode_wide().chain([0]).collect();
@@ -1133,7 +1171,11 @@ mod win32 {
                         &startup.StartupInfo,
                         &mut info,
                     ) != 0;
-                if !ok && updated && GetLastError() == ERROR_ACCESS_DENIED {
+                if !ok
+                    && updated
+                    && job == CallerJob::LeaveIfAllowed
+                    && GetLastError() == ERROR_ACCESS_DENIED
+                {
                     let mut retry_command = command_template.clone();
                     ok = CreateProcessW(
                         image.as_ptr(),
@@ -1244,14 +1286,59 @@ mod win32 {
             parent_pid,
             keep_awake_handoff,
             false,
+            CallerJob::LeaveIfAllowed,
         )
+    }
+
+    /// Same, for a request that a script started: no supervisor inside the script's own job, which
+    /// could end it between two file moves. Fails with `JobNoBreakaway` instead, before any
+    /// program file moves. An outer job that forbids leaving it goes unseen here, because Windows
+    /// then starts the child in that one without an error.
+    pub(crate) fn spawn_supervisor_outside_job(
+        prepared: &PreparedInstall,
+        parent_pid: u32,
+        keep_awake_handoff: bool,
+    ) -> Result<(), SpawnFailure> {
+        handoff(
+            &prepared.tx,
+            &prepared.exclusive_lock,
+            parent_pid,
+            keep_awake_handoff,
+            false,
+            CallerJob::MustLeave,
+        )
+    }
+
+    /// Starts a supervisor and says when only the job of this process prevented it.
+    pub(super) fn start_supervisor(
+        exe: &Path,
+        command_line: &OsStr,
+        cwd: &Path,
+        handles: &mut [HANDLE],
+        job: CallerJob,
+    ) -> Result<OwnedHandle, SpawnFailure> {
+        spawn_child(exe, command_line, cwd, handles, 0, &[], job).map_err(|error| {
+            let denied = error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
+            if job == CallerJob::MustLeave && denied && in_a_job() {
+                SpawnFailure::JobNoBreakaway
+            } else {
+                SpawnFailure::NotRunning(error)
+            }
+        })
+    }
+
+    fn in_a_job() -> bool {
+        let mut inside = 0;
+        // SAFETY: The pseudo-handle needs no closing, and a null job means any job.
+        unsafe { IsProcessInJob(GetCurrentProcess(), null_mut(), &mut inside) != 0 && inside != 0 }
     }
 
     pub(crate) fn spawn_recovery(
         tx: &super::Transaction,
         lease: &UpdateLease,
     ) -> Result<(), SpawnFailure> {
-        handoff(tx, lease, std::process::id(), false, true)
+        let job = CallerJob::LeaveIfAllowed;
+        handoff(tx, lease, std::process::id(), false, true, job)
     }
 
     fn handoff(
@@ -1260,6 +1347,7 @@ mod win32 {
         parent_pid: u32,
         keep_awake: bool,
         recover: bool,
+        job: CallerJob,
     ) -> Result<(), SpawnFailure> {
         let lock = lease
             .raw_handle()
@@ -1285,8 +1373,7 @@ mod win32 {
         let cwd = exe.parent().ok_or_else(|| {
             SpawnFailure::NotRunning(io::Error::other("missing supervisor directory"))
         })?;
-        let child = spawn_with_handles(exe, &cmd, cwd, &mut [lock, ack], 0, &[])
-            .map_err(SpawnFailure::NotRunning)?;
+        let child = start_supervisor(exe, &cmd, cwd, &mut [lock, ack], job)?;
         drop(writer);
         wait_ack_or_terminate(child, acked, Duration::from_secs(5))
     }
@@ -2302,6 +2389,94 @@ mod tests {
             // A concurrent ordinary launch arriving right after unlock sees no update-tx.json.
             let _shared = lock.acquire_shared().unwrap();
             assert!(!tx_file.try_exists().unwrap());
+        }
+
+        /// Runs itself three times: the test, a caller inside a job, and the child of this one.
+        #[test]
+        fn a_supervisor_stays_outside_a_job_that_forbids_leaving_it_only_on_request() {
+            use std::io::{BufRead, BufReader};
+            use std::process::{Command, Stdio};
+            use windows_sys::Win32::System::JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JobObjectExtendedLimitInformation, SetInformationJobObject,
+            };
+            const NAME: &str = "updater::install::tests::win32_supervisor_tests::\
+                a_supervisor_stays_outside_a_job_that_forbids_leaving_it_only_on_request";
+            const CALLER: &str = "POWERTAMER_TEST_JOB_CALLER";
+            let exe = std::env::current_exe().unwrap();
+            let here = exe.parent().unwrap();
+
+            if std::env::var_os(CALLER).is_some() {
+                // Wait until the test has put this process in its job.
+                io::stdin().read_line(&mut String::new()).unwrap();
+                // The child matches no test, so it ends at once.
+                let mut command = OsString::from("\"");
+                command.push(&exe);
+                command.push("\" --exact no-such-test");
+                for (name, job) in [
+                    ("must_leave", win32::CallerJob::MustLeave),
+                    ("leave_if_allowed", win32::CallerJob::LeaveIfAllowed),
+                ] {
+                    let (_reader, writer) = io::pipe().unwrap();
+                    let handles = &mut [writer.as_raw_handle()];
+                    let result = match win32::start_supervisor(&exe, &command, here, handles, job) {
+                        Ok(_) => "started".to_owned(),
+                        Err(failure) => format!("{failure:?}"),
+                    };
+                    println!("\nresult={name}:{result}");
+                }
+                return;
+            }
+
+            for (limits, must_leave) in [
+                (JOB_OBJECT_LIMIT_BREAKAWAY_OK, "started"),
+                (0, "JobNoBreakaway"),
+            ] {
+                // SAFETY: Null arguments make a private job, and its owned handle closes it.
+                let job = unsafe {
+                    let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                    assert!(!job.is_null());
+                    OwnedHandle::from_raw_handle(job)
+                };
+                let mut information = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+                information.BasicLimitInformation.LimitFlags =
+                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | limits;
+                let mut caller = Command::new(&exe)
+                    .args(["--exact", NAME, "--nocapture"])
+                    .env(CALLER, "1")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                // SAFETY: The structure and both owned handles outlive these calls.
+                unsafe {
+                    assert!(
+                        SetInformationJobObject(
+                            job.as_raw_handle(),
+                            JobObjectExtendedLimitInformation,
+                            (&raw const information).cast(),
+                            size_of_val(&information) as u32,
+                        ) != 0
+                    );
+                    assert!(
+                        AssignProcessToJobObject(job.as_raw_handle(), caller.as_raw_handle()) != 0
+                    );
+                }
+                writeln!(caller.stdin.as_mut().unwrap()).unwrap();
+                let results: Vec<String> = BufReader::new(caller.stdout.take().unwrap())
+                    .lines()
+                    .filter_map(|line| line.unwrap().strip_prefix("result=").map(str::to_owned))
+                    .collect();
+                assert!(caller.wait().unwrap().success());
+                assert_eq!(
+                    results,
+                    [
+                        format!("must_leave:{must_leave}"),
+                        "leave_if_allowed:started".to_owned(),
+                    ]
+                );
+            }
         }
 
         #[test]

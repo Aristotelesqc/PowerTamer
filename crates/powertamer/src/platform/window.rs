@@ -820,7 +820,10 @@ impl WindowContext<'_> {
         handoff: crate::updater::handoff::PendingUpdaterHandoff,
     ) -> LRESULT {
         use crate::core::KeepAwakeQuitHook as _;
-        use crate::updater::handoff::{HandoffResult, LockLost, Phase2Outcome, phase2_handoff};
+        use crate::updater::handoff::{
+            HandoffResult, LockLost, PendingUpdaterHandoff, Phase2Outcome, RefusalCause,
+            phase2_handoff,
+        };
         use crate::updater::install::{InstallRefusal, SupervisorKeepAwakeHook, spawn_supervisor};
         use crate::updater::install_env::other_session_active;
         use crate::updater::lock::{LockError, UpdateLock, update_lock_path};
@@ -830,11 +833,17 @@ impl WindowContext<'_> {
 
         self.cancel_tray_menu(hwnd, true);
         let refused_before_routine =
-            |reply: tokio::sync::oneshot::Sender<HandoffResult>, refusal: InstallRefusal| {
+            |handoff: PendingUpdaterHandoff, refusal: InstallRefusal, cause: RefusalCause| {
                 // Resolve the attempt before answering the updater, so no new request races it.
                 // A plain user quit that joined becomes that quit and exits (ADR 0038 §3, D2).
                 let joined = self.core.borrow().quit.abandon_updater_before_routine();
-                let _ = reply.send(HandoffResult::Refused(refusal));
+                let cause = cause.unless_user_quit(joined);
+                handoff.target.cleanup_source_stage_if_local();
+                let result = handoff
+                    .target
+                    .refusal(&handoff.staging_lease, refusal, cause);
+                drop(handoff.staging_lease);
+                let _ = handoff.reply.send(result);
                 if joined {
                     return self.execute_quit(hwnd);
                 }
@@ -842,13 +851,12 @@ impl WindowContext<'_> {
                 0
             };
         let Some((lease_slot, update_draining)) = self.keep_awake_apply.handoff_state() else {
-            handoff.target.cleanup_source_stage_if_local();
             let refusal = InstallRefusal {
                 error: UpdateError::InProgress,
                 blocked_by: blocked_by(handoff.target.gates()),
                 quit_outcome: None,
             };
-            return refused_before_routine(handoff.reply, refusal);
+            return refused_before_routine(handoff, refusal, RefusalCause::Phase2(None));
         };
 
         // Phase 1 step 5: fence, then re-admit with live state under the install's own policy.
@@ -856,9 +864,7 @@ impl WindowContext<'_> {
         update_draining.store(true, Ordering::Release);
         if let Err(refusal) = (handoff.readmit)() {
             update_draining.store(false, Ordering::Release);
-            handoff.target.cleanup_source_stage_if_local();
-            drop(handoff.staging_lease);
-            return refused_before_routine(handoff.reply, refusal);
+            return refused_before_routine(handoff, refusal, RefusalCause::Gate);
         }
 
         let ui_pids = self
@@ -917,19 +923,27 @@ impl WindowContext<'_> {
 
         // `decide` read the joined flag atomically with the move to `Finishing`, so no quit can
         // join after this point: it is the cutoff before Phase 2 (ADR 0038 §3, D2).
-        if decision.user_quit_joined && decision.exit {
+        let refused = RefusalCause::after_stop(decision.exit, decision.user_quit_joined);
+        if let Some(cause) = refused
+            && decision.exit
+        {
             handoff.target.cleanup_source_stage_if_local();
-            drop(handoff.staging_lease);
-            let _ = handoff.reply.send(HandoffResult::Refused(InstallRefusal {
+            let refusal = InstallRefusal {
                 error: UpdateError::InProgress,
                 blocked_by: blocked_by(handoff.target.gates()),
                 quit_outcome: Some(outcome),
-            }));
+            };
+            let result = handoff
+                .target
+                .refusal(&handoff.staging_lease, refusal, cause);
+            drop(handoff.staging_lease);
+            let _ = handoff.reply.send(result);
             commit_exit(decision);
             return 0;
         }
 
-        if !decision.exit {
+        // The core stays: the stop was not clean for the updater or for the quit that joined.
+        if let Some(cause) = refused {
             {
                 let mut core = self.core.borrow_mut();
                 let mut observer = self.observer.borrow_mut();
@@ -947,8 +961,11 @@ impl WindowContext<'_> {
                 quit_outcome: Some(outcome),
             };
             handoff.target.cleanup_source_stage_if_local();
+            let result = handoff
+                .target
+                .refusal(&handoff.staging_lease, refusal, cause);
             drop(handoff.staging_lease);
-            let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+            let _ = handoff.reply.send(result);
             self.refresh_tray(hwnd, Refresh::StateChanged);
             return 0;
         }
@@ -977,7 +994,12 @@ impl WindowContext<'_> {
                     .quit
                     .end_phase2_recovered(decision, outcome);
                 if let Some(decision) = held_exit {
-                    let _ = handoff.reply.send(HandoffResult::refused(refusal, reason));
+                    let result = handoff.target.refusal(
+                        &handoff.staging_lease,
+                        refusal,
+                        RefusalCause::UserQuit,
+                    );
+                    let _ = handoff.reply.send(result);
                     commit_exit(decision);
                     drop(handoff.staging_lease);
                     return 0;
@@ -990,8 +1012,13 @@ impl WindowContext<'_> {
                     keep_awake_hook.on_refused();
                 }
                 update_draining.store(false, Ordering::Release);
+                let result = handoff.target.refusal(
+                    &handoff.staging_lease,
+                    refusal,
+                    RefusalCause::Phase2(reason),
+                );
                 drop(handoff.staging_lease);
-                let _ = handoff.reply.send(HandoffResult::refused(refusal, reason));
+                let _ = handoff.reply.send(result);
                 // A tray Quit or WM_CLOSE sent during Phase 2 waited in the message queue and
                 // now runs the ordinary quit against the idle coordinator.
                 self.refresh_tray(hwnd, Refresh::StateChanged);
@@ -1007,6 +1034,10 @@ impl WindowContext<'_> {
                     LockLost::Lock(LockError::Io { code }) => ("io_error", u64::from(code)),
                     LockLost::SessionEnd => ("session_end", 0u64),
                 };
+                let lost_reason = match lost {
+                    LockLost::Lock(_) => "update_lock_lost",
+                    LockLost::SessionEnd => "session_end",
+                };
                 let holders = update_lock_path(handoff.target.data_dir());
                 let holders = crate::updater::lock::lock_holders(&holders).join(",");
                 self.logger.error(
@@ -1018,7 +1049,12 @@ impl WindowContext<'_> {
                     ],
                 );
                 refusal.quit_outcome = Some(outcome);
-                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                let result = handoff.target.refusal(
+                    &handoff.staging_lease,
+                    refusal,
+                    RefusalCause::OwnerUnknown(lost_reason),
+                );
+                let _ = handoff.reply.send(result);
                 commit_exit(decision);
                 drop(handoff.staging_lease);
             }
@@ -1030,7 +1066,12 @@ impl WindowContext<'_> {
                     &[("cause", FieldValue::Str("journal_unreconciled"))],
                 );
                 refusal.quit_outcome = Some(outcome);
-                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                let result = handoff.target.refusal(
+                    &handoff.staging_lease,
+                    refusal,
+                    RefusalCause::OwnerUnknown("journal_unreconciled"),
+                );
+                let _ = handoff.reply.send(result);
                 commit_exit(decision);
                 drop(handoff.staging_lease);
             }
@@ -1043,23 +1084,26 @@ impl WindowContext<'_> {
                 // next start reconciles it otherwise (ADR 0038 §3).
                 let holders = update_lock_path(handoff.target.data_dir());
                 let holders = crate::updater::lock::lock_holders(&holders).join(",");
+                let unresolved_reason = if session_end {
+                    "session_end"
+                } else {
+                    "supervisor_unresolved"
+                };
                 self.logger.error(
                     "update_lock_lost",
                     &[
-                        (
-                            "cause",
-                            FieldValue::Str(if session_end {
-                                "session_end"
-                            } else {
-                                "supervisor_unresolved"
-                            }),
-                        ),
+                        ("cause", FieldValue::Str(unresolved_reason)),
                         ("supervisor", FieldValue::Str(supervisor.reason)),
                         ("holders", FieldValue::Str(&holders)),
                     ],
                 );
                 refusal.quit_outcome = Some(outcome);
-                let _ = handoff.reply.send(HandoffResult::Refused(refusal));
+                let result = handoff.target.refusal(
+                    &handoff.staging_lease,
+                    refusal,
+                    RefusalCause::OwnerUnknown(unresolved_reason),
+                );
+                let _ = handoff.reply.send(result);
                 commit_exit(decision);
                 drop(handoff.staging_lease);
                 // The process handle stays open until this core exits.
