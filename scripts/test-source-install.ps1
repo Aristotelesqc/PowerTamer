@@ -263,7 +263,6 @@ try {
             }
             # Also confirm missing prereqs lists ALL missing tools when PATH is empty.
             $env:PATH = $fakeCheckout
-            $oldPf86 = ${env:ProgramFiles(x86)}
             $missing = Find-MissingPrerequisites -RepoRoot $fakeCheckout
             Assert-True ($missing -contains 'git') 'missing includes git'
             Assert-True ($missing -contains 'cargo') 'missing includes cargo'
@@ -340,7 +339,6 @@ try {
     }
 
     Run-Test 'Folder name with spaces and accents works cleanly' {
-        $accentDir = Join-Path $script:TempRoot 'Dossier Accentue e_a_c'
         # Use genuine non-ASCII characters via [char] so this .ps1 stays pure ASCII.
         $accentName = "Dossier " + [char]0x00E9 + "t" + [char]0x00E9 + " sp" + [char]0x00E9 + "cial"
         $accentDir = Join-Path $script:TempRoot $accentName
@@ -541,6 +539,169 @@ class P {
         Assert-True ($res.ExitCode -ne 0) 'Refused launch returns non-zero'
         Assert-Match $res.StdOut 'PowerShell refused to run install\.ps1' 'EN refusal printed from catalog'
         Assert-Match $res.StdOut 'PowerShell a refus' 'FR refusal printed from catalog'
+    }
+
+    Run-Test 'install-from-source.cmd handles metacharacters (& and parentheses) safely' {
+        $cmdDir = Join-Path $script:TempRoot 'cmd-metachars'
+        $null = [IO.Directory]::CreateDirectory((Join-Path $cmdDir 'locales\en'))
+        $null = [IO.Directory]::CreateDirectory((Join-Path $cmdDir 'locales\fr'))
+        Copy-Item -LiteralPath (Join-Path $script:RepoRoot 'install-from-source.cmd') -Destination (Join-Path $cmdDir 'install-from-source.cmd')
+        Copy-Item -LiteralPath (Join-Path $script:RepoRoot 'locales\en\install.ftl') -Destination (Join-Path $cmdDir 'locales\en\install.ftl')
+        Copy-Item -LiteralPath (Join-Path $script:RepoRoot 'locales\fr\install.ftl') -Destination (Join-Path $cmdDir 'locales\fr\install.ftl')
+        $marker = Join-Path $cmdDir 'started.txt'
+        $pwned = Join-Path $cmdDir 'pwned.txt'
+        $stub = "param([switch]`$FromSource, [string]`$Commit)`r`nif (`$env:PT_INSTALL_MARKER) { [IO.File]::WriteAllText(`$env:PT_INSTALL_MARKER, 'ok') }`r`n[IO.File]::WriteAllText('$($marker.Replace("'", "''"))', `$Commit)`r`nexit 0"
+        Set-Content -LiteralPath (Join-Path $cmdDir 'install.ps1') -Encoding ascii -Value $stub
+        $cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
+        $stdinBytes = [Text.Encoding]::ASCII.GetBytes("`r`n")
+        # Invoke with quoted argument containing parentheses and ampersand.
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $cmdExe
+        $psi.Arguments = '/d /c ""' + (Join-Path $cmdDir 'install-from-source.cmd') + '" -Commit "foo(bar)&baz""'
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = [Diagnostics.Process]::Start($psi)
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        $p.StandardInput.BaseStream.Write($stdinBytes, 0, $stdinBytes.Length)
+        $p.StandardInput.BaseStream.Close()
+        Assert-True ($p.WaitForExit(20000)) 'cmd launcher returned cleanly'
+        $null = $outTask.Wait(5000); $null = $errTask.Wait(5000)
+        Assert-Equal $p.ExitCode 0 'cmd launcher forwarded quoted metacharacters without syntax error'
+        Assert-True ([IO.File]::Exists($marker)) 'install.ps1 executed cleanly'
+        Assert-Equal (Get-Content -LiteralPath $marker -Raw).Trim() 'foo(bar)&baz' 'Metacharacter argument forwarded intact'
+        Assert-True (-not [IO.File]::Exists($pwned)) 'No command injection occurred'
+    }
+
+    Run-Test 'Helper handles async hard_gate_blocked (ddc_job retry, lease -> live_stream, core-ended live vs stopped, commit mismatch)' {
+        $commitA = 'a' * 40
+        $commitB = 'b' * 40
+        $commitC = 'c' * 40
+        $srcDig = '1' * 64
+        $recDig = '2' * 64
+        $pkgDig = '3' * 64
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+
+        $asyncScenarios = @(
+            @{ Name = 'async_lease'; ActionCount = 1; LiveAfter = $true; CommitAfter = $commitA; ExpectErr = 'refused:live_stream'; ExpectLog = 'remote-stream lease' },
+            @{ Name = 'async_ddc_retry_ok'; ActionCount = 2; LiveAfter = $true; CommitAfter = $commitB; ExpectErr = ''; ExpectLog = 'Installation succeeded' },
+            @{ Name = 'async_ddc_timeout'; ActionCount = 99; LiveAfter = $true; CommitAfter = $commitA; ExpectErr = 'refused:hard_gate_blocked'; ExpectLog = 'ddc_job' },
+            @{ Name = 'async_core_ended_live'; ActionCount = 1; LiveAfter = $true; CommitAfter = $commitA; ExpectErr = 'core_ended:update_lock_lost'; ExpectLog = 'answering again' },
+            @{ Name = 'async_commit_mismatch'; ActionCount = 1; LiveAfter = $true; CommitAfter = $commitC; ExpectErr = 'outcome_commit_mismatch'; ExpectLog = 'does not match' },
+            @{ Name = 'async_other_session_refusal'; ActionCount = 1; LiveAfter = $true; CommitAfter = $commitA; ExpectErr = 'refused:update_other_session_active'; ExpectLog = 'another Windows session' }
+        )
+
+        foreach ($sc in $asyncScenarios) {
+            $dir = Join-Path $script:TempRoot "asc-$($sc.Name)"
+            $dataDir = Join-Path $dir 'Data'
+            $pkgDir = Join-Path $dir 'Pkg'
+            $null = [IO.Directory]::CreateDirectory($dataDir)
+            $null = [IO.Directory]::CreateDirectory($pkgDir)
+            $logPath = Join-Path $dir 'install.log'
+            Initialize-SourceInstall -Language 'en' -RootPath $script:RepoRoot -LogPath $logPath
+
+            [IO.File]::WriteAllText((Join-Path $pkgDir 'manifest.json'), (@{
+                commit = $commitB; source_digest = $srcDig; recipe_digest = $recDig; version = '0.1.0-local'
+            } | ConvertTo-Json), $utf8)
+
+            $coreExe = Join-Path $dir 'powertamer.exe'
+            $coreCs = @"
+using System;
+class P {
+    static int Main(string[] args) {
+        string req = Console.In.ReadToEnd();
+        if (req.Contains("updates.source_install_precheck")) {
+            if (req.Contains("package_path")) {
+                Console.WriteLine("{\"envelope\":\"response\",\"ok\":true,\"result\":{\"source_install_version\":1,\"developer_mode\":true,\"installed_version\":\"0.1.0-local\",\"installed_commit\":\"$commitA\",\"package\":{\"version\":\"0.1.0-local\",\"commit\":\"$commitB\",\"source_digest\":\"$srcDig\",\"package_digest\":\"$pkgDig\"}}}");
+            } else {
+                Console.WriteLine("{\"envelope\":\"response\",\"ok\":true,\"result\":{\"source_install_version\":1,\"installed_version\":\"0.1.0-local\",\"installed_commit\":\"$commitA\",\"developer_mode\":true,\"core\":{\"running\":true,\"from_install_folder\":true,\"folder\":\"$($dir.Replace('\','\\\\'))\",\"pid\":null},\"other_session_active\":false,\"can_outlive_caller\":true}}");
+            }
+            return 0;
+        }
+        return 13;
+    }
+}
+"@
+            New-FakeExe -Path $coreExe -CSharpBody $coreCs
+
+            $countFile = Join-Path $dir 'count.txt'
+            [IO.File]::WriteAllText($countFile, '0')
+            $replyLease = '{"status":"ok","result":{"revision":2,"observed_context":{"updates":{"phase":"idle","blocked_by":["lease"],"last_source_install":{"outcome":"refused","version":"0.1.0-local","commit":"' + $commitB + '","source_digest":"' + $srcDig + '","package_digest":"' + $pkgDig + '","reason":"hard_gate_blocked","completed_at_utc":"2027-01-02T16:10:01Z"}}}}}'
+            $replyDdc = '{"status":"ok","result":{"revision":2,"observed_context":{"updates":{"phase":"idle","blocked_by":["ddc_job"],"last_source_install":{"outcome":"refused","version":"0.1.0-local","commit":"' + $commitB + '","source_digest":"' + $srcDig + '","package_digest":"' + $pkgDig + '","reason":"hard_gate_blocked","completed_at_utc":"2027-01-02T16:10:02Z"}}}}}'
+            $replyCommit = '{"status":"ok","result":{"revision":3,"observed_context":{"updates":{"phase":"idle","blocked_by":[],"last_source_install":{"outcome":"committed","version":"0.1.0-local","commit":"' + $commitB + '","source_digest":"' + $srcDig + '","package_digest":"' + $pkgDig + '","completed_at_utc":"2027-01-02T16:10:05Z"}}}}}'
+            $replyLockLost = '{"status":"ok","result":{"revision":2,"observed_context":{"updates":{"phase":"idle","blocked_by":[],"last_source_install":{"outcome":"refused","version":"0.1.0-local","commit":"' + $commitB + '","source_digest":"' + $srcDig + '","package_digest":"' + $pkgDig + '","reason":"update_lock_lost","completed_at_utc":"2027-01-02T16:10:03Z"}}}}}'
+            $replyOtherSession = '{"status":"ok","result":{"revision":2,"observed_context":{"updates":{"phase":"idle","blocked_by":[],"last_source_install":{"outcome":"refused","version":"0.1.0-local","commit":"' + $commitB + '","source_digest":"' + $srcDig + '","package_digest":"' + $pkgDig + '","reason":"update_other_session_active","completed_at_utc":"2027-01-02T16:10:04Z"}}}}}'
+
+            $reply1 = switch ($sc.Name) {
+                'async_lease' { $replyLease }
+                'async_ddc_retry_ok' { $replyDdc }
+                'async_ddc_timeout' { $replyDdc }
+                'async_core_ended_live' { $replyLockLost }
+                'async_commit_mismatch' { $replyCommit }
+                'async_other_session_refusal' { $replyOtherSession }
+            }
+            $replyDdc2 = '{"status":"ok","result":{"revision":3,"observed_context":{"updates":{"phase":"idle","blocked_by":["ddc_job"],"last_source_install":{"outcome":"refused","version":"0.1.0-local","commit":"' + $commitB + '","source_digest":"' + $srcDig + '","package_digest":"' + $pkgDig + '","reason":"hard_gate_blocked","completed_at_utc":"2027-01-02T16:10:04Z"}}}}}'
+            $reply2 = switch ($sc.Name) {
+                'async_ddc_retry_ok' { $replyCommit }
+                'async_ddc_timeout' { $replyDdc2 }
+                default { $reply1 }
+            }
+            $reply0 = '{"status":"ok","result":{"revision":1,"observed_context":{"updates":{"phase":"idle","blocked_by":[],"last_source_install":null}}}}'
+
+            $clientExe = Join-Path $dir 'cli\pwrtmr.exe'
+            $clientCs = @"
+using System;
+using System.IO;
+class P {
+    static int Main(string[] args) {
+        string joined = string.Join(" ", args);
+        int n = int.Parse(File.ReadAllText(@"$countFile"));
+        if (joined.Contains(" status")) {
+            Console.WriteLine("{\"status\":\"ok\",\"result\":{\"running\":true,\"source\":\"live\",\"commit\":\"$($sc.CommitAfter)\"}}");
+            return 0;
+        }
+        if (joined.Contains(" get general")) {
+            if (n == 0) { Console.WriteLine("$($reply0.Replace('"', '\"'))"); }
+            else if (n == 1) { Console.WriteLine("$($reply1.Replace('"', '\"'))"); }
+            else { Console.WriteLine("$($reply2.Replace('"', '\"'))"); }
+            return 0;
+        }
+        if (joined.Contains(" action updates.install_source")) {
+            File.WriteAllText(@"$countFile", (n + 1).ToString());
+            Console.WriteLine("{\"status\":\"ok\",\"result\":{}}");
+            return 0;
+        }
+        return 1;
+    }
+}
+"@
+            New-FakeExe -Path $clientExe -CSharpBody $clientCs
+
+            $ctx = [pscustomobject]@{
+                InstallDir = $dir; CoreExe = $coreExe; ClientExe = $clientExe
+                InstalledVersion = '0.1.0-local'; InstalledCommit = $commitA
+                Identity = "powertamer 0.1.0-local (v0.1.0-local, local)@$commitA"
+                Source = [pscustomobject]@{ commit = $commitB; source_digest = $srcDig; recipe_digest = $recDig }
+                Params = $null
+            }
+            $ctx.Params = New-InstallParams -Ctx $ctx -PackageDir $pkgDir -PackageDigest $pkgDig
+
+            $caught = ''
+            try {
+                $waitSec = if ($sc.Name -eq 'async_ddc_retry_ok') { 10 } else { 1 }
+                Invoke-InstallHelper -Ctx $ctx -MutexName "Local\PtAsync-$PID-$($sc.Name)" -DataDir $dataDir -SupervisorTimeoutSeconds 5 -MonitorWaitSeconds $waitSec -OutcomePollSeconds 2
+            } catch {
+                $caught = $_.Exception.Message
+            }
+            Assert-Equal $caught $sc.ExpectErr "Async scenario $($sc.Name) error"
+            $logText = Get-Content -LiteralPath $logPath -Raw -Encoding UTF8
+            Assert-Match $logText $sc.ExpectLog "Async scenario $($sc.Name) log message"
+            if ($sc.Name -eq 'async_ddc_retry_ok') {
+                Assert-Equal (Get-Content -LiteralPath $countFile -Raw).Trim() '2' 'ddc_job retried once and succeeded'
+            }
+        }
     }
 } finally {
     Remove-Item -LiteralPath $script:TempRoot -Recurse -Force -ErrorAction SilentlyContinue

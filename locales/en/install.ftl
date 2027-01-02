@@ -77,6 +77,7 @@ outcome-committed = Installation succeeded: PowerTamer { $version } (commit { $c
 outcome-rolled-back = The new build did not start cleanly and the previous version was restored. Current state: { $reason }.
 outcome-failed = Installation failed ({ $reason }). Check the current running PowerTamer state.
 outcome-unknown = The result is unknown because the reply was lost or PowerTamer did not confirm a new outcome. Check PowerTamer status before retrying; do not assume it was not started.
+outcome-commit-mismatch = Warning: the running PowerTamer commit ({ $running_commit }) does not match the recorded commit ({ $recorded_commit }). Check PowerTamer status before retrying.
 log-path = Detailed log: { $path }
 invalid-language = Invalid -Language value: { $value }. Use en or fr.
 helper-missing-state = Internal helper error: missing or unreadable state file.

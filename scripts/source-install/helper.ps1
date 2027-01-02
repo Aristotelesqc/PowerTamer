@@ -121,7 +121,7 @@ function Write-InstallRefusal {
         '^(update_mock_running|mock_running|open_mock)$' {
             Write-InstallLine 'refusal-open-mock' -Color Red
         }
-        '^other_session_active$' {
+        '^(other_session_active|update_other_session_active)$' {
             Write-InstallLine 'refusal-other-session' -Color Red
         }
         '^(update_in_progress|staging_locked)$' {
@@ -259,7 +259,8 @@ function Invoke-InstallHelper {
         $prevKey = Get-SourceInstallKey -Record $updatesCtx.last_source_install
         $revision = [string]$general.revision
 
-        # 5. Invoke updates.install_source, waiting up to 30 s if a monitor command (ddc_job) is in flight.
+        # 5-7. Invoke updates.install_source, handling both sync and async gate refusals.
+        # An in-flight monitor command (ddc_job) is waited for up to MonitorWaitSeconds and retried.
         $installArgs = @(
             'action', 'updates.install_source',
             '--expect-revision', $revision,
@@ -273,20 +274,126 @@ function Invoke-InstallHelper {
         $monitorDeadline = [DateTime]::UtcNow.AddSeconds($MonitorWaitSeconds)
         $actionRes = $null
         $waitedMonitor = $false
+        $finalRecord = $null
+        $finalBlockedBy = @()
+        $statusAfter = $null
         while ($true) {
             Write-InstallLine 'requesting-install'
             $actionRes = Invoke-Pwrtmr -ClientExe $Ctx.ClientExe -Arguments $installArgs -TimeoutMs 60000
-            if ($actionRes.ExitCode -eq 0 -or $actionRes.LostReply) {
-                break
+            if ($actionRes.ExitCode -ne 0 -and -not $actionRes.LostReply) {
+                $isDdc = ($actionRes.Reason -eq 'ddc_job' -or $actionRes.Reason -eq 'monitor_command_in_flight')
+                if (-not $isDdc -and $null -ne $actionRes.Details -and $actionRes.Details.PSObject.Properties['blocked_by']) {
+                    $bb = @($actionRes.Details.blocked_by)
+                    if ($bb.Count -eq 1 -and $bb[0] -eq 'ddc_job') {
+                        $isDdc = $true
+                    }
+                }
+                if ($isDdc -and [DateTime]::UtcNow -lt $monitorDeadline) {
+                    if (-not $waitedMonitor) {
+                        Write-InstallLine 'waiting-monitor-command' @{ seconds = $MonitorWaitSeconds }
+                        $waitedMonitor = $true
+                    }
+                    Start-Sleep -Seconds 2
+                    $freshGen = Get-GeneralSnapshot -ClientExe $Ctx.ClientExe
+                    if ($null -ne $freshGen) {
+                        $installArgs[3] = [string]$freshGen.revision
+                    }
+                    continue
+                }
+
+                $reason = $actionRes.Reason
+                $blockedBy = ''
+                if ($null -ne $actionRes.Details -and $actionRes.Details.PSObject.Properties['blocked_by']) {
+                    $bbList = @($actionRes.Details.blocked_by)
+                    $blockedBy = ($bbList -join ', ')
+                    if ($bbList.Count -eq 1 -and $bbList[0] -eq 'lease') { $reason = 'live_stream' }
+                }
+                if (Test-IsCoreEndedReason -Reason $reason) {
+                    Write-InstallLine 'core-ended-other' @{ reason = $reason } -Color Yellow
+                    $null = Wait-ForSupervisor -DataDir $DataDir -TimeoutSeconds $SupervisorTimeoutSeconds
+                    $check = Invoke-Pwrtmr -ClientExe $Ctx.ClientExe -Arguments @('status') -TimeoutMs 15000
+                    if ($check.ExitCode -eq 0 -and $null -ne $check.Result -and $check.Result.running -eq $true -and $check.Result.source -ne 'saved') {
+                        Write-InstallLine 'core-running-after-other' @{ reason = $reason } -Color Yellow
+                    } else {
+                        Write-InstallLine 'core-stopped-after-other' @{ reason = $reason } -Color Red
+                    }
+                    throw "core_ended:$reason"
+                }
+                Write-InstallRefusal -Reason $reason -BlockedBy $blockedBy
+                throw "refused:$reason"
             }
-            $isDdc = ($actionRes.Reason -eq 'ddc_job' -or $actionRes.Reason -eq 'monitor_command_in_flight')
-            if (-not $isDdc -and $null -ne $actionRes.Details -and $actionRes.Details.PSObject.Properties['blocked_by']) {
-                $bb = @($actionRes.Details.blocked_by)
-                if ($bb.Count -eq 1 -and $bb[0] -eq 'ddc_job') {
-                    $isDdc = $true
+
+            # 6. Wait for the old core to exit or publish a new async outcome (never start pwrtmr during update-tx.json).
+            $finalRecord = $null
+            $finalBlockedBy = @()
+            $statusAfter = $null
+            if (-not $actionRes.LostReply) {
+                Write-InstallLine 'waiting-core-exit'
+                $txPath = Join-Path (Join-Path $DataDir 'updates') 'update-tx.json'
+                $waitDeadline = [DateTime]::UtcNow.AddSeconds(45)
+                while ([DateTime]::UtcNow -lt $waitDeadline) {
+                    if ($oldPid -gt 0 -and $null -eq (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {
+                        break
+                    }
+                    if ([IO.File]::Exists($txPath)) {
+                        break
+                    }
+                    $genNow = Get-GeneralSnapshot -ClientExe $Ctx.ClientExe
+                    if ($null -ne $genNow -and $null -ne $genNow.observed_context.updates) {
+                        $updatesNow = $genNow.observed_context.updates
+                        $recNow = $updatesNow.last_source_install
+                        $keyNow = Get-SourceInstallKey -Record $recNow
+                        if ($keyNow -and $keyNow -ne $prevKey) {
+                            $finalRecord = $recNow
+                            if ($updatesNow.PSObject.Properties['blocked_by'] -and $null -ne $updatesNow.blocked_by) {
+                                $finalBlockedBy = @($updatesNow.blocked_by)
+                            }
+                            break
+                        }
+                    }
+                    Start-Sleep -Milliseconds 300
                 }
             }
-            if ($isDdc -and [DateTime]::UtcNow -lt $monitorDeadline) {
+
+            # 7. Poll running PowerTamer for its commit and a new last_source_install outcome.
+            if ($null -eq $finalRecord) {
+                Write-InstallLine 'waiting-supervisor' @{ seconds = $SupervisorTimeoutSeconds }
+                $supDone = Wait-ForSupervisor -DataDir $DataDir -TimeoutSeconds $SupervisorTimeoutSeconds
+                if (-not $supDone) {
+                    Write-InstallLine 'supervisor-timeout' @{ seconds = $SupervisorTimeoutSeconds } -Color Yellow
+                    throw 'supervisor_timeout'
+                }
+
+                $pollDeadline = [DateTime]::UtcNow.AddSeconds($OutcomePollSeconds)
+                while ([DateTime]::UtcNow -lt $pollDeadline) {
+                    $statusAfter = Invoke-Pwrtmr -ClientExe $Ctx.ClientExe -Arguments @('status') -TimeoutMs 15000
+                    if ($statusAfter.ExitCode -eq 0 -and $null -ne $statusAfter.Result -and
+                        $statusAfter.Result.running -eq $true -and $statusAfter.Result.source -ne 'saved') {
+                        $genAfter = Get-GeneralSnapshot -ClientExe $Ctx.ClientExe
+                        if ($null -ne $genAfter -and $null -ne $genAfter.observed_context.updates) {
+                            $updatesAfter = $genAfter.observed_context.updates
+                            $rec = $updatesAfter.last_source_install
+                            $newKey = Get-SourceInstallKey -Record $rec
+                            if ($newKey -and $newKey -ne $prevKey) {
+                                $finalRecord = $rec
+                                if ($updatesAfter.PSObject.Properties['blocked_by'] -and $null -ne $updatesAfter.blocked_by) {
+                                    $finalBlockedBy = @($updatesAfter.blocked_by)
+                                }
+                                break
+                            }
+                        }
+                    }
+                    Start-Sleep -Milliseconds 500
+                }
+            }
+
+            # Retry async hard_gate_blocked when only ddc_job is in flight and MonitorWaitSeconds remains.
+            if ($null -ne $finalRecord -and
+                [string]$finalRecord.outcome -eq 'refused' -and
+                [string]$finalRecord.reason -eq 'hard_gate_blocked' -and
+                $finalBlockedBy.Count -eq 1 -and
+                [string]$finalBlockedBy[0] -eq 'ddc_job' -and
+                [DateTime]::UtcNow -lt $monitorDeadline) {
                 if (-not $waitedMonitor) {
                     Write-InstallLine 'waiting-monitor-command' @{ seconds = $MonitorWaitSeconds }
                     $waitedMonitor = $true
@@ -295,88 +402,16 @@ function Invoke-InstallHelper {
                 $freshGen = Get-GeneralSnapshot -ClientExe $Ctx.ClientExe
                 if ($null -ne $freshGen) {
                     $installArgs[3] = [string]$freshGen.revision
+                    if ($null -ne $freshGen.observed_context.updates) {
+                        $prevKey = Get-SourceInstallKey -Record $freshGen.observed_context.updates.last_source_install
+                    }
+                } else {
+                    $prevKey = Get-SourceInstallKey -Record $finalRecord
                 }
                 continue
             }
+
             break
-        }
-
-        if ($actionRes.ExitCode -ne 0 -and -not $actionRes.LostReply) {
-            $reason = $actionRes.Reason
-            $blockedBy = ''
-            if ($null -ne $actionRes.Details) {
-                if ($actionRes.Details.PSObject.Properties['blocked_by']) {
-                    $blockedBy = (@($actionRes.Details.blocked_by) -join ', ')
-                    if ($blockedBy -eq 'lease') { $reason = 'live_stream' }
-                }
-            }
-            if (Test-IsCoreEndedReason -Reason $reason) {
-                Write-InstallLine 'core-ended-other' @{ reason = $reason } -Color Yellow
-                $null = Wait-ForSupervisor -DataDir $DataDir -TimeoutSeconds $SupervisorTimeoutSeconds
-                $check = Invoke-Pwrtmr -ClientExe $Ctx.ClientExe -Arguments @('status') -TimeoutMs 15000
-                if ($check.ExitCode -eq 0 -and $null -ne $check.Result -and $check.Result.running -eq $true -and $check.Result.source -ne 'saved') {
-                    Write-InstallLine 'core-running-after-other' @{ reason = $reason } -Color Yellow
-                } else {
-                    Write-InstallLine 'core-stopped-after-other' @{ reason = $reason } -Color Red
-                }
-                throw "core_ended:$reason"
-            }
-            Write-InstallRefusal -Reason $reason -BlockedBy $blockedBy
-            throw "refused:$reason"
-        }
-
-        # 6. Wait for the old core to exit or publish a refusal, then wait for supervisor (up to 90 s).
-        $finalRecord = $null
-        if (-not $actionRes.LostReply) {
-            Write-InstallLine 'waiting-core-exit'
-            $txPath = Join-Path (Join-Path $DataDir 'updates') 'update-tx.json'
-            $waitDeadline = [DateTime]::UtcNow.AddSeconds(45)
-            while ([DateTime]::UtcNow -lt $waitDeadline) {
-                if ($oldPid -gt 0 -and $null -eq (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {
-                    break
-                }
-                if ([IO.File]::Exists($txPath)) {
-                    break
-                }
-                $genNow = Get-GeneralSnapshot -ClientExe $Ctx.ClientExe
-                if ($null -ne $genNow -and $null -ne $genNow.observed_context.updates) {
-                    $recNow = $genNow.observed_context.updates.last_source_install
-                    $keyNow = Get-SourceInstallKey -Record $recNow
-                    if ($keyNow -and $keyNow -ne $prevKey) {
-                        $finalRecord = $recNow
-                        break
-                    }
-                }
-                Start-Sleep -Milliseconds 300
-            }
-        }
-
-        # 7. Poll running PowerTamer for its commit and a new last_source_install outcome.
-        if ($null -eq $finalRecord) {
-            Write-InstallLine 'waiting-supervisor' @{ seconds = $SupervisorTimeoutSeconds }
-            $supDone = Wait-ForSupervisor -DataDir $DataDir -TimeoutSeconds $SupervisorTimeoutSeconds
-            if (-not $supDone) {
-                Write-InstallLine 'supervisor-timeout' @{ seconds = $SupervisorTimeoutSeconds } -Color Yellow
-                throw 'supervisor_timeout'
-            }
-
-            $pollDeadline = [DateTime]::UtcNow.AddSeconds($OutcomePollSeconds)
-            while ([DateTime]::UtcNow -lt $pollDeadline) {
-                $statusAfter = Invoke-Pwrtmr -ClientExe $Ctx.ClientExe -Arguments @('status') -TimeoutMs 15000
-                if ($statusAfter.ExitCode -eq 0 -and $null -ne $statusAfter.Result -and
-                    $statusAfter.Result.running -eq $true -and $statusAfter.Result.source -ne 'saved') {
-                    $genAfter = Get-GeneralSnapshot -ClientExe $Ctx.ClientExe
-                    if ($null -ne $genAfter -and $null -ne $genAfter.observed_context.updates) {
-                        $rec = $genAfter.observed_context.updates.last_source_install
-                        $newKey = Get-SourceInstallKey -Record $rec
-                        if ($newKey -and $newKey -ne $prevKey) {
-                            $finalRecord = $rec
-                            break
-                        }
-                    }
-                }
-                Start-Sleep -Milliseconds 500
-            }
         }
 
         if ($null -eq $finalRecord) {
@@ -388,6 +423,20 @@ function Invoke-InstallHelper {
         $finalReason = if ($finalRecord.reason) { [string]$finalRecord.reason } elseif ($finalRecord.error_code) { [string]$finalRecord.error_code } else { $outcome }
         switch ($outcome) {
             'committed' {
+                if ($null -eq $statusAfter) {
+                    $statusAfter = Invoke-Pwrtmr -ClientExe $Ctx.ClientExe -Arguments @('status') -TimeoutMs 15000
+                }
+                if ($null -ne $statusAfter -and $statusAfter.ExitCode -eq 0 -and $null -ne $statusAfter.Result -and
+                    $statusAfter.Result.running -eq $true -and $statusAfter.Result.source -ne 'saved') {
+                    $liveCommit = [string]$statusAfter.Result.commit
+                    if ($liveCommit -and -not [string]::Equals($liveCommit, [string]$finalRecord.commit, [StringComparison]::OrdinalIgnoreCase)) {
+                        Write-InstallLine 'outcome-commit-mismatch' @{
+                            running_commit = $liveCommit
+                            recorded_commit = [string]$finalRecord.commit
+                        } -Color Red
+                        throw 'outcome_commit_mismatch'
+                    }
+                }
                 Write-InstallLine 'outcome-committed' @{
                     version = [string]$finalRecord.version
                     commit = [string]$finalRecord.commit
@@ -400,11 +449,21 @@ function Invoke-InstallHelper {
             }
             'refused' {
                 if (Test-IsCoreEndedReason -Reason $finalReason) {
-                    Write-InstallLine 'core-stopped-after-other' @{ reason = $finalReason } -Color Red
-                } else {
-                    Write-InstallRefusal -Reason $finalReason
+                    $check = if ($null -ne $statusAfter) { $statusAfter } else { Invoke-Pwrtmr -ClientExe $Ctx.ClientExe -Arguments @('status') -TimeoutMs 15000 }
+                    if ($null -ne $check -and $check.ExitCode -eq 0 -and $null -ne $check.Result -and $check.Result.running -eq $true -and $check.Result.source -ne 'saved') {
+                        Write-InstallLine 'core-running-after-other' @{ reason = $finalReason } -Color Yellow
+                    } else {
+                        Write-InstallLine 'core-stopped-after-other' @{ reason = $finalReason } -Color Red
+                    }
+                    throw "core_ended:$finalReason"
                 }
-                throw "refused:$finalReason"
+                $refusalReason = $finalReason
+                $blockedByText = ($finalBlockedBy -join ', ')
+                if ($refusalReason -eq 'hard_gate_blocked' -and $finalBlockedBy.Count -eq 1 -and [string]$finalBlockedBy[0] -eq 'lease') {
+                    $refusalReason = 'live_stream'
+                }
+                Write-InstallRefusal -Reason $refusalReason -BlockedBy $blockedByText
+                throw "refused:$refusalReason"
             }
             default {
                 Write-InstallLine 'outcome-failed' @{ reason = $finalReason } -Color Red

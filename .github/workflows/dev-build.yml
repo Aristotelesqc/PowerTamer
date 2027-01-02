@@ -137,13 +137,16 @@ jobs:
       - name: Build the source candidate for the installer test
         env:
           PT_BUILD_TEST_CACHE: C:\t\candidate-cache
-          PT_BUILD_TEST_PACKAGE: C:\t\candidate
         run: cargo test --locked -p pt-build compile::tests::end_to_end -- --ignored --exact --nocapture
       - name: Exercise source installation as a standard user
         run: |
+          $packages = @(Get-ChildItem -LiteralPath 'C:\t\candidate-cache\packages' -Directory)
+          if ($packages.Count -ne 1) {
+            throw "Expected exactly one package directory under C:\t\candidate-cache\packages, found $($packages.Count)."
+          }
           ./scripts/test-source-real.ps1 `
             -Installer "target/dev-package/$env:PACKAGE_INSTALLER_NAME" `
-            -Package C:\t\candidate
+            -Package $packages[0].FullName
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ github.ref == 'refs/heads/dev' }}
         with:

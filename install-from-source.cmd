@@ -6,9 +6,12 @@ set "PT_INSTALL_MARKER=%TEMP%\pt-install-started-%RANDOM%-%RANDOM%.tmp"
 if exist "%PT_INSTALL_MARKER%" del /f /q "%PT_INSTALL_MARKER%" >nul 2>&1
 
 set "PT_HAS_FROM_SOURCE="
-for %%A in (%*) do (
-    if /i "%%~A"=="-FromSource" set "PT_HAS_FROM_SOURCE=1"
-)
+:CheckArgs
+if "%~1"=="" goto :ArgsDone
+if /i "%~1"=="-FromSource" set "PT_HAS_FROM_SOURCE=1"
+shift
+goto :CheckArgs
+:ArgsDone
 
 if defined PT_HAS_FROM_SOURCE (
     "%PT_PS%" -NoProfile -ExecutionPolicy RemoteSigned -File "%PT_INSTALL_ROOT%install.ps1" %*
@@ -35,8 +38,10 @@ for /f "tokens=2 delims=:" %%C in ('chcp') do set "PT_OLD_CP=%%C"
 if defined PT_OLD_CP set "PT_OLD_CP=%PT_OLD_CP: =%"
 chcp 65001 >nul
 for /f "usebackq tokens=1,* delims==" %%K in ("%~1") do (
-    if /i "%%K"=="cmd-script-refused " (
-        for /f "tokens=* delims= " %%V in ("%%L") do echo %%V
+    for /f "tokens=1" %%T in ("%%K") do (
+        if /i "%%T"=="cmd-script-refused" (
+            for /f "tokens=* delims= " %%V in ("%%L") do echo %%V
+        )
     )
 )
 if defined PT_OLD_CP chcp %PT_OLD_CP% >nul
