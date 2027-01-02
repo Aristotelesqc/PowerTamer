@@ -47,6 +47,11 @@ These features are on `dev`. They have not shipped in an official release.
   sign-in. `powertamer --uninstall` turns back on the monitors PowerTamer turned off, then removes
   the task.
 - **English and French** everywhere: window, tray, command line and the keep-awake reason.
+- **Source replacement script (clean stop only, in progress).** `install-from-source.cmd` and
+  `install.ps1 -FromSource` check prerequisites, seal a merged commit with `pt-build`, ask one
+  bound approval, and replace an existing developer-mode installation through the core's clean
+  stop path (see [`docs/cli.md`](docs/cli.md)). Forced-stop recovery and first install from
+  source are not implemented yet.
 
 ## Planned
 

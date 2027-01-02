@@ -133,3 +133,33 @@ bounded independently. Only the swap leads to a core start, through the supervis
 
 Agents can use the CLI for setup and inspection. To validate a graphical interaction,
 exercise the actual control and observe the result in the product.
+
+## Installing from source (`install-from-source.cmd` / `install.ps1 -FromSource`)
+
+On an existing installation with developer mode enabled, you can replace the installed PowerTamer
+with a merged source commit without signing keys ([ADR 0044](adr/0044-source-install-through-core.md),
+[ADR 0046](adr/0046-source-install-gates.md)):
+
+- Double-click `install-from-source.cmd` in File Explorer (starts Windows PowerShell 5.1 from
+  `System32` with `-NoProfile -ExecutionPolicy RemoteSigned`, never `Bypass`, logs to
+  `install-from-source.log` beside `install.ps1`, and pauses at the end).
+- Or run `install.ps1 -FromSource` from an ordinary (non-administrator) unpackaged terminal.
+  Without `-FromSource`, the script stops and explains that signed releases do not exist yet.
+
+Options for `install.ps1`:
+
+- `-FromSource`: required to build and install from a merged source commit.
+- `-Commit <newest|dev|checkout|<full SHA-40>>`: target commit (default: newest commit on `dev`).
+- `-Language <en|fr>`: override message catalog language (default: Windows UI language, fallback `en`).
+- `-Approve` with `-ExpectedCommit`, `-ExpectedSourceDigest`, `-ExpectedRecipeDigest`,
+  `-ExpectedInstalledVersion`, and `-ExpectedInstalledCommit`: non-interactive continuation using
+  the exact values shown in the approval message. Never looks for a newer `dev` commit.
+
+Exit codes: `0` success or user cancellation, `1` refusal or ordinary failure, `2` invalid
+arguments, `4` `AppData` virtualization probe refusal, `5` Windows blocked a program (without
+suggesting changing Smart App Control), `6` another source install is already running, `20`
+non-interactive terminal requires approval with `-Approve`.
+
+This first script slice uses only the clean stop path. When a clean stop fails or the installed
+core cannot start, it stops clearly without forcing processes closed. Forced-stop steps and swap
+recovery follow in the next slice.
