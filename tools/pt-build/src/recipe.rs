@@ -1,11 +1,10 @@
 //! How a sealed copy is built: the tools with their versions, and every input that is not in the
 //! copy itself (ADR 0029 §2). A person approves its digest together with the source.
 
-use crate::Result;
 use crate::cache::failed;
 use crate::source::{Listing, new_hasher};
 use crate::tools::{self, Tools};
-use crate::{git::Identity, sha256};
+use crate::{BuildResult, Failure, Result, git::Identity, sha256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -67,7 +66,7 @@ impl Recipe {
         cache: &Path,
         identity: &Identity,
         tool_commit: &str,
-    ) -> Result<Self> {
+    ) -> BuildResult<Self> {
         let text = |path: &str| {
             listing.sha256(path)?;
             let path = source.join(path);
@@ -83,7 +82,7 @@ impl Recipe {
             node: pinned_node(&text(".node-version")?)?,
             pnpm: pinned_pnpm(&text("apps/ui/package.json")?)?,
         };
-        let ask = |name: &str, argument: &str| {
+        let ask = |name: &str, argument: &str| -> BuildResult<String> {
             let mut command = tools.command(name, cache)?;
             settle(&mut command, &pinned.rust).arg(argument);
             tools::output(command)
@@ -92,11 +91,12 @@ impl Recipe {
         require_rust(&rustc, &pinned.rust)?;
         let node = ask("node", "--version")?;
         require_major("Node.js", &pinned.node, &node)?;
-        let pnpm = ask("pnpm", "--version").map_err(|error| {
-            format!(
-                "{error}\nWith Corepack, choose a default version first: corepack install --global pnpm@{}",
+        let pnpm = ask("pnpm", "--version").map_err(|error| match error {
+            blocked @ Failure::Blocked(_) => blocked,
+            other => Failure::Refused(format!(
+                "{other}\nWith Corepack, choose a default version first: corepack install --global pnpm@{}",
                 pinned.pnpm
-            )
+            )),
         })?;
         require_major("pnpm", &pinned.pnpm, &pnpm)?;
         let mut lockfiles = BTreeMap::new();
@@ -131,7 +131,7 @@ impl Recipe {
 
     /// Asks Node.js and pnpm for their versions again, in the folder where they build: a version
     /// manager can choose another one there. Call it on a verified copy, since they read its files.
-    pub(crate) fn require_same_in(&self, tools: &Tools, folder: &Path) -> Result<()> {
+    pub(crate) fn require_same_in(&self, tools: &Tools, folder: &Path) -> BuildResult<()> {
         for (name, expected) in [("node", &self.node), ("pnpm", &self.pnpm)] {
             let mut command = tools.command(name, folder)?;
             settle(&mut command, &self.pinned.rust).arg("--version");
@@ -139,7 +139,8 @@ impl Recipe {
             if found != *expected {
                 return Err(format!(
                     "{name} is {expected} elsewhere and {found} for PowerTamer. Make {found} the default version, then run prepare again."
-                ));
+                )
+                .into());
             }
         }
         Ok(())
@@ -244,7 +245,7 @@ fn require_major(name: &str, pinned: &str, found: &str) -> Result<()> {
 }
 
 /// Cargo and pnpm also read settings outside the copy, and they can change the result.
-fn settings(tools: &Tools, source: &Path, cache: &Path) -> Result<BTreeMap<String, String>> {
+fn settings(tools: &Tools, source: &Path, cache: &Path) -> BuildResult<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
     for (variable, file) in [
         ("USERPROFILE", ".npmrc"),
@@ -287,7 +288,8 @@ fn settings(tools: &Tools, source: &Path, cache: &Path) -> Result<BTreeMap<Strin
                     return Err(format!(
                         "{} includes other files, which the approval would not cover",
                         path.display()
-                    ));
+                    )
+                    .into());
                 }
                 found.insert(format!("cargo/{place}/{name}"), hash(&path)?);
             }
@@ -402,7 +404,7 @@ fn program_files_x86() -> Result<PathBuf> {
 
 /// The version of the newest Visual Studio C++ tools, the ones that rustc links with.
 #[cfg(windows)]
-fn msvc(_tools: &Tools, _cache: &Path) -> Result<String> {
+fn msvc(_tools: &Tools, _cache: &Path) -> BuildResult<String> {
     const MISSING: &str =
         "the Visual Studio C++ build tools were not found. Install them, then run this again.";
     let installer = program_files_x86()?.join(r"Microsoft Visual Studio\Installer\vswhere.exe");
@@ -420,14 +422,18 @@ fn msvc(_tools: &Tools, _cache: &Path) -> Result<String> {
             "-requires",
             "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
         ]);
-    let folder = tools::output(vswhere).map_err(|_| MISSING)?;
+    let folder = match tools::output(vswhere) {
+        Ok(folder) => folder,
+        Err(blocked @ Failure::Blocked(_)) => return Err(blocked),
+        Err(_) => return Err(MISSING.into()),
+    };
     if folder.is_empty() {
         return Err(MISSING.into());
     }
     let path = Path::new(&folder).join(r"VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt");
     fs::read_to_string(&path)
         .map(|text| text.trim().to_owned())
-        .map_err(|error| failed("read", &path, &error))
+        .map_err(|error| failed("read", &path, &error).into())
 }
 
 /// The newest Windows SDK that has the x64 libraries.
@@ -450,7 +456,7 @@ fn windows_sdk() -> Result<String> {
 }
 
 #[cfg(not(windows))]
-fn msvc(_tools: &Tools, _cache: &Path) -> Result<String> {
+fn msvc(_tools: &Tools, _cache: &Path) -> BuildResult<String> {
     Err("PowerTamer is only built on Windows".into())
 }
 

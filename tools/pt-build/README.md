@@ -14,15 +14,23 @@ from merged code: it refuses to work when it was built from a checkout with edit
 that is not in `dev` or `main`.
 
 ```powershell
-cargo run --locked --release -p pt-build -- prepare --commit <full SHA>
+cargo run --locked --release -p pt-build -- prepare --newest dev
+cargo run --locked --release -p pt-build -- prepare --commit checkout
+cargo run --locked --release -p pt-build -- prepare --commit <full SHA> [--installed <full SHA>]
 ```
 
 `prepare` reads `dev` and `main` from GitHub, copies the files of the commit into a sealed folder
-without running any of them, and prints a JSON object with three values: the commit, the SHA-256
-digest of the copy, and the digest of the recipe. The recipe is printed too: the commit's date and
-count, this tool's own commit, the build tools with their versions, the lock files, and the Cargo and
-npm settings outside the copy. **This is what a person approves.** An agent may show it and pass the answer on, never answer itself
-(ADR 0044 §2).
+without running any of them, and prints a JSON object with three approved values: the commit, the
+SHA-256 digest of the copy, and the digest of the recipe. The recipe is printed too: the commit's
+date and count, this tool's own commit, the build tools with their versions, the lock files, and the
+Cargo and npm settings outside the copy. **This is what a person approves.** An agent may show it
+and pass the answer on, never answer itself (ADR 0044 §2).
+
+`prepare` also reports informational fields that are **not** part of either digest: `commit_info`
+(`title` and UTC ISO-8601 `date`), `dev_commit`, `tool_behind_dev` (whether this `pt-build` commit
+is strictly behind `dev`), and, when `--installed <full SHA>` is passed, `relation_to_installed`
+(`same`, `newer`, `older`, `diverged`, or `unknown`). Equivalent summary lines are printed on
+standard error.
 
 ```powershell
 cargo run --locked --release -p pt-build -- compile --commit <full SHA> `
@@ -48,6 +56,16 @@ Cargo settings file that includes other files is refused.
 
 If a build fails, for example without a network, run `prepare` again. It gives the same digests while
 nothing changed, so the approval still holds.
+
+## Exit codes
+
+- `0`: success.
+- `1`: refusal or ordinary failure.
+- `2`: invalid command-line usage.
+- `4`: `AppData` virtualization probe failed or detected redirection (refuses before creating cache
+  directories or locks; ADR 0047 §5).
+- `5`: Windows blocked a program needed by `pt-build` or one of its children, such as a Cargo build
+  script or proc-macro (ADR 0046 §2). The message never suggests changing Smart App Control.
 
 ## Where it works
 

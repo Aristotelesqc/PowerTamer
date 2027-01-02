@@ -1,10 +1,10 @@
 //! The sealed copy of a commit: written from Git objects, named by a digest, and checked again
 //! right before the build (ADR 0029 §2).
 
-use crate::Result;
 use crate::cache::failed;
 use crate::git::{Git, TreeEntry};
 use crate::sha256::{self, Sha256};
+use crate::{BuildResult, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -31,7 +31,7 @@ struct SealedFile {
 
 impl Listing {
     /// Writes the files of `commit` in the new folder `folder`. No code of the commit runs.
-    pub(crate) fn seal(git: &Git, commit: &str, folder: &Path) -> Result<Self> {
+    pub(crate) fn seal(git: &Git, commit: &str, folder: &Path) -> BuildResult<Self> {
         let tree = git.tree(commit)?;
         check_tree(&tree)?;
         fs::create_dir(folder).map_err(|error| failed("create", folder, &error))?;

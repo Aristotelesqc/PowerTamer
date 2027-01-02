@@ -1,11 +1,11 @@
 //! Second step, after a person approved the exact source and recipe: builds the sealed copy.
 
-use crate::Result;
 use crate::cache::{Cache, failed};
 use crate::package::{self, Compatibility};
 use crate::prepare::{Prepared, own_commit};
 use crate::recipe::Recipe;
 use crate::tools::{self, Tools};
+use crate::{BuildResult, Result};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -18,9 +18,9 @@ pub(crate) struct Approval {
     pub(crate) recipe_digest: String,
 }
 
-pub(crate) fn run(approval: &Approval) -> Result<String> {
+pub(crate) fn run(root: &Path, approval: &Approval) -> BuildResult<String> {
     let tool_commit = own_commit()?;
-    let cache = Cache::open(&Cache::default_root()?)?;
+    let cache = Cache::open(root)?;
     let tools = Tools::new(cache.root())?;
     build(&cache, &tools, approval, tool_commit)
 }
@@ -30,7 +30,7 @@ pub(crate) fn build(
     tools: &Tools,
     approval: &Approval,
     tool_commit: &str,
-) -> Result<String> {
+) -> BuildResult<String> {
     let prepared = approved(cache, approval)?;
     // Last look before any code of the commit runs. The recipe also names this tool, which `prepare`
     // found merged.
@@ -64,7 +64,7 @@ pub(crate) fn build(
     recipe.require_same_in(tools, &interface)?;
     // A `pnpm-workspace.yaml` in a folder above would otherwise take over, also in the `pnpm build`
     // that Tauri starts.
-    let command = |name: &str, folder: &Path, args: &[&str]| {
+    let command = |name: &str, folder: &Path, args: &[&str]| -> BuildResult<()> {
         let mut command = recipe.command(tools, name, folder, &target)?;
         command
             .args(args)
@@ -126,7 +126,7 @@ fn approved(cache: &Cache, approval: &Approval) -> Result<Prepared> {
 /// Checks that the core and `pwrtmr` carry the approved commit and that the core calls itself a local
 /// build, and returns its version. `pwrtmr` is not run: its `--version` also asks the core that runs
 /// in this session, which is the installed one. The window only shows a short commit.
-fn require_identity(tools: &Tools, release: &Path, commit: &str) -> Result<String> {
+fn require_identity(tools: &Tools, release: &Path, commit: &str) -> BuildResult<String> {
     for name in [package::CORE, package::CLIENT] {
         let program = release.join(name);
         let content = fs::read(&program).map_err(|error| failed("read", &program, &error))?;
@@ -134,7 +134,7 @@ fn require_identity(tools: &Tools, release: &Path, commit: &str) -> Result<Strin
             .windows(commit.len())
             .any(|part| part == commit.as_bytes())
         {
-            return Err(format!("{name} does not carry commit {commit}"));
+            return Err(format!("{name} does not carry commit {commit}").into());
         }
     }
     let mut command = tools.command_at(&release.join(package::CORE), release);
@@ -142,7 +142,7 @@ fn require_identity(tools: &Tools, release: &Path, commit: &str) -> Result<Strin
     let line = tools::output(command)?;
     local_version(&line)
         .map(str::to_owned)
-        .ok_or_else(|| format!("unexpected build identity: {line}"))
+        .ok_or_else(|| format!("unexpected build identity: {line}").into())
 }
 
 fn local_version(line: &str) -> Option<&str> {

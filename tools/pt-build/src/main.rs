@@ -13,9 +13,17 @@
 
 mod cache;
 mod compile;
+mod failure;
 mod git;
 mod job;
 mod package;
+#[cfg(windows)]
+#[allow(
+    dead_code,
+    reason = "Only the Known Folder helpers are used by the builder"
+)]
+#[path = "../../../crates/powertamer/src/paths.rs"]
+mod paths;
 mod prepare;
 mod recipe;
 #[path = "../../../crates/powertamer/src/updater/sha256.rs"]
@@ -23,6 +31,11 @@ mod recipe;
 mod sha256;
 mod source;
 mod tools;
+#[cfg(windows)]
+#[path = "../../../crates/powertamer/src/updater/virtualization.rs"]
+mod virtualization;
+
+use failure::{BuildResult, Failure};
 
 use std::process::ExitCode;
 
@@ -31,7 +44,7 @@ type Result<T> = std::result::Result<T, String>;
 
 const USAGE: &str = "\
 Usage:
-  pt-build prepare --commit <full SHA>
+  pt-build prepare (--commit <full SHA | checkout> | --newest dev) [--installed <full SHA>]
   pt-build compile --commit <full SHA> --source-digest <SHA-256> --recipe-digest <SHA-256>
 
 Only commits already merged into dev or main of Aristotelesqc/PowerTamer are accepted.
@@ -39,8 +52,18 @@ The result is printed as JSON on standard output, and the progress on standard e
 
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
-    Prepare { commit: String },
+    Prepare {
+        target: Target,
+        installed: Option<String>,
+    },
     Compile(compile::Approval),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    NewestDev,
+    Checkout,
+    Commit(String),
 }
 
 fn main() -> ExitCode {
@@ -51,10 +74,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = job::end_children_with_this_process().and_then(|()| match request {
-        Request::Prepare { commit } => prepare::run(&commit),
-        Request::Compile(approval) => compile::run(&approval),
-    });
+    let result = execute(request);
     match result {
         Ok(json) => {
             println!("{json}");
@@ -62,19 +82,29 @@ fn main() -> ExitCode {
         }
         Err(reason) => {
             eprintln!("pt-build: {reason}");
-            ExitCode::FAILURE
+            reason.exit_code()
         }
+    }
+}
+
+fn execute(request: Request) -> BuildResult<String> {
+    // Neither path may open the build cache or spawn a tool until the roots are verified.
+    let root = cache::checked_root()?;
+    job::end_children_with_this_process()?;
+    match request {
+        Request::Prepare { target, installed } => prepare::run(&root, target, installed.as_deref()),
+        Request::Compile(approval) => compile::run(&root, &approval),
     }
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Request> {
     let command = args.next().ok_or("a command is required")?;
     let names: &[&str] = match command.as_str() {
-        "prepare" => &["--commit"],
+        "prepare" => &["--commit", "--newest", "--installed"],
         "compile" => &["--commit", "--source-digest", "--recipe-digest"],
         _ => return Err(format!("unknown command {command:?}")),
     };
-    let mut values = vec![None; names.len()];
+    let mut values = [None, None, None];
     while let Some(name) = args.next() {
         let index = names
             .iter()
@@ -85,27 +115,45 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request> {
             .ok_or_else(|| format!("{name} needs a value"))?
             .to_ascii_lowercase();
         // A short SHA is never an identity (ADR 0029 §2).
-        let length = if index == 0 { 40 } else { 64 };
-        if value.len() != length || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        let length = if matches!(name.as_str(), "--commit" | "--installed") {
+            40
+        } else {
+            64
+        };
+        let selector = command == "prepare"
+            && matches!(
+                (name.as_str(), value.as_str()),
+                ("--commit", "checkout") | ("--newest", "dev")
+            );
+        if name == "--newest" && !selector {
+            return Err("--newest accepts only dev".into());
+        }
+        if !selector
+            && (value.len() != length || !value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
             return Err(format!("{name} needs {length} hexadecimal characters"));
         }
         if values[index].replace(value).is_some() {
             return Err(format!("{name} is given twice"));
         }
     }
-    let mut values = names
-        .iter()
-        .zip(values)
-        .map(|(name, value)| value.ok_or_else(|| format!("{name} is required")));
-    let mut next = || values.next().expect("one value per option");
-    let commit = next()?;
+    let [commit, second, third] = values;
     if command == "prepare" {
-        return Ok(Request::Prepare { commit });
+        let target = match (commit, second) {
+            (None, Some(_)) => Target::NewestDev,
+            (Some(value), None) if value == "checkout" => Target::Checkout,
+            (Some(value), None) => Target::Commit(value),
+            _ => return Err("specify exactly one of --commit or --newest".into()),
+        };
+        return Ok(Request::Prepare {
+            target,
+            installed: third,
+        });
     }
     Ok(Request::Compile(compile::Approval {
-        commit,
-        source_digest: next()?,
-        recipe_digest: next()?,
+        commit: commit.ok_or("--commit is required")?,
+        source_digest: second.ok_or("--source-digest is required")?,
+        recipe_digest: third.ok_or("--recipe-digest is required")?,
     }))
 }
 
@@ -124,9 +172,22 @@ mod tests {
         assert_eq!(
             parsed(&["prepare", "--commit", &commit.to_uppercase()]),
             Ok(Request::Prepare {
-                commit: commit.clone()
+                target: Target::Commit(commit.clone()),
+                installed: None
             })
         );
+        for (option, value, target) in [
+            ("--newest", "dev", Target::NewestDev),
+            ("--commit", "checkout", Target::Checkout),
+        ] {
+            assert_eq!(
+                parsed(&["prepare", "--installed", &commit, option, value]),
+                Ok(Request::Prepare {
+                    target,
+                    installed: Some(commit.clone())
+                })
+            );
+        }
         let compile = [
             "compile",
             "--recipe-digest",
@@ -148,6 +209,19 @@ mod tests {
             &[][..],
             &["install"],
             &["prepare"],
+            &["prepare", "--commit", &commit, "--newest", "dev"],
+            &["prepare", "--newest", "main"],
+            &["prepare", "--newest", "dev", "--installed", &commit[..7]],
+            &["prepare", "--newest", "dev", "--newest", "dev"],
+            &[
+                "compile",
+                "--commit",
+                "checkout",
+                "--source-digest",
+                &digest,
+                "--recipe-digest",
+                &digest,
+            ],
             &["prepare", "--commit"],
             &["prepare", "--commit", "dev"],
             &["prepare", "--commit", &commit[..7]],
