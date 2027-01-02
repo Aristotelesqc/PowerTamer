@@ -290,6 +290,33 @@ fn precheck_with(
     }))
 }
 
+/// The request dispatcher already checked virtualization and took the shared lease.
+/// Before building there is no package to verify and no approval to change the installation.
+fn readiness_with(
+    env: &BuildIdentity<'_>,
+    registry: &dyn UninstallRegistry,
+    inspect: impl FnOnce(&Path) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    let root = match install_env::check_install_folder_with_probe(
+        env.exe_path,
+        env.data_dir,
+        registry,
+        false,
+    ) {
+        InstallEligibility::Eligible(dir) => dir,
+        InstallEligibility::Unavailable(reason) => return Err(unavailable(reason, None)),
+    };
+    let mut result = inspect(&root)?;
+    result["source_install_version"] = json!(SOURCE_INSTALL_VERSION);
+    result["installed_version"] = json!(env.running_semver);
+    result["installed_commit"] = json!(env.running_commit);
+    result["developer_mode"] = json!(source_package::source_install_developer_mode(
+        env.channel,
+        env.saved_developer_mode
+    ));
+    Ok(result)
+}
+
 /// Production entry point for `updates.source_install_precheck`.
 pub(crate) fn handle_precheck(data_dir: &Path, params: &Value) -> Result<Value, RpcError> {
     let exe_path = std::env::current_exe().map_err(|_| unavailable("not_installed", None))?;
@@ -302,6 +329,9 @@ pub(crate) fn handle_precheck(data_dir: &Path, params: &Value) -> Result<Value, 
         exe_path: &exe_path,
         data_dir,
     };
+    if params == &json!({}) {
+        return readiness_with(&env, &HkcuUninstallRegistry, super::readiness::snapshot);
+    }
     precheck_with(params, &env, &HkcuUninstallRegistry, || {
         virtualization::probe_own_folders(data_dir)
     })
@@ -1653,5 +1683,55 @@ mod tests {
         assert!(!tx::tx_path(&f.data).exists());
         assert!(!tx::source_stage_dir(&f.data, &f.pkg_digest).exists());
         assert!(f.ext_pkg.exists());
+    }
+
+    #[test]
+    fn readiness_returns_identity_and_snapshot_without_writing_files() {
+        let f = Fixture::new("readiness-clean");
+        let before_data: Vec<_> = fs::read_dir(&f.data).unwrap().collect();
+        let before_install: Vec<_> = fs::read_dir(&f.install).unwrap().collect();
+        let result = readiness_with(&f.env(), &f.registry(), |root| {
+            assert_eq!(
+                install_env::normalize_for_compare(root),
+                install_env::normalize_for_compare(&f.install)
+            );
+            Ok(json!({
+                "core": {
+                    "running": true,
+                    "from_install_folder": false,
+                    "folder": "C:\\other",
+                    "pid": 4242
+                },
+                "other_session_active": false,
+                "can_outlive_caller": true
+            }))
+        })
+        .unwrap();
+        assert_eq!(result["source_install_version"], SOURCE_INSTALL_VERSION);
+        assert_eq!(result["installed_version"], f.env().running_semver);
+        assert_eq!(result["installed_commit"], json!(f.env().running_commit));
+        assert_eq!(result["developer_mode"], true);
+        assert_eq!(result["core"]["running"], true);
+        assert_eq!(result["core"]["from_install_folder"], false);
+        assert_eq!(result["core"]["folder"], "C:\\other");
+        assert_eq!(result["core"]["pid"], 4242);
+        assert_eq!(result["other_session_active"], false);
+        assert_eq!(result["can_outlive_caller"], true);
+        assert_eq!(fs::read_dir(&f.data).unwrap().count(), before_data.len());
+        assert_eq!(
+            fs::read_dir(&f.install).unwrap().count(),
+            before_install.len()
+        );
+    }
+
+    #[test]
+    fn readiness_refuses_not_installed_without_inspecting() {
+        let f = Fixture::new("readiness-not-installed");
+        let err = readiness_with(&f.env(), &FixedRegistry(None), |_| {
+            panic!("must not inspect when not installed")
+        })
+        .unwrap_err();
+        assert_eq!(err.error_code, ErrorCode::ActionUnavailable);
+        assert_eq!(reason_of(&err), "not_installed");
     }
 }

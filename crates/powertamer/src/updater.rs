@@ -19,6 +19,8 @@ pub(crate) mod lock;
 pub(crate) mod machine;
 pub(crate) mod manifest;
 pub(crate) mod net;
+#[cfg(windows)]
+pub(crate) mod readiness;
 pub(crate) mod schemas;
 pub(crate) mod semver;
 #[cfg(windows)]

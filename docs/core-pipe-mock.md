@@ -236,10 +236,26 @@ self-probe against the resolved `data_dir` before creating any directory or acqu
 with path-free `detail`, exit 5, without touching locks or `updates\`). It then acquires locks per
 method:
 
+- `core.close_window` takes a non-blocking shared `update.lock` lease and requires empty parameters
+  (`invalid_params`, exit 11, otherwise). It looks up only the real `PowerTamerCoreWindow` (a mock
+  window never counts) without contacting the pipe, verifies same-session, same-user ownership and
+  basename `powertamer.exe`, and requires the executable to reside in this build's registered
+  install folder. It returns `{ "closed": false }` when no core runs, refuses a core from elsewhere
+  with `core_outside_install_folder` (exit 5), and fails closed with `core_window_unknown` (exit 5)
+  on ambiguous or mismatched windows. For a matching core it posts `WM_CLOSE` asynchronously and
+  waits up to 30 seconds, returning `{ "closed": true }` on exit or `timeout` with
+  `stage: "exiting"` (exit 12).
 - `updates.source_install_precheck` takes a non-blocking shared `update.lock` lease (same as
-  `core.status`, `section.get`, and `section.action`). It accepts the same `SourceInstallParams`
-  object, stops nothing and copies nothing. It writes nothing except the lock file, when it is
-  missing, and the probe's short-lived files in `%APPDATA%` and `%LOCALAPPDATA%`. It checks installed
+  `core.status`, `core.close_window`, `section.get`, and `section.action`). With `{}` (readiness
+  mode, no package required), it never contacts the pipe, checks the installed folder without
+  writing a probe file, inspects only `PowerTamerCoreWindow` (a mock window never counts), checks
+  `other_session_active`, and probes `can_outlive_caller` with a suspended child created with
+  `CREATE_BREAKAWAY_FROM_JOB` and inspected via `IsProcessInJob` (running no application code and
+  terminating the probe immediately). It returns
+  `{ source_install_version, installed_version, installed_commit, developer_mode, core: { running, from_install_folder, folder, pid }, other_session_active, can_outlive_caller }`.
+  With a `SourceInstallParams` object, it stops nothing and copies nothing. In either mode it
+  writes nothing except the lock file, when it is missing, and the probe's short-lived files in
+  `%APPDATA%` and `%LOCALAPPDATA%`. In package mode it checks installed
   location (without writing a probe file), running executable version/commit, the fail-closed MSIX
   `LocalCache` self-probe, developer mode, `package_path` outside `updates\source\`, read-only
   package verification and bound commit/source/package digests, and live on-disk schema versions

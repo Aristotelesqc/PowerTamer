@@ -41,13 +41,17 @@ removal. When the core could not confirm that its monitors are on again, a messa
 
 - `pwrtmr --help` or `pwrtmr <command> --help` shows English or French help.
   Running `pwrtmr` without a command prints help on standard error and exits 2 (`missing_arg`).
-- `pwrtmr --version` prints the client identity and the matching core identity when online.
+- `pwrtmr --version` prints the client identity and the matching core identity when online. When
+  the real pipe belongs to a `powertamer.exe` of the same user and session from another folder, it
+  prints only `pwrtmr`'s own identity.
 - `pwrtmr status` asks the core for its Status section. Success prints
   `status=ok running=true commit=<commit>`. Use `--json` for the snapshot. If the pipe is unavailable,
-  the standalone check reports whether this session has a core. A result with
+  or belongs to a `powertamer.exe` of the same user and session from another folder, the standalone
+  check reports whether this session has a core using the installed files. A result with
   `source=saved` confirms only presence or absence, never responsiveness. `commit` is the full
-  commit of the running core or, when none runs, of the installed files. A build made without Git
-  has none.
+  commit of the running core or, when none runs (or another folder's core holds the pipe), of the
+  installed files. A build made without Git has none. Other commands and `--mock-pipe` still fail
+  with `peer_check_failed` (exit 13) when the peer is from another folder.
 - `pwrtmr start [--no-wait]` starts the core in the background, without opening a window, and waits
   until it answers. It prints `status=started core_version=<version>`, or `status=already_running`
   when a core already answers. The started core stays when the console, the caller or its job ends.
@@ -115,10 +119,14 @@ without bringing Settings forward. This flag cannot be combined with another act
 The installer-only `--installer-stop` flag marks a quit as maintenance, preserving lighting
 restoration for the successor. It grants no additional permissions. The client invokes
 `powertamer.exe --request --client-build <identity>` with redirected standard handles.
-The standalone methods are `core.status` with empty parameters, `section.get` from the saved
-settings, and `section.action`, which only says why the action cannot run without a core. Two more
-serve only `install.ps1 -FromSource`: `updates.source_install_precheck` and
-`updates.source_install_swap` (see [core-pipe-mock.md](core-pipe-mock.md)). It reads one request
+The standalone methods are `core.status` with empty parameters, `core.close_window` with empty
+parameters (posts `WM_CLOSE` only to the real `PowerTamerCoreWindow` owned by this installed program
+in this session and waits up to 30 seconds; a core from elsewhere answers
+`core_outside_install_folder`, exit 5), `section.get` from the saved settings, and `section.action`,
+which only says why the action cannot run without a core. Two more serve only
+`install.ps1 -FromSource`: `updates.source_install_precheck` (readiness mode with `{}` and package
+mode with `SourceInstallParams`) and `updates.source_install_swap` (see
+[core-pipe-mock.md](core-pipe-mock.md)). It reads one request
 envelope (at most 256 KiB) and returns one response without a length prefix. It reads the request
 first, then takes the update lock: shared, or exclusive for the swap. Standard input and output are
 bounded independently. Only the swap leads to a core start, through the supervisor.
