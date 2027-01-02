@@ -293,8 +293,8 @@
       onpointercancel={handlePlotPointerUp}
     >
       {#each TICKS as tick (tick)}
-        {@const gx = toX(tick)}
-        {@const gy = toY(tick)}
+        {const gx = $derived(toX(tick))}
+        {const gy = $derived(toY(tick))}
         <line class="plot-grid" x1="0" y1={gy} x2={PLOT_W} y2={gy} />
         <line class="plot-grid" x1={gx} y1="0" x2={gx} y2={PLOT_H} />
         <text class="plot-tick plot-tick-y u-tabular" x="-6" y={gy + 3}>{tick}</text>
@@ -313,9 +313,9 @@
       {/if}
 
       {#each curve.points as point, idx (idx)}
-        {@const px = toX(point.temp)}
-        {@const py = toY(point.speed)}
-        {@const isSelected = idx === safeIndex}
+        {const px = $derived(toX(point.temp))}
+        {const py = $derived(toY(point.speed))}
+        {const isSelected = $derived(idx === safeIndex)}
         <g
           class="plot-point"
           data-selected={isSelected ? 'true' : undefined}

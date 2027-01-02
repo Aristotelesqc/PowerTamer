@@ -415,7 +415,7 @@
 
 
 {#snippet thresholdCell(pair: DrowsyPair, field: Threshold, direction: string, errorId: string | undefined)}
-  {@const value = values[field.field]}
+  {const value = $derived(values[field.field])}
   <div class="threshold-cell">
     <small class="cell-label" aria-hidden="true">{t(direction)}</small>
     <div class="value-unit">
@@ -453,8 +453,8 @@
           <small class="column-leave">{t('tiers-column-leave')}</small>
           {#key editorVersion}
             {#each DROWSY_PAIRS as pair (pair.id)}
-              {@const error = pairError(pair)}
-              {@const errorId = error ? `${id}-${pair.id}-error` : undefined}
+              {const error = $derived(pairError(pair))}
+              {const errorId = $derived(error ? `${id}-${pair.id}-error` : undefined)}
               <div class="metric-pair" role="group" aria-labelledby={`${id}-${pair.id}`}>
                 <div class="metric-label">
                   <span id={`${id}-${pair.id}`}>{t(pair.metric)}</span>
@@ -511,11 +511,11 @@
     <p>{t('ui-review-draft-message')}</p>
     <dl class="review-values">
       {#each DROWSY_FIELDS as field (field)}
-        {@const current = confirmed[field]}
-        {@const proposed = changes[field]}
-        {@const operation = replacement?.patches[field]}
+        {const current = $derived(confirmed[field])}
+        {const proposed = $derived(changes[field])}
+        {const operation = $derived(replacement?.patches[field])}
         {#if operation || proposed !== undefined || current !== draftSnapshot.desired_settings.values[field]?.value}
-          {@const setting = reviewSetting(field)}
+          {const setting = $derived(reviewSetting(field))}
           <dt>{t(setting.label)}</dt>
           <dd>
             {drowsyAvailable ? formatSetting(current, setting.format) : t('tiers-setting-unavailable')}

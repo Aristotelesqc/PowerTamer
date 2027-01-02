@@ -176,23 +176,95 @@ missing config lease takes precedence. Check takes an empty object. Set mode tak
 and `{ "target": { "version": "...", "label": "...", "channel": "..." } }` matching the
 confirmed offer. It remains unavailable until the resident can hand off its lock safely.
 `updates.install_source` ([ADR 0044](adr/0044-source-install-through-core.md) §§1–3,
-[ADR 0046](adr/0046-source-install-gates.md) §1) waives `non_release_build`, empty `TRUSTED_KEYS`
-and the version-newer check, while keeping `not_installed`, `install_location_unsupported`,
-`developer_mode_off` and all hard safety gates (including an open installed mock). It requires
-`expected_revision` and
-`{ "package_path", "expected_commit", "expected_source_digest", "expected_installed_version", "expected_installed_commit" }`
-with full lowercase hex `SHA-40` commits and `SHA-256` source digest, and refuses with
-`installed_build_mismatch` when the running executable version or commit differs. It copies the
-verified package to `updates\source\<package_digest>\` (separate from signed `updates\staged\`),
-cleans up only that internal copy on completion, refusal or failure, and never deletes or modifies
-the caller's `package_path`. A `package_path` that is `updates\source\` or lies inside it is
-refused with the reason `invalid_package_path`, and nothing in it is deleted. The most recent outcome is exposed in
-`observed_context.updates.last_source_install` (`null` until a source install runs, otherwise
+[ADR 0046](adr/0046-source-install-gates.md) §1,
+[ADR 0047](adr/0047-background-source-preparation.md) §§1–2, 5) waives `non_release_build`, empty
+`TRUSTED_KEYS` and the version-newer check, while keeping `not_installed`,
+`install_location_unsupported`, `developer_mode_off` and all hard safety gates (including an open
+installed mock). Before staging, copying or stopping the core, it resolves Known Folders
+(`FOLDERID_RoamingAppData` and `FOLDERID_LocalAppData`), confirms `data_dir` matches
+`<LOCALAPPDATA>\PowerTamer`, runs a fail-closed MSIX `LocalCache` virtualization self-probe and
+refuses with `appdata_virtualized` or `virtualization_probe_failed` (no bypass flag, no raw paths
+in logs or state). When the probe is indeterminate, `detail` carries one of the fixed path-free
+codes `folder_unknown`, `root_mismatch`, `write_failed`, `scan_failed`, or `cleanup_failed`. It
+requires `expected_revision` and
+`{ "package_path", "expected_commit", "expected_source_digest", "expected_package_digest", "expected_installed_version", "expected_installed_commit" }`
+with full lowercase hex `SHA-40` commits and canonical `SHA-256` source and package digests. It
+refuses with `expected_package_digest_mismatch` in both Phase 1 and Phase 2 when the verified
+package's `manifest.json` `SHA-256` disagrees (no raw paths in logs or state), and with
+`installed_build_mismatch` when the running executable version or commit differs. `stable` and
+`pr` builds never ship `tools\pt-build.exe`, while any running build accepts optional
+`tools\pt-build.exe` in a verified `local` source package (same regular-file, no-reparse-point,
+size and `SHA-256` checks as `cli\pwrtmr.exe`) and backs up, restores on rollback, or removes an
+old `tools\pt-build.exe` (and empty `tools\`) when replaced by a signed build; signed
+`updates\staged\` manifests remain unchanged. It copies the verified package to
+`updates\source\<package_digest>\` (separate from
+signed `updates\staged\`), cleans up only that internal copy on completion, refusal or failure, and
+never deletes or modifies the caller's `package_path`. A `package_path` that is `updates\source\` or
+lies inside it is refused with the reason `invalid_package_path`, and nothing in it is deleted. The
+most recent outcome is exposed in `observed_context.updates.last_source_install` (`null` until a
+source install runs, otherwise
 `{ outcome, version, commit, source_digest, package_digest, error_code, reason, completed_at_utc }`,
 where `version` and `package_digest` are `null` when an early refusal happened before package
 verification and `reason` is an optional structured snake_case token).
 Failed source first-starts are tracked by package digest, never by version, leaving signed channel
 high-water marks and `failed_auto_version` untouched.
+
+For `install.ps1 -FromSource` and recovery after a forced stop ([ADR
+0044 §4](adr/0044-source-install-through-core.md#4-when-the-clean-stop-fails-the-steps-of-decision-5c),
+[ADR 0035 §3](adr/0035-command-line-client.md#3-the-internal-channel-powertamerexe---request)),
+the installed `powertamer.exe --request --client-build <identity>` channel parses and validates the
+bounded JSON request and `--client-build` identity first. For `updates.source_install_precheck` and
+`updates.source_install_swap` only, it runs the fail-closed MSIX `LocalCache` virtualization
+self-probe against the resolved `data_dir` before creating any directory or acquiring
+`update.lock` / `staging.lock` (returning `appdata_virtualized` or `virtualization_probe_failed`
+with path-free `detail`, exit 5, without touching locks or `updates\`). It then acquires locks per
+method:
+
+- `updates.source_install_precheck` takes a non-blocking shared `update.lock` lease (same as
+  `core.status`, `section.get`, and `section.action`). It accepts the same `SourceInstallParams`
+  object, stops nothing, copies nothing, and writes nothing to `updates\`. It checks installed
+  location (without writing a probe file), running executable version/commit, the fail-closed MSIX
+  `LocalCache` self-probe, developer mode, `package_path` outside `updates\source\`, read-only
+  package verification and bound commit/source/package digests, and live on-disk schema versions
+  against `schema_ceilings`. On success it returns
+  `{ source_install_version, developer_mode, installed_version, installed_commit, package: { version, commit, source_digest, package_digest, commit_date, commit_subject } }`;
+  on refusal it returns `action_unavailable` (exit 5) with `unavailable_reason` (such as
+  `not_installed`, `install_location_unsupported`, `installed_build_mismatch`,
+  `appdata_virtualized`, `virtualization_probe_failed` with path-free `detail`,
+  `developer_mode_off`, `invalid_package_path`, `identity_mismatch`,
+  `expected_package_digest_mismatch`, `unsupported_source_install`, `schema_too_new`, or
+  `schema_unreadable`), or `invalid_params` (exit 11).
+- `updates.source_install_swap` takes `staging.lock`, then `update.lock` exclusively without
+  waiting and without ever taking a shared lease first (returning `staging_locked` or
+  `update_in_progress`, exit 5, if either is held). It refuses with `core_still_running` while a
+  core runs in this session, then repeats the fail-closed virtualization check before any
+  install-folder probe, transaction cleanup, recovery, or `updates\state.json` write. It inspects
+  `update-tx.json`: cleaning `Staging` (recording `interrupted_before_swap` for `local`
+  transactions) and `Committed`, or spawning recovery as at an ordinary start and refusing
+  (`interrupted_swap_recovery_started` / `interrupted_swap_recovery_failed`) on `BackingUp`,
+  `Swapping`, `Verifying`, or `RollingBack` (recovery handoff only starts the supervisor, which
+  waits for the parent process to exit; the caller must verify completion separately), and failing
+  closed with `tx_unreadable`. It repeats the full pre-check plus `other_session_active` under the
+  exclusive lock, copies into `updates\source\<package_digest>\`, writes `update-tx.json` and the
+  known-good supervisor copy, and spawns the supervisor with the inherited exclusive `update.lock`
+  handle. Once acknowledged, it returns
+  `{ status: "handed_off", tx_id, package_digest, version, commit }`. On `NotRunning` spawn failure
+  it removes the transaction and internal copy without touching the caller's package or signed
+  `updates\staged\`. On an unresolved supervisor it drops the parent's `update.lock` handle and
+  polls non-blocking exclusive reacquisition under the same bounded budget as ADR 0038 §3 while
+  keeping the supervisor and `staging.lock` alive:
+  - if Windows is ending the session, it preserves `update-tx.json` and the internal copy, leaves
+    `updates\state.json` untouched, and returns `session_end`;
+  - if another holder still holds `update.lock` when the budget expires, it preserves both, leaves
+    `updates\state.json` untouched, and returns `supervisor_unresolved`;
+  - if exclusive `update.lock` is reacquired and `update-tx.json` is absent or still `Staging`
+    (and cleanup succeeds), it cleans up the transaction and internal copy, records
+    `supervisor_spawn_failed` in `updates\state.json`, and returns `supervisor_spawn_failed`;
+  - if exclusive `update.lock` is reacquired and `update-tx.json` is past `Staging`,
+    corrupt/unreadable, or cannot be cleaned, it preserves both and returns `journal_unreconciled`
+    for reconciliation at next startup.
+  Refusals recorded before handing off update `updates\state.json`'s `last_source_install` without
+  touching `failed_auto_version` or signed high-water marks.
 A configured resident checks at startup in Ask and Automatic. Manual schedules no check. The UI never decides eligibility itself (ADR 0006): it shows
 these actions and their reasons as the core reports them. The `update_channel` and
 `developer_mode` settings arrive with the ADR 0027 slice.

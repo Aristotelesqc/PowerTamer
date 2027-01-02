@@ -28,7 +28,7 @@ use super::{
     install_env,
     lock::{LockError, StagingLease, UpdateLease, UpdateLock},
     machine::{GateInputs, UpdaterState, blocked_by},
-    manifest::{Channel, State, UpdateError},
+    manifest::{Channel, State, UpdateError, valid_sha256},
     schemas::DiskSchemas,
     semver::SemVer,
     source_package::{self, ExpectedSourceIdentity, VerifiedSourcePackage},
@@ -36,6 +36,7 @@ use super::{
     startup,
     store::updates_dir,
     tx,
+    virtualization::{self, VirtualizationStatus},
 };
 #[cfg(powertamer_mock)]
 use crate::mock_gate::LaunchesClosed;
@@ -44,7 +45,7 @@ use crate::{journal::store::JournalWriter, platform::wts, workers::MonitorWorker
 const EXCLUSIVE_RETRY_ATTEMPTS: usize = 5;
 const EXCLUSIVE_RETRY_DELAY: Duration = Duration::from_millis(20);
 /// ADR 0038 §3 (owner decision D1): how long Phase 2 polls to take the shared lease back.
-const SHARED_REACQUIRE_BUDGET: Duration = Duration::from_secs(5);
+pub(super) const SHARED_REACQUIRE_BUDGET: Duration = Duration::from_secs(5);
 const SHARED_REACQUIRE_DELAY: Duration = Duration::from_millis(50);
 
 /// Polls for the shared lease without blocking on it. Nothing is written and no binary is
@@ -58,7 +59,7 @@ fn reacquire_shared_with(
 }
 
 /// Polls a non-blocking lock attempt until it succeeds, the budget ends, or the session ends.
-fn poll_lock(
+pub(super) fn poll_lock(
     budget: Duration,
     session_ending: impl Fn() -> bool,
     mut attempt: impl FnMut() -> Result<UpdateLease, LockError>,
@@ -84,7 +85,7 @@ pub(crate) enum LockLost {
 
 /// Whether Windows is shutting down or signing out. Read without the message loop, which is
 /// busy with the handoff, so nothing re-enters the window procedure.
-fn session_ending() -> bool {
+pub(super) fn session_ending() -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
@@ -102,6 +103,16 @@ fn session_ending() -> bool {
 pub(crate) enum HandoffResult {
     CommittedAndExiting,
     Refused(InstallRefusal),
+    RefusedWithReason(InstallRefusal, &'static str),
+}
+
+impl HandoffResult {
+    pub(crate) fn refused(refusal: InstallRefusal, reason: Option<&'static str>) -> Self {
+        match reason {
+            Some(reason) => Self::RefusedWithReason(refusal, reason),
+            None => Self::Refused(refusal),
+        }
+    }
 }
 
 /// Owned copy of [`PrepareInputs`] sent across the thread hop to the window thread.
@@ -321,7 +332,7 @@ pub(crate) enum Phase2Outcome {
     SpawnedSupervisor,
     /// Phase 2 failed before spawn and shared `update.lock` was re-acquired; roll back quit and
     /// resume normal operation with the staged build preserved.
-    AbortedKeepRunning(InstallRefusal),
+    AbortedKeepRunning(InstallRefusal, Option<&'static str>),
     /// Phase 2 failed and shared `update.lock` could not be taken back within
     /// [`SHARED_REACQUIRE_BUDGET`]; log `update_lock_lost` with the cause and exit without a
     /// supervisor. The holder is never assumed to restart PowerTamer (ADR 0038 §3, D1).
@@ -414,7 +425,7 @@ fn phase2_handoff_with(
                 return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
                     Ok(shared) => {
                         *slot = Some(shared);
-                        Phase2Outcome::AbortedKeepRunning(refusal)
+                        Phase2Outcome::AbortedKeepRunning(refusal, None)
                     }
                     Err(lost) => Phase2Outcome::ExitWithoutSupervisor(refusal, lost),
                 };
@@ -447,7 +458,7 @@ fn phase2_handoff_with(
             return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
                 Ok(shared) => {
                     *slot = Some(shared);
-                    Phase2Outcome::AbortedKeepRunning(err.refusal)
+                    Phase2Outcome::AbortedKeepRunning(err.refusal, err.reason)
                 }
                 Err(lost) => Phase2Outcome::ExitWithoutSupervisor(err.refusal, lost),
             };
@@ -491,7 +502,7 @@ fn phase2_handoff_with(
         return match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
             Ok(shared) => {
                 *slot = Some(shared);
-                Phase2Outcome::AbortedKeepRunning(refusal)
+                Phase2Outcome::AbortedKeepRunning(refusal, None)
             }
             Err(lost) => Phase2Outcome::ExitWithoutSupervisor(refusal, lost),
         };
@@ -548,7 +559,7 @@ fn resolve_unacked_supervisor(
     match reacquire_shared_with(lock, SHARED_REACQUIRE_BUDGET, session_ending) {
         Ok(shared) => {
             *slot = Some(shared);
-            Phase2Outcome::AbortedKeepRunning(refusal)
+            Phase2Outcome::AbortedKeepRunning(refusal, None)
         }
         Err(lost) => Phase2Outcome::ExitWithoutSupervisor(refusal, lost),
     }
@@ -738,7 +749,9 @@ impl Resident {
         handoff_ctx.trigger.request_updater_quit(pending)?;
         match reply_rx.blocking_recv() {
             Ok(HandoffResult::CommittedAndExiting) => Ok(()),
-            Ok(HandoffResult::Refused(refusal)) => Err(refusal),
+            Ok(HandoffResult::Refused(refusal) | HandoffResult::RefusedWithReason(refusal, _)) => {
+                Err(refusal)
+            }
             Err(_) => Err(InstallRefusal {
                 error: UpdateError::InProgress,
                 blocked_by: blocked_by(gates),
@@ -748,16 +761,19 @@ impl Resident {
     }
 
     /// Runs Phase 1 and Phase 2 for a caller-approved `local` source package (ADR 0044 §§1–2,
-    /// ADR 0038 §3).
+    /// ADR 0038 §3, ADR 0047 §§2, 5).
     ///
-    /// Copies the external `package_path` into `updates\source\<package_digest>\` (strictly
-    /// separate from ADR 0036 `updates\staged\`) and cleans up only that internal copy on any
-    /// refusal or failure. Never modifies or deletes `package_path`.
+    /// Probes Known Folders (`FOLDERID_RoamingAppData` / `FOLDERID_LocalAppData`) and `data_dir`
+    /// for MSIX virtualization and binds `expected_package_digest` in both phases. Copies the
+    /// external `package_path` into `updates\source\<package_digest>\` (strictly separate from
+    /// ADR 0036 `updates\staged\`) and cleans up only that internal copy on any refusal or
+    /// failure. Never modifies or deletes `package_path`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn install_source(
         &self,
         package_path: &Path,
         expected: &ExpectedSourceIdentity,
+        expected_package_digest: &str,
         gates: GateInputs,
         current_exe: &Path,
         install_dir: &Path,
@@ -770,6 +786,7 @@ impl Resident {
         self.install_source_with(
             package_path,
             expected,
+            expected_package_digest,
             gates,
             current_exe,
             install_dir,
@@ -779,6 +796,7 @@ impl Resident {
             from_label,
             tx_id,
             install_env::other_session_active,
+            || virtualization::probe_own_folders(data_dir),
         )
     }
 
@@ -787,6 +805,7 @@ impl Resident {
         &self,
         package_path: &Path,
         expected: &ExpectedSourceIdentity,
+        expected_package_digest: &str,
         gates: GateInputs,
         current_exe: &Path,
         install_dir: &Path,
@@ -796,6 +815,7 @@ impl Resident {
         from_label: &str,
         tx_id: &str,
         other_session_check: impl FnOnce(&Path) -> bool,
+        virt_probe: impl FnOnce() -> VirtualizationStatus,
     ) -> Result<VerifiedSourcePackage, Box<SourceInstallError>> {
         let refused = |error,
                        blocked,
@@ -827,6 +847,27 @@ impl Resident {
                 UpdateError::InProgress,
                 blocked_by(gates),
                 Some("not_installed"),
+                None,
+                None,
+            );
+        }
+        // Fail-closed MSIX LocalCache virtualization self-probe before staging, copying, or
+        // stopping the core (ADR 0047 §5). Never include raw machine paths or usernames.
+        let virt = virt_probe();
+        if let Some(reason) = virt.refusal_reason() {
+            return refused(
+                UpdateError::FileError,
+                blocked_by(gates),
+                Some(reason),
+                virt.detail_code().map(str::to_owned),
+                None,
+            );
+        }
+        if !valid_sha256(expected_package_digest) {
+            return refused(
+                UpdateError::ArchiveInvalid,
+                blocked_by(gates),
+                Some("invalid_expected_package_digest"),
                 None,
                 None,
             );
@@ -945,6 +986,15 @@ impl Resident {
                 );
             }
         };
+        if verified.package_digest != expected_package_digest {
+            return refused(
+                UpdateError::ChecksumMismatch,
+                blocked_by(gates),
+                Some("expected_package_digest_mismatch"),
+                None,
+                Some(verified),
+            );
+        }
         let disk_schemas = match DiskSchemas::read(data_dir) {
             Ok(disk) => disk,
             Err(error) => {
@@ -993,6 +1043,15 @@ impl Resident {
             }
         };
         let stage_guard = SourceStageGuard::new(internal_stage_dir.clone());
+        if copied.package_digest != expected_package_digest {
+            return refused(
+                UpdateError::ChecksumMismatch,
+                blocked_by(gates),
+                Some("expected_package_digest_mismatch"),
+                None,
+                Some(copied),
+            );
+        }
         let disk_after_copy = match DiskSchemas::read(data_dir) {
             Ok(disk) => disk,
             Err(error) => {
@@ -1024,7 +1083,7 @@ impl Resident {
             let live = live_gates(&pool, &journal, installed_default);
             install::admit_gates(InstallPolicy::UserConfirmed, live)
         });
-        let expected_package_digest = copied.package_digest.clone();
+        let expected_package_digest = expected_package_digest.to_owned();
         let pending = PendingUpdaterHandoff {
             target: OwnedInstallTarget::Source(OwnedSourcePrepareInputs {
                 gates,
@@ -1063,6 +1122,14 @@ impl Resident {
                 detail: None,
                 verified: Some(copied),
             })),
+            Ok(HandoffResult::RefusedWithReason(refusal, reason)) => {
+                Err(Box::new(SourceInstallError {
+                    refusal,
+                    reason: Some(reason),
+                    detail: None,
+                    verified: Some(copied),
+                }))
+            }
             Err(_) => refused(
                 UpdateError::InProgress,
                 blocked_by(gates),
@@ -1422,7 +1489,7 @@ mod tests {
             |_, v, _| Ok(fake_verified(v)),
             |_, _, _| panic!("must not spawn supervisor when update.lock is contended"),
         );
-        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_)));
+        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_, _)));
         // Core re-acquired shared update.lock into the slot.
         assert!(slot.lock().unwrap().is_some());
         assert!(!tx::tx_path(&data).exists());
@@ -1590,7 +1657,7 @@ mod tests {
         );
         // Taking update.lock exclusively again proves that no supervisor holds it, so the
         // Staging transaction is removed as startup would, and the core keeps running.
-        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_)));
+        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_, _)));
         assert!(!tx::tx_path(&data).exists());
         assert!(slot.lock().unwrap().is_some());
         drop(slot);
@@ -1666,7 +1733,7 @@ mod tests {
             },
             || false,
         );
-        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_)));
+        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_, _)));
         assert!(!tx::tx_path(&data).exists());
         assert!(slot.lock().unwrap().is_some());
         drop(slot);
@@ -1996,6 +2063,7 @@ mod tests {
             .install_source_with(
                 &ext_pkg,
                 &expected,
+                &pkg_digest,
                 lease_gates,
                 &exe,
                 &install,
@@ -2005,6 +2073,7 @@ mod tests {
                 "v0.1.0-local",
                 "src-1",
                 |_| false,
+                || VirtualizationStatus::NotVirtualized,
             )
             .unwrap_err();
         assert_eq!(err.refusal.error, UpdateError::InProgress);
@@ -2012,6 +2081,109 @@ mod tests {
         assert!(ext_pkg.is_dir());
         assert!(!internal_stage.exists());
         assert!(signed_stage.join("keep-signed").exists());
+
+        // 1b. Virtualization self-probe refusals happen before sweeping, copying, or stopping
+        //     the core and never include raw paths in `detail` (ADR 0047 §5).
+        let sentinel = tx::source_stage_dir(&data, &"8".repeat(64));
+        fs::create_dir_all(&sentinel).unwrap();
+        for (status, expected_reason, expected_detail) in [
+            (
+                VirtualizationStatus::Virtualized {
+                    roaming: true,
+                    local: false,
+                },
+                "appdata_virtualized",
+                None,
+            ),
+            (
+                VirtualizationStatus::Virtualized {
+                    roaming: false,
+                    local: true,
+                },
+                "appdata_virtualized",
+                None,
+            ),
+            (
+                VirtualizationStatus::Indeterminate(
+                    virtualization::IndeterminateReason::ScanFailed,
+                ),
+                "virtualization_probe_failed",
+                Some("scan_failed"),
+            ),
+        ] {
+            let err = *resident
+                .install_source_with(
+                    &ext_pkg,
+                    &expected,
+                    &pkg_digest,
+                    GateInputs::CLEAR,
+                    &exe,
+                    &install,
+                    &data,
+                    "local",
+                    "0.1.0-local",
+                    "v0.1.0-local",
+                    "src-virt",
+                    |_| false,
+                    || status,
+                )
+                .unwrap_err();
+            assert_eq!(err.refusal.error, UpdateError::FileError);
+            assert_eq!(err.reason, Some(expected_reason));
+            assert_eq!(err.detail.as_deref(), expected_detail);
+            assert!(err.verified.is_none());
+            assert!(sentinel.exists(), "must refuse before sweeping or copying");
+            assert!(!internal_stage.exists());
+            assert!(ext_pkg.is_dir());
+        }
+        fs::remove_dir_all(&sentinel).unwrap();
+
+        // 1c. Phase 1 `expected_package_digest` invalid format and mismatch refuse before copy.
+        let err = *resident
+            .install_source_with(
+                &ext_pkg,
+                &expected,
+                "not-a-digest",
+                GateInputs::CLEAR,
+                &exe,
+                &install,
+                &data,
+                "local",
+                "0.1.0-local",
+                "v0.1.0-local",
+                "src-bad-pkg-digest",
+                |_| false,
+                || VirtualizationStatus::NotVirtualized,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
+        assert_eq!(err.reason, Some("invalid_expected_package_digest"));
+        assert!(err.detail.is_none());
+        assert!(!internal_stage.exists());
+
+        let err = *resident
+            .install_source_with(
+                &ext_pkg,
+                &expected,
+                &"f".repeat(64),
+                GateInputs::CLEAR,
+                &exe,
+                &install,
+                &data,
+                "local",
+                "0.1.0-local",
+                "v0.1.0-local",
+                "src-pkg-digest-mismatch",
+                |_| false,
+                || VirtualizationStatus::NotVirtualized,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal.error, UpdateError::ChecksumMismatch);
+        assert_eq!(err.reason, Some("expected_package_digest_mismatch"));
+        assert!(err.detail.is_none());
+        assert_eq!(err.verified.unwrap().package_digest, pkg_digest);
+        assert!(!internal_stage.exists());
+        assert!(ext_pkg.is_dir());
 
         // 2. Permanent refusal (mismatched commit) sweeps orphan `updates\source\*` dirs, leaves
         //    signed staged and external folders intact, and reports `identity_mismatch`.
@@ -2026,6 +2198,7 @@ mod tests {
             .install_source_with(
                 &ext_pkg,
                 &wrong,
+                &pkg_digest,
                 GateInputs::CLEAR,
                 &exe,
                 &install,
@@ -2035,6 +2208,7 @@ mod tests {
                 "v0.1.0-local",
                 "src-2",
                 |_| false,
+                || VirtualizationStatus::NotVirtualized,
             )
             .unwrap_err();
         assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
@@ -2049,7 +2223,7 @@ mod tests {
         // 2b. A package with `source_install: 0` is refused before core stop and leaves the
         //     external folder untouched.
         let old_pkg = root.join("old-source-pkg");
-        let (old_expected, _) = source_package::write_test_package(
+        let (old_expected, old_pkg_digest) = source_package::write_test_package(
             &old_pkg,
             "0.1.0-local",
             "0123456789abcdef0123456789abcdef01234567",
@@ -2069,6 +2243,7 @@ mod tests {
             .install_source_with(
                 &old_pkg,
                 &old_expected,
+                &old_pkg_digest,
                 GateInputs::CLEAR,
                 &exe,
                 &install,
@@ -2078,6 +2253,7 @@ mod tests {
                 "v0.1.0-local",
                 "src-2b",
                 |_| false,
+                || VirtualizationStatus::NotVirtualized,
             )
             .unwrap_err();
         assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
@@ -2108,6 +2284,7 @@ mod tests {
                 .install_source_with(
                     &package,
                     &expected,
+                    &pkg_digest,
                     GateInputs::CLEAR,
                     &exe,
                     &install,
@@ -2117,6 +2294,7 @@ mod tests {
                     "v0.1.0-local",
                     "src-2c",
                     |_| false,
+                    || VirtualizationStatus::NotVirtualized,
                 )
                 .unwrap_err();
             assert_eq!(err.refusal.error, UpdateError::ArchiveInvalid);
@@ -2151,6 +2329,7 @@ mod tests {
             .install_source_with(
                 &ext_pkg,
                 &expected,
+                &pkg_digest,
                 GateInputs::CLEAR,
                 &exe,
                 &install,
@@ -2160,6 +2339,7 @@ mod tests {
                 "v0.1.0-local",
                 "src-3",
                 |_| false,
+                || VirtualizationStatus::NotVirtualized,
             )
             .unwrap_err();
         assert_eq!(err.refusal.error, UpdateError::InProgress);
@@ -2168,6 +2348,11 @@ mod tests {
         assert!(!internal_stage.exists());
         assert!(ext_pkg.is_dir());
         assert!(signed_stage.join("keep-signed").exists());
+
+        // Drop earlier Phase 1 residents so their shared `update.lock` leases do not block
+        // Phase 2's exclusive acquisition.
+        drop(refusing_resident);
+        drop(resident);
 
         // 4. Phase 2 tamper detection between Phase 1 copy and Phase 2 prepare deletes internal
         //    copy and preserves external folder.
@@ -2203,8 +2388,50 @@ mod tests {
             |_, _, _| panic!("must not spawn supervisor for tampered source copy"),
             || false,
         );
-        assert!(matches!(outcome, Phase2Outcome::AbortedKeepRunning(_)));
+        assert!(matches!(
+            outcome,
+            Phase2Outcome::AbortedKeepRunning(ref r, Some("checksum_mismatch"))
+                if r.error == UpdateError::ChecksumMismatch
+        ));
         assert!(!internal_stage.exists());
+        assert!(ext_pkg.is_dir());
+        assert!(slot.lock().unwrap().is_some());
+
+        // 4b. Phase 2 `expected_package_digest` mismatch propagates structured reason and deletes
+        //     only the internal copy.
+        let wrong_pkg_digest = "e".repeat(64);
+        let wrong_stage = tx::source_stage_dir(&data, &wrong_pkg_digest);
+        source_package::copy_and_verify_source_package(&ext_pkg, &wrong_stage, &expected).unwrap();
+        let target_mismatch = OwnedInstallTarget::Source(OwnedSourcePrepareInputs {
+            gates: GateInputs::CLEAR,
+            current_exe: exe.clone(),
+            install_dir: install.clone(),
+            data_dir: data.clone(),
+            from_channel: "local".into(),
+            from_version: "0.1.0-local".into(),
+            from_label: "v0.1.0-local".into(),
+            tx_id: "src-4b".into(),
+            internal_stage_dir: wrong_stage.clone(),
+            expected: expected.clone(),
+            expected_package_digest: wrong_pkg_digest,
+            stage_guard: SourceStageGuard::new(wrong_stage.clone()),
+        });
+        let outcome_mismatch = phase2_handoff_with(
+            &slot,
+            &lock,
+            &target_mismatch,
+            false,
+            |_| false,
+            |_, _, _| panic!("signed verifier must not run for source installs"),
+            |_, _, _| panic!("must not spawn supervisor for mismatched expected_package_digest"),
+            || false,
+        );
+        assert!(matches!(
+            outcome_mismatch,
+            Phase2Outcome::AbortedKeepRunning(ref r, Some("expected_package_digest_mismatch"))
+                if r.error == UpdateError::ChecksumMismatch
+        ));
+        assert!(!wrong_stage.exists());
         assert!(ext_pkg.is_dir());
         assert!(slot.lock().unwrap().is_some());
 
@@ -2235,15 +2462,16 @@ mod tests {
             |_, _, _| Err(SpawnFailure::NotRunning(std::io::Error::other("no spawn"))),
             || false,
         );
-        assert!(matches!(outcome2, Phase2Outcome::AbortedKeepRunning(_)));
+        assert!(matches!(
+            outcome2,
+            Phase2Outcome::AbortedKeepRunning(ref r, None) if r.error == UpdateError::FileError
+        ));
         assert!(!tx::tx_path(&data).exists());
         assert!(!internal_stage.exists());
         assert!(ext_pkg.is_dir());
         assert!(signed_stage.join("keep-signed").exists());
 
         drop(slot);
-        drop(resident);
-        drop(refusing_resident);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -2257,7 +2485,7 @@ mod tests {
         fs::create_dir_all(&install).unwrap();
         let exe = install.join("powertamer.exe");
         fs::write(&exe, b"core").unwrap();
-        let (expected, _) = source_package::write_test_package(
+        let (expected, pkg_digest) = source_package::write_test_package(
             &ext_pkg,
             "0.1.0-local",
             "0123456789abcdef0123456789abcdef01234567",
@@ -2289,6 +2517,7 @@ mod tests {
             .install_source_with(
                 &ext_pkg,
                 &expected,
+                &pkg_digest,
                 GateInputs::CLEAR,
                 &exe,
                 &install,
@@ -2298,6 +2527,7 @@ mod tests {
                 "v0.1.0-local",
                 "src-mock",
                 |_| false,
+                || VirtualizationStatus::NotVirtualized,
             )
             .unwrap_err();
         assert_eq!(err.refusal.error, UpdateError::MockRunning);

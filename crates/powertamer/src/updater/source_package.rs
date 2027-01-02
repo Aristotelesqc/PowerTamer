@@ -48,13 +48,19 @@ pub(crate) const SOURCE_PACKAGE_ARCH: &str = "x64";
 pub(crate) const MIN_SOURCE_INSTALL: u32 = 1;
 /// Maximum character length allowed for human-facing `commit_subject` display metadata.
 const MAX_COMMIT_SUBJECT_CHARS: usize = 200;
-/// Exact allowlist of payload files (ADR 0034 §2, ADR 0035 §11, `tools/pt-build/src/package.rs`).
+/// Exact allowlist of required payload files (ADR 0034 §2, ADR 0035 §11, `tools/pt-build/src/package.rs`).
 pub(crate) const ALLOWED_FILES: [&str; 3] = ["powertamer.exe", "powertamer-ui.exe", CLI_PATH];
+/// Optional bundled build tool inside `local` source packages (ADR 0047 §1).
+/// Every running build accepts it in a verified `local` source package regardless of the running
+/// build's channel.
+pub(crate) const PT_BUILD_PATH: &str = "tools/pt-build.exe";
 /// Expected `recipe.target` when present in `manifest.json`.
 const EXPECTED_RECIPE_TARGET: &str = "x86_64-pc-windows-msvc";
 const MANIFEST_NAME: &str = "manifest.json";
 const CLI_DIR_NAME: &str = "cli";
 const CLI_FILE_NAME: &str = "pwrtmr.exe";
+const TOOLS_DIR_NAME: &str = "tools";
+const PT_BUILD_FILE_NAME: &str = "pt-build.exe";
 
 /// Bound identity that a caller approves before replacing the installed core (ADR 0044 §2,
 /// ADR 0046 §1).
@@ -423,6 +429,10 @@ pub(crate) fn copy_and_verify_source_package(
 
         let dest_cli_dir = clean_dest.join(CLI_DIR_NAME);
         fs::create_dir(&dest_cli_dir).map_err(SourcePackageError::io)?;
+        if source_pkg.files.iter().any(|f| f.path == PT_BUILD_PATH) {
+            let dest_tools_dir = clean_dest.join(TOOLS_DIR_NAME);
+            fs::create_dir(&dest_tools_dir).map_err(SourcePackageError::io)?;
+        }
 
         for file in &source_pkg.files {
             let src_file = join_rel(&clean_src, &file.path);
@@ -513,7 +523,7 @@ fn inspect_with_raw_manifest(
 
     let parsed: RawSourceManifest = serde_json::from_slice(&raw_manifest)
         .map_err(|error| SourcePackageError::ManifestMalformed(error.to_string()))?;
-    let pkg = validate_manifest(parsed, package_digest)?;
+    let pkg = validate_manifest_with(parsed, package_digest)?;
 
     let mut expected_files: HashMap<&str, (u64, &str)> = pkg
         .files
@@ -568,7 +578,7 @@ fn read_bounded_manifest(path: &Path) -> Result<Vec<u8>, SourcePackageError> {
     Ok(bytes)
 }
 
-fn validate_manifest(
+fn validate_manifest_with(
     raw: RawSourceManifest,
     package_digest: String,
 ) -> Result<VerifiedSourcePackage, SourcePackageError> {
@@ -630,7 +640,8 @@ fn validate_manifest(
     let mut seen = HashSet::new();
     let mut files = Vec::with_capacity(raw.files.len());
     for entry in raw.files {
-        if !ALLOWED_FILES.contains(&entry.path.as_str()) {
+        let allowed = ALLOWED_FILES.contains(&entry.path.as_str()) || entry.path == PT_BUILD_PATH;
+        if !allowed {
             return Err(SourcePackageError::InvalidLayout(format!(
                 "disallowed manifest file entry: {}",
                 entry.path
@@ -653,12 +664,12 @@ fn validate_manifest(
             sha256: entry.sha256,
         });
     }
-    if seen.len() != ALLOWED_FILES.len() {
-        let missing: Vec<&str> = ALLOWED_FILES
-            .iter()
-            .copied()
-            .filter(|name| !seen.contains(*name))
-            .collect();
+    let missing: Vec<&str> = ALLOWED_FILES
+        .iter()
+        .copied()
+        .filter(|name| !seen.contains(*name))
+        .collect();
+    if !missing.is_empty() {
         return Err(SourcePackageError::InvalidLayout(format!(
             "missing required manifest file entries: {}",
             missing.join(", ")
@@ -705,6 +716,8 @@ fn verify_directory_layout(
 ) -> Result<(), SourcePackageError> {
     let mut seen_manifest = false;
     let mut seen_cli_dir = false;
+    let mut seen_tools_dir = false;
+    let expect_tools_dir = expected.contains_key(PT_BUILD_PATH);
 
     for entry in fs::read_dir(package_dir).map_err(SourcePackageError::io)? {
         let entry = entry.map_err(SourcePackageError::io)?;
@@ -721,14 +734,25 @@ fn verify_directory_layout(
         })?;
         let file_type = meta.file_type();
         if file_type.is_dir() {
-            if name != CLI_DIR_NAME || seen_cli_dir {
-                return Err(SourcePackageError::InvalidLayout(format!(
-                    "unexpected directory in package folder: {name}"
-                )));
+            if name == CLI_DIR_NAME && !seen_cli_dir {
+                seen_cli_dir = true;
+                verify_single_file_subdir(&path, expected, CLI_DIR_NAME, CLI_FILE_NAME, CLI_PATH)?;
+                continue;
             }
-            seen_cli_dir = true;
-            verify_cli_subdir(&path, expected)?;
-            continue;
+            if name == TOOLS_DIR_NAME && expect_tools_dir && !seen_tools_dir {
+                seen_tools_dir = true;
+                verify_single_file_subdir(
+                    &path,
+                    expected,
+                    TOOLS_DIR_NAME,
+                    PT_BUILD_FILE_NAME,
+                    PT_BUILD_PATH,
+                )?;
+                continue;
+            }
+            return Err(SourcePackageError::InvalidLayout(format!(
+                "unexpected directory in package folder: {name}"
+            )));
         }
         if !file_type.is_file() {
             return Err(SourcePackageError::InvalidLayout(format!(
@@ -760,6 +784,11 @@ fn verify_directory_layout(
             "missing required directory: {CLI_DIR_NAME}"
         )));
     }
+    if expect_tools_dir && !seen_tools_dir {
+        return Err(SourcePackageError::InvalidLayout(format!(
+            "missing required directory: {TOOLS_DIR_NAME}"
+        )));
+    }
     if !expected.is_empty() {
         let mut missing: Vec<&str> = expected.keys().copied().collect();
         missing.sort_unstable();
@@ -771,48 +800,51 @@ fn verify_directory_layout(
     Ok(())
 }
 
-fn verify_cli_subdir(
-    cli_dir: &Path,
+fn verify_single_file_subdir(
+    subdir: &Path,
     expected: &mut HashMap<&str, (u64, &str)>,
+    dir_name: &str,
+    file_name: &str,
+    rel_path: &str,
 ) -> Result<(), SourcePackageError> {
-    check_no_ads(cli_dir)?;
-    let mut found_cli = false;
-    for entry in fs::read_dir(cli_dir).map_err(SourcePackageError::io)? {
+    check_no_ads(subdir)?;
+    let mut found = false;
+    for entry in fs::read_dir(subdir).map_err(SourcePackageError::io)? {
         let entry = entry.map_err(SourcePackageError::io)?;
         let path = entry.path();
         let meta = fs::symlink_metadata(&path).map_err(SourcePackageError::io)?;
         if is_symlink_or_reparse(&meta) {
             return Err(SourcePackageError::UnsafeFilesystemEntry(format!(
-                "{CLI_DIR_NAME}/{} is a symlink or reparse point",
+                "{dir_name}/{} is a symlink or reparse point",
                 entry.file_name().to_string_lossy()
             )));
         }
         let name = entry.file_name().into_string().map_err(|_| {
-            SourcePackageError::InvalidLayout("non-UTF-8 entry in cli folder".to_owned())
+            SourcePackageError::InvalidLayout(format!("non-UTF-8 entry in {dir_name} folder"))
         })?;
         if !meta.file_type().is_file() {
             return Err(SourcePackageError::InvalidLayout(format!(
-                "unexpected non-file entry in {CLI_DIR_NAME}/: {name}"
+                "unexpected non-file entry in {dir_name}/: {name}"
             )));
         }
-        if name != CLI_FILE_NAME || found_cli {
+        if name != file_name || found {
             return Err(SourcePackageError::InvalidLayout(format!(
-                "unexpected file in {CLI_DIR_NAME}/: {name}"
+                "unexpected file in {dir_name}/: {name}"
             )));
         }
-        let Some((expected_size, expected_sha)) = expected.remove(CLI_PATH) else {
+        let Some((expected_size, expected_sha)) = expected.remove(rel_path) else {
             return Err(SourcePackageError::InvalidLayout(format!(
-                "unexpected file: {CLI_PATH}"
+                "unexpected file: {rel_path}"
             )));
         };
-        verify_single_file(&path, CLI_PATH, expected_size, expected_sha)?;
-        found_cli = true;
+        verify_single_file(&path, rel_path, expected_size, expected_sha)?;
+        found = true;
     }
-    if found_cli {
+    if found {
         Ok(())
     } else {
         Err(SourcePackageError::InvalidLayout(format!(
-            "missing required file: {CLI_PATH}"
+            "missing required file: {rel_path}"
         )))
     }
 }
@@ -2038,5 +2070,132 @@ mod tests {
                 .map(|s| s.chars().count()),
             Some(MAX_COMMIT_SUBJECT_CHARS)
         );
+    }
+
+    #[test]
+    fn optional_pt_build_is_verified_and_copied_for_local_packages() {
+        const PT_BUILD_BYTES: &[u8] = b"pt-build executable payload";
+
+        let dir = TempDir::new("pt-build-opt");
+        let mut manifest = sample_manifest_value();
+        manifest["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "path": PT_BUILD_PATH,
+                "size_bytes": PT_BUILD_BYTES.len(),
+                "sha256": sha256_hex(PT_BUILD_BYTES)
+            }));
+        let (pkg, pkg_digest) = write_valid_package(&dir.0, &manifest);
+        fs::create_dir_all(pkg.join(TOOLS_DIR_NAME)).unwrap();
+        fs::write(
+            pkg.join(TOOLS_DIR_NAME).join(PT_BUILD_FILE_NAME),
+            PT_BUILD_BYTES,
+        )
+        .unwrap();
+        let before = snapshot_tree(&pkg);
+
+        // Accepted and copied intact for a `local` source package regardless of running build.
+        let (inspected, _) = inspect_with_raw_manifest(&pkg).unwrap();
+        assert_eq!(inspected.package_digest, pkg_digest);
+        assert_eq!(inspected.files.len(), 4);
+        assert!(inspected.files.iter().any(|f| f.path == PT_BUILD_PATH));
+
+        let dest = dir.0.join("copied-with-pt-build");
+        let copied = copy_and_verify_source_package(&pkg, &dest, &expected_identity()).unwrap();
+        assert_eq!(copied, inspected);
+        assert_eq!(
+            fs::read(dest.join(TOOLS_DIR_NAME).join(PT_BUILD_FILE_NAME)).unwrap(),
+            PT_BUILD_BYTES
+        );
+
+        // Extra file under tools/ is rejected.
+        fs::write(pkg.join(TOOLS_DIR_NAME).join("other.exe"), b"nope").unwrap();
+        assert!(matches!(
+            inspect_with_raw_manifest(&pkg),
+            Err(SourcePackageError::InvalidLayout(_))
+        ));
+        fs::remove_file(pkg.join(TOOLS_DIR_NAME).join("other.exe")).unwrap();
+
+        // Tampered digest is rejected.
+        let mut tampered = PT_BUILD_BYTES.to_vec();
+        tampered[0] ^= 0xAA;
+        fs::write(pkg.join(TOOLS_DIR_NAME).join(PT_BUILD_FILE_NAME), &tampered).unwrap();
+        assert_eq!(
+            inspect_with_raw_manifest(&pkg),
+            Err(SourcePackageError::ChecksumMismatch {
+                path: PT_BUILD_PATH.to_owned()
+            })
+        );
+        fs::write(
+            pkg.join(TOOLS_DIR_NAME).join(PT_BUILD_FILE_NAME),
+            PT_BUILD_BYTES,
+        )
+        .unwrap();
+        assert_eq!(snapshot_tree(&pkg), before);
+
+        // Missing tools/ directory when listed in manifest is rejected.
+        fs::remove_dir_all(pkg.join(TOOLS_DIR_NAME)).unwrap();
+        assert!(matches!(
+            inspect_with_raw_manifest(&pkg),
+            Err(SourcePackageError::InvalidLayout(_))
+        ));
+
+        // Unexpected tools/ directory when omitted from manifest is rejected.
+        let no_tools_dir = TempDir::new("unexpected-tools-dir");
+        let (no_tools_pkg, _) = write_valid_package(&no_tools_dir.0, &sample_manifest_value());
+        fs::create_dir_all(no_tools_pkg.join(TOOLS_DIR_NAME)).unwrap();
+        fs::write(
+            no_tools_pkg.join(TOOLS_DIR_NAME).join(PT_BUILD_FILE_NAME),
+            PT_BUILD_BYTES,
+        )
+        .unwrap();
+        assert!(matches!(
+            inspect_with_raw_manifest(&no_tools_pkg),
+            Err(SourcePackageError::InvalidLayout(_))
+        ));
+
+        // Disallowed tools/* path in manifest is rejected.
+        let bad_tools_dir = TempDir::new("bad-tools-entry");
+        let mut bad_m = sample_manifest_value();
+        bad_m["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "path": "tools/other.exe",
+                "size_bytes": 1,
+                "sha256": sha256_hex(b"x")
+            }));
+        let (bad_pkg, _) = write_valid_package(&bad_tools_dir.0, &bad_m);
+        assert!(matches!(
+            inspect_with_raw_manifest(&bad_pkg),
+            Err(SourcePackageError::InvalidLayout(_))
+        ));
+
+        // Wrong casing / backslash for tools/pt-build.exe is rejected.
+        for bad_path in [
+            "TOOLS/pt-build.exe",
+            "tools\\pt-build.exe",
+            "tools/pt-build.exe:ads",
+        ] {
+            let case_dir = TempDir::new("bad-tools-path");
+            let mut case_m = sample_manifest_value();
+            case_m["files"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "path": bad_path,
+                    "size_bytes": PT_BUILD_BYTES.len(),
+                    "sha256": sha256_hex(PT_BUILD_BYTES)
+                }));
+            let (case_pkg, _) = write_valid_package(&case_dir.0, &case_m);
+            assert!(
+                matches!(
+                    inspect_with_raw_manifest(&case_pkg),
+                    Err(SourcePackageError::InvalidLayout(_))
+                ),
+                "expected InvalidLayout for {bad_path}"
+            );
+        }
     }
 }
