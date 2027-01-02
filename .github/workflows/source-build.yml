@@ -2,7 +2,7 @@ name: Source build
 
 # Runs `tools/pt-build` from end to end on Windows: seals the checked-out commit, builds the copy and
 # checks the package (ADR 0029 §2, #297). It takes as long as a full build, so it runs only when the
-# tool or the build identity changes. Nothing is uploaded or published.
+# tool, core package verifier or build identity changes. Nothing is uploaded or published.
 on:
   workflow_dispatch:
   push:
@@ -14,6 +14,7 @@ on:
       - crates/powertamer/compatibility.json
       - crates/powertamer/src/build_info/**
       - crates/powertamer/src/paths.rs
+      - crates/powertamer/src/updater/source_package.rs
       - crates/powertamer/src/updater/sha256.rs
       - crates/powertamer/src/updater/virtualization.rs
       - crates/pwrtmr/build.rs
@@ -34,6 +35,8 @@ jobs:
   end-to-end:
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      PT_BUILD_TEST_CACHE: C:\t\pt-build
     permissions:
       contents: read
     steps:
@@ -51,8 +54,21 @@ jobs:
         run: rustup show
       - name: Seal, build and package this commit
         env:
-          PT_BUILD_TEST_CACHE: C:\t\pt-build
           # Each of these breaks the build if it leaks into it, and leaves this test alone.
           CARGO_PROFILE_RELEASE_OPT_LEVEL: '9'
           NODE_OPTIONS: --require C:/pt-build-leak/missing.js
-        run: cargo test --locked -p pt-build compile::tests::end_to_end -- --ignored --exact --nocapture
+        run: |
+          New-Item -ItemType Directory -Force C:\t | Out-Null
+          $log = "$env:PT_BUILD_TEST_CACHE.log"
+          cargo test --locked -p pt-build compile::tests::end_to_end -- --ignored --exact --nocapture 2> $log
+          $status = $LASTEXITCODE
+          Get-Content $log
+          exit $status
+      - name: Verify the package with the core and reject a modified copy
+        run: |
+          $test = 'updater::source_package::tests::verify_pt_build_output'
+          $output = cargo test --locked -p powertamer --bin powertamer $test -- --ignored --exact
+          $output
+          if ($LASTEXITCODE -ne 0 -or $output -notcontains "test $test ... ok") {
+            throw "Core package verification failed or did not run"
+          }

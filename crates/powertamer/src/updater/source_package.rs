@@ -1385,6 +1385,54 @@ mod tests {
         out
     }
 
+    /// Consume the proposal and result printed by pt-build's end_to_end test, independently
+    /// of the manifest. Only the temporary copy is modified.
+    #[test]
+    #[ignore = "Requires the real package produced by the Source build workflow"]
+    fn verify_pt_build_output() {
+        let cache = PathBuf::from(std::env::var_os("PT_BUILD_TEST_CACHE").unwrap());
+        let log = fs::read_to_string(cache.with_extension("log")).unwrap();
+        // Each pretty-printed JSON record starts with an unindented opening brace.
+        let mut records = log
+            .match_indices('{')
+            .filter(|(i, _)| *i == 0 || log.as_bytes()[i - 1] == b'\n')
+            .map(|(i, _)| {
+                serde_json::Deserializer::from_str(&log[i..])
+                    .into_iter::<serde_json::Value>()
+                    .next()
+                    .unwrap()
+                    .unwrap()
+            });
+        let proposal = records.next().expect("pt-build proposal");
+        let result = records.next().expect("pt-build result");
+        let expected = ExpectedSourceIdentity {
+            commit: std::env::var("GITHUB_SHA").unwrap(),
+            source_digest: proposal["source_digest"].as_str().unwrap().to_owned(),
+        };
+        assert_eq!(proposal["commit"], expected.commit);
+        assert_eq!(result["commit"], expected.commit);
+        let digest = result["package_digest"].as_str().unwrap();
+        assert!(valid_sha256(digest));
+        let package = cache.join("packages").join(digest);
+        assert_eq!(Path::new(result["folder"].as_str().unwrap()), package);
+
+        let temp = TempDir::new("pt-build");
+        let copy = temp.0.join("copy");
+        let verified = copy_and_verify_source_package(&package, &copy, &expected).unwrap();
+        assert_eq!(verified.package_digest, digest);
+        assert_eq!(proposal["recipe_digest"], verified.recipe_digest);
+        assert_eq!(result["version"], verified.version);
+
+        let cli = copy.join(CLI_PATH);
+        let mut bytes = fs::read(&cli).unwrap();
+        bytes[0] ^= 1;
+        fs::write(cli, bytes).unwrap();
+        assert!(matches!(
+            verify_source_package(&copy, &expected),
+            Err(SourcePackageError::ChecksumMismatch { path }) if path == CLI_PATH
+        ));
+    }
+
     #[test]
     fn formats_utc_epoch_accurately() {
         assert_eq!(format_utc_epoch(0).as_deref(), Some("1970-01-01T00:00:00Z"));
