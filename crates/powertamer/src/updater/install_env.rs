@@ -85,16 +85,7 @@ pub(crate) fn is_program_basename(name: &str) -> bool {
     PROGRAM_BASENAMES.contains(&lower.as_str())
 }
 
-/// Normalizes a resolved filesystem path for case-insensitive Windows comparison.
-pub(crate) fn normalize_for_compare(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('/', "\\");
-    let stripped = text
-        .strip_prefix(r"\\?\UNC\")
-        .map(|rest| format!(r"\\{rest}"))
-        .or_else(|| text.strip_prefix(r"\\?\").map(str::to_owned))
-        .unwrap_or(text);
-    stripped.trim_end_matches('\\').to_ascii_uppercase()
-}
+pub(crate) use crate::paths::normalize_for_compare;
 
 /// Returns `true` when `candidate` is strictly inside `root` (respecting directory boundaries).
 pub(crate) fn path_is_inside(candidate: &Path, root: &Path) -> bool {

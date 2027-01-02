@@ -124,8 +124,8 @@ fn in_package_cache(path: &Path) -> bool {
 
 #[cfg(any(windows, test))]
 fn expected_local_matches_data_dir(local_dir: &Path, data_dir: &Path) -> bool {
-    super::install_env::normalize_for_compare(data_dir)
-        == super::install_env::normalize_for_compare(&local_dir.join("PowerTamer"))
+    crate::paths::normalize_for_compare(data_dir)
+        == crate::paths::normalize_for_compare(&local_dir.join("PowerTamer"))
 }
 
 /// Probes the current process's Known Folders (`FOLDERID_RoamingAppData` and

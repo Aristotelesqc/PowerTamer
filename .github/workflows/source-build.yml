@@ -13,7 +13,9 @@ on:
       - crates/powertamer/build.rs
       - crates/powertamer/compatibility.json
       - crates/powertamer/src/build_info/**
+      - crates/powertamer/src/paths.rs
       - crates/powertamer/src/updater/sha256.rs
+      - crates/powertamer/src/updater/virtualization.rs
       - crates/pwrtmr/build.rs
       - apps/ui/src-tauri/build.rs
       - apps/ui/package.json

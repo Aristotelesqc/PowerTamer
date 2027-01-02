@@ -1,10 +1,12 @@
 //! Finds the build tools, and runs them with a known environment.
 
-use crate::Result;
+use crate::{BuildResult, Result, failure};
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 
 /// The only variables a tool inherits. Everything else could change the build without showing in
 /// the recipe: `RUSTFLAGS`, `CARGO_*`, `npm_config_*`, `NODE_OPTIONS`, `POWERTAMER_*`, `GIT_*`, or
@@ -171,37 +173,93 @@ impl Tools {
 }
 
 /// Runs `command` and returns its standard output, trimmed.
-pub(crate) fn output(mut command: Command) -> Result<String> {
+pub(crate) fn output(mut command: Command) -> BuildResult<String> {
     let name = display(&command);
     let output = command
         .output()
-        .map_err(|error| format!("{name} could not run: {error}"))?;
+        .map_err(|error| failure::spawn_error(&name, &error))?;
     if !output.status.success() {
-        return Err(format!(
-            "{name} failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = if failure::blocked_in_text(&stderr).is_some() {
+            stderr
+        } else if failure::blocked_in_text(&stdout).is_some() || stderr.trim().is_empty() {
+            stdout
+        } else {
+            stderr
+        };
+        return Err(failure::exit_error(&name, output.status, &detail));
     }
     String::from_utf8(output.stdout)
         .map(|text| text.trim().to_owned())
-        .map_err(|_| format!("{name} did not answer in UTF-8"))
+        .map_err(|_| format!("{name} did not answer in UTF-8").into())
 }
 
-/// Runs `command` with everything it prints on our standard error, which keeps standard output
-/// for the result.
-pub(crate) fn run(mut command: Command) -> Result<()> {
+/// Runs `command` with everything it prints forwarded to our standard error (keeping standard
+/// output reserved for the JSON result), while scanning for Windows blocked-program errors from
+/// nested children such as Cargo build scripts or proc-macros.
+pub(crate) fn run(mut command: Command) -> BuildResult<()> {
     let name = display(&command);
     eprintln!("pt-build: running {name}");
-    let status = command
-        .stdout(std::io::stderr())
-        .status()
-        .map_err(|error| format!("{name} could not run: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{name} failed ({status})"))
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| failure::spawn_error(&name, &error))?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let blocked: Mutex<Option<String>> = Mutex::new(None);
+    fn forward<R: Read + Send>(stream: Option<R>, blocked: &Mutex<Option<String>>) {
+        let Some(mut stream) = stream else {
+            return;
+        };
+        let mut buffer = [0u8; 8192];
+        let mut tail = Vec::new();
+        while let Ok(read) = stream.read(&mut buffer) {
+            if read == 0 {
+                break;
+            }
+            let chunk = &buffer[..read];
+            let mut out = std::io::stderr().lock();
+            let _ = out.write_all(chunk);
+            let _ = out.flush();
+            drop(out);
+
+            // Keep a small overlap so markers split across read boundaries are still detected.
+            tail.extend_from_slice(chunk);
+            let text = String::from_utf8_lossy(&tail);
+            if let Some(found) = failure::blocked_in_text(&text) {
+                let mut slot = blocked.lock().unwrap_or_else(|e| e.into_inner());
+                if slot.is_none() {
+                    *slot = Some(found);
+                }
+            }
+            if tail.len() > 256 {
+                let keep_from = tail.len() - 256;
+                tail.drain(..keep_from);
+            }
+        }
     }
+    let status = std::thread::scope(|scope| {
+        let t_out = scope.spawn(|| forward(stdout, &blocked));
+        let t_err = scope.spawn(|| forward(stderr, &blocked));
+        let status = child
+            .wait()
+            .map_err(|error| failure::spawn_error(&name, &error));
+        let _ = t_out.join();
+        let _ = t_err.join();
+        status
+    })?;
+    if status.success() {
+        return Ok(());
+    }
+    if let Some(label) = failure::blocked_exit_code(status.code()) {
+        return Err(crate::Failure::Blocked(format!("{name}: {label}")));
+    }
+    if let Some(label) = blocked.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        return Err(crate::Failure::Blocked(format!("{name}: {label}")));
+    }
+    Err(crate::Failure::Refused(format!("{name} failed ({status})")))
 }
 
 fn display(command: &Command) -> String {
@@ -349,5 +407,38 @@ mod tests {
                 .and_then(|(_, value)| value),
             Some(custom_path.as_os_str())
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn simulated_policy_block_in_child_stderr_returns_blocked_failure() {
+        use crate::Failure;
+
+        let mut cmd = Command::new("cmd");
+        cmd.args([
+            "/d",
+            "/c",
+            "echo error: could not execute process `build-script-build` (os error 4551) 1>&2 & exit /b 101",
+        ]);
+        let err = output(cmd).unwrap_err();
+        assert!(matches!(err, Failure::Blocked(_)), "{err}");
+        assert_eq!(err.exit_code(), std::process::ExitCode::from(5));
+
+        let mut cmd = Command::new("cmd");
+        cmd.args([
+            "/d",
+            "/c",
+            "echo failed to run build script (os error 1260) 1>&2 & exit /b 101",
+        ]);
+        let err = run(cmd).unwrap_err();
+        assert!(matches!(err, Failure::Blocked(_)), "{err}");
+        assert_eq!(err.exit_code(), std::process::ExitCode::from(5));
+
+        // Ordinary failure without policy marker stays ordinary refusal (exit code 1).
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/d", "/c", "echo error at line 4551 1>&2 & exit /b 1"]);
+        let err = run(cmd).unwrap_err();
+        assert!(matches!(err, Failure::Refused(_)), "{err}");
+        assert_eq!(err.exit_code(), std::process::ExitCode::from(1));
     }
 }

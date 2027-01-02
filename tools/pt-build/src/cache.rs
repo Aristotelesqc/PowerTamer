@@ -14,16 +14,63 @@ pub(crate) struct Cache {
     _lock: File,
 }
 
-impl Cache {
-    /// The folder of this Windows account.
-    pub(crate) fn default_root() -> Result<PathBuf> {
-        let data = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .ok_or("LOCALAPPDATA is not set")?;
-        Ok(data.join("PowerTamer").join("build-cache"))
-    }
+/// Bind the cache and the environment inherited by the build tools to the same Known Folders
+/// that the core probes. A redirected process must not even create the cache or its lock.
+#[cfg(windows)]
+pub(crate) fn checked_root() -> crate::BuildResult<PathBuf> {
+    use crate::{paths, virtualization};
+    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_RoamingAppData};
 
+    check_roots_with(
+        std::env::var_os("APPDATA"),
+        std::env::var_os("LOCALAPPDATA"),
+        || paths::known_folder_path(&FOLDERID_RoamingAppData),
+        || paths::known_folder_path(&FOLDERID_LocalAppData),
+        virtualization::probe_own_folders,
+    )
+}
+
+#[cfg(windows)]
+fn check_roots_with(
+    env_roaming: Option<std::ffi::OsString>,
+    env_local: Option<std::ffi::OsString>,
+    known_roaming: impl FnOnce() -> Result<PathBuf>,
+    known_local: impl FnOnce() -> Result<PathBuf>,
+    probe: impl FnOnce(&Path) -> crate::virtualization::VirtualizationStatus,
+) -> crate::BuildResult<PathBuf> {
+    use crate::{Failure, paths};
+
+    let check_pair = |env_val: Option<std::ffi::OsString>,
+                      known_res: Result<PathBuf>|
+     -> crate::BuildResult<PathBuf> {
+        let env = env_val
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .ok_or(Failure::AppData("folder_unknown"))?;
+        let known = known_res.map_err(|_| Failure::AppData("folder_unknown"))?;
+        if !env.is_absolute()
+            || !known.is_absolute()
+            || paths::normalize_for_compare(&env) != paths::normalize_for_compare(&known)
+        {
+            return Err(Failure::AppData("root_mismatch"));
+        }
+        Ok(known)
+    };
+    check_pair(env_roaming, known_roaming())?;
+    let data = check_pair(env_local, known_local())?.join("PowerTamer");
+    let status = probe(&data);
+    if let Some(reason) = status.refusal_reason() {
+        return Err(Failure::AppData(status.detail_code().unwrap_or(reason)));
+    }
+    Ok(data.join("build-cache"))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn checked_root() -> crate::BuildResult<PathBuf> {
+    Err(crate::Failure::AppData("folder_unknown"))
+}
+
+impl Cache {
     pub(crate) fn open(root: &Path) -> Result<Self> {
         fs::create_dir_all(root).map_err(|error| failed("create", root, &error))?;
         let path = root.join("build.lock");
@@ -137,5 +184,115 @@ pub(crate) mod tests {
         assert!(!cache.source().exists() && !cache.target().exists());
         assert!(!cache.prepared().exists());
         assert!(cache.packages().exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn checked_root_fails_closed_on_mismatch_unknown_virtualized_or_indeterminate() {
+        use crate::Failure;
+        use crate::virtualization::{IndeterminateReason, VirtualizationStatus};
+        use std::ffi::OsString;
+
+        let roaming = PathBuf::from(r"C:\Users\example\AppData\Roaming");
+        let local = PathBuf::from(r"C:\Users\example\AppData\Local");
+        let other = PathBuf::from(r"C:\Users\example\Redirected");
+        let ok_probe = |_: &Path| VirtualizationStatus::NotVirtualized;
+
+        // Matching roots + clean probe returns build-cache.
+        assert_eq!(
+            check_roots_with(
+                Some(roaming.as_os_str().to_owned()),
+                Some(local.as_os_str().to_owned()),
+                || Ok(roaming.clone()),
+                || Ok(local.clone()),
+                ok_probe,
+            ),
+            Ok(local.join("PowerTamer").join("build-cache"))
+        );
+
+        // Missing or empty env var -> folder_unknown (never calls probe).
+        for missing in [None, Some(OsString::new())] {
+            assert_eq!(
+                check_roots_with(
+                    missing.clone(),
+                    Some(local.as_os_str().to_owned()),
+                    || Ok(roaming.clone()),
+                    || Ok(local.clone()),
+                    |_| panic!("probe must not run"),
+                ),
+                Err(Failure::AppData("folder_unknown"))
+            );
+            assert_eq!(
+                check_roots_with(
+                    Some(roaming.as_os_str().to_owned()),
+                    missing,
+                    || Ok(roaming.clone()),
+                    || Ok(local.clone()),
+                    |_| panic!("probe must not run"),
+                ),
+                Err(Failure::AppData("folder_unknown"))
+            );
+        }
+
+        // Known folder lookup error -> folder_unknown.
+        assert_eq!(
+            check_roots_with(
+                Some(roaming.as_os_str().to_owned()),
+                Some(local.as_os_str().to_owned()),
+                || Err("failed".into()),
+                || Ok(local.clone()),
+                |_| panic!("probe must not run"),
+            ),
+            Err(Failure::AppData("folder_unknown"))
+        );
+
+        // Mismatched ROAMING or LOCAL env var -> root_mismatch (never calls probe).
+        assert_eq!(
+            check_roots_with(
+                Some(other.as_os_str().to_owned()),
+                Some(local.as_os_str().to_owned()),
+                || Ok(roaming.clone()),
+                || Ok(local.clone()),
+                |_| panic!("probe must not run"),
+            ),
+            Err(Failure::AppData("root_mismatch"))
+        );
+        assert_eq!(
+            check_roots_with(
+                Some(roaming.as_os_str().to_owned()),
+                Some(other.as_os_str().to_owned()),
+                || Ok(roaming.clone()),
+                || Ok(local.clone()),
+                |_| panic!("probe must not run"),
+            ),
+            Err(Failure::AppData("root_mismatch"))
+        );
+
+        // Virtualized -> appdata_virtualized.
+        assert_eq!(
+            check_roots_with(
+                Some(roaming.as_os_str().to_owned()),
+                Some(local.as_os_str().to_owned()),
+                || Ok(roaming.clone()),
+                || Ok(local.clone()),
+                |_| VirtualizationStatus::Virtualized {
+                    roaming: true,
+                    local: false,
+                },
+            ),
+            Err(Failure::AppData("appdata_virtualized"))
+        );
+
+        // Indeterminate -> detail code.
+        assert_eq!(
+            check_roots_with(
+                Some(roaming.as_os_str().to_owned()),
+                Some(local.as_os_str().to_owned()),
+                || Ok(roaming.clone()),
+                || Ok(local.clone()),
+                |_| VirtualizationStatus::Indeterminate(IndeterminateReason::WriteFailed),
+            ),
+            Err(Failure::AppData("write_failed"))
+        );
     }
 }

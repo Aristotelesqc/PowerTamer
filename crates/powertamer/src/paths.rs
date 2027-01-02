@@ -42,6 +42,17 @@ impl LogLocation {
     }
 }
 
+/// Normalizes a resolved filesystem path for case-insensitive Windows comparison.
+pub(crate) fn normalize_for_compare(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let stripped = text
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .or_else(|| text.strip_prefix(r"\\?\").map(str::to_owned))
+        .unwrap_or(text);
+    stripped.trim_end_matches('\\').to_ascii_uppercase()
+}
+
 /// Resolves the default per-user data directory (`%LOCALAPPDATA%\PowerTamer`) using Win32.
 #[cfg(windows)]
 pub fn default_data_dir() -> Result<PathBuf, String> {
