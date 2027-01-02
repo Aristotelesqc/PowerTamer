@@ -1,4 +1,4 @@
-//! The Windows transport for updater fetches: one WinHTTP `GET` per call (ADR 0009 Â§3).
+//! The Windows transport for updater fetches: one WinHTTP `GET` per call (ADR 0009 §3).
 //!
 //! TLS 1.2 or later only, certificate chain, name and expiry checks left to Windows (WinHTTP
 //! checks no revocation by default; the signed manifest is the trust anchor), the system proxy,
