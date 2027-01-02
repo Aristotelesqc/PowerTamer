@@ -275,6 +275,43 @@ mod tests {
         std::env::var_os("POWERTAMER_NETWORK_TESTS").is_some_and(|value| value == "1")
     }
 
+    // Retry the complete test fetch once so each attempt enforces the same redirect and size limits.
+    fn retry_github_503<T>(
+        mut request: impl FnMut() -> Result<T, NetError>,
+        wait: impl FnOnce(std::time::Duration),
+    ) -> Result<T, NetError> {
+        match request() {
+            Err(NetError::Status(503)) => {
+                eprintln!("GitHub returned HTTP 503, retrying once in 2 seconds");
+                wait(std::time::Duration::from_secs(2));
+                request()
+            }
+            result => result,
+        }
+    }
+
+    #[test]
+    fn retries_only_http_503_and_returns_the_second_result() {
+        for result in [Ok(()), Err(NetError::Status(503)), Err(NetError::Redirect)] {
+            let mut replies = [Err(NetError::Status(503)), result.clone()].into_iter();
+            assert_eq!(retry_github_503(|| replies.next().unwrap(), |_| {}), result);
+            assert!(replies.next().is_none());
+        }
+        for result in [
+            Ok(()),
+            Err(NetError::Status(502)),
+            Err(NetError::Transport(503)),
+            Err(NetError::Redirect),
+            Err(NetError::TooLarge),
+            Err(NetError::Url),
+        ] {
+            assert_eq!(
+                retry_github_503(|| result.clone(), |_| panic!("unexpected retry")),
+                result
+            );
+        }
+    }
+
     /// Reaches GitHub over WinHTTP, follows its `302` and reads the body. Runs only with
     /// `POWERTAMER_NETWORK_TESTS=1`, which CI sets.
     #[test]
@@ -283,16 +320,19 @@ mod tests {
             return;
         }
         let mut transport = WinHttpTransport::new().unwrap();
-        let (body, _) = fetch(&mut transport, &RAW, RAW_LICENSE, 64 * 1024).unwrap();
+        let mut license = |limit| {
+            retry_github_503(
+                || fetch(&mut transport, &RAW, RAW_LICENSE, limit),
+                std::thread::sleep,
+            )
+        };
+        let (body, _) = license(64 * 1024).unwrap();
         assert!(
             String::from_utf8(body)
                 .unwrap()
                 .contains("GNU AFFERO GENERAL PUBLIC LICENSE")
         );
-        assert_eq!(
-            fetch(&mut transport, &RAW, RAW_LICENSE, 16).map(|(body, _)| body),
-            Err(NetError::TooLarge)
-        );
+        assert_eq!(license(16).map(|(body, _)| body), Err(NetError::TooLarge));
     }
 
     /// The same real redirect is refused under the release policy, whose asset hosts do not
