@@ -314,8 +314,13 @@ try {
     }
 
     Run-Test 'Empty, no, and non-interactive approval handling' {
-        $res = Read-ApprovalResponse -ExpectedWord 'yes'
-        Assert-Equal $res 'non_interactive' 'Redirected stdin returns non_interactive'
+        $termScript = Join-Path $PSScriptRoot 'source-install\terminal.ps1'
+        $probe = Invoke-NativeCaptured -FilePath $script:PsExe -Arguments @(
+            '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-Command',
+            ". '$termScript'; if ((Read-ApprovalResponse -ExpectedWord 'yes') -ceq 'non_interactive') { exit 0 } else { exit 1 }"
+        ) -StdinBytes ([byte[]]@()) -TimeoutMs 10000
+        Assert-True (-not $probe.TimedOut) 'Non-interactive Read-ApprovalResponse did not hang'
+        Assert-Equal $probe.ExitCode 0 'Redirected stdin returns non_interactive'
     }
 
     Run-Test 'Named mutex blocks second concurrent install' {

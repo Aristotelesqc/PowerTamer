@@ -27,7 +27,7 @@ if (!$Standard) {
 cd /d $work
 set GITHUB_ACTIONS=true
 set RUNNER_ENVIRONMENT=github-hosted
-"$ps" -NoProfile -ExecutionPolicy RemoteSigned -File "$work\scripts\test-source-real.ps1" -Standard > "$work\result.log" 2>&1
+"$ps" -NoProfile -ExecutionPolicy RemoteSigned -File "$work\scripts\test-source-real.ps1" -Standard < NUL > "$work\result.log" 2>&1
 >"$work\exit.txt" echo %errorlevel%
 "@
     Set-Content -LiteralPath "$work\basic.cmd" -Value $body -Encoding ascii
@@ -46,8 +46,10 @@ set RUNNER_ENVIRONMENT=github-hosted
 $principal = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Expected standard token.' }
 if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Expected Windows PowerShell.' }
+Write-Host 'Running stand-in tests...'
 & $ps -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\test-source-install.ps1"
 if ($LASTEXITCODE -ne 0) { throw 'Source installer stand-ins failed.' }
+Write-Host 'Installing initial NSIS package...'
 $setup = Start-Process -FilePath "$work\setup.exe" -ArgumentList '/S' -PassThru
 $null = $setup.Handle
 if (!$setup.WaitForExit(180000) -or $setup.ExitCode -ne 0) { throw 'Initial NSIS install failed.' }
@@ -65,6 +67,7 @@ $digest = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerIn
 $ctx = Get-InstallContext
 $ctx.Source = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
 $ctx.Params = New-InstallParams $ctx $package $digest
+Write-Host 'Running Invoke-InstallHelper...'
 Invoke-InstallHelper $ctx
 
 function Assert-SourceInstalled {
