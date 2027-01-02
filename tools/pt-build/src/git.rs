@@ -154,10 +154,18 @@ impl<'a> Git<'a> {
             .stderr(Stdio::null())
             .status()
             .map_err(|error| failure::spawn_error("git", &error))?;
-        if let Some(label) = failure::blocked_exit_code(status.code()) {
-            return Err(Failure::Blocked(format!("git: {label}")));
+        match status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            other => {
+                if let Some(label) = failure::blocked_exit_code(other) {
+                    return Err(Failure::Blocked(format!("git: {label}")));
+                }
+                Err(Failure::Refused(format!(
+                    "git merge-base --is-ancestor failed ({status})"
+                )))
+            }
         }
-        Ok(status.success())
     }
 
     /// Returns `true` when `ancestor` is strictly behind `descendant` (not equal).
@@ -173,8 +181,10 @@ impl<'a> Git<'a> {
         if target == installed {
             return Ok(Relation::Same);
         }
-        if self.resolve_commit(installed).is_err() {
-            return Ok(Relation::Unknown);
+        match self.resolve_commit(installed) {
+            Ok(_) => {}
+            Err(blocked @ Failure::Blocked(_)) => return Err(blocked),
+            Err(_) => return Ok(Relation::Unknown),
         }
         if self.is_ancestor(installed, target)? {
             Ok(Relation::Newer)
@@ -524,6 +534,35 @@ pub(crate) mod tests {
         assert!(!git.is_strict_ancestor(&second, &second).unwrap());
         assert!(!git.is_strict_ancestor(&second, &first).unwrap());
         assert!(!git.is_strict_ancestor(&side, &second).unwrap());
+
+        // A fatal merge-base error (exit 128 on an unknown object) must error, not report false.
+        let missing = "f".repeat(40);
+        assert!(matches!(
+            git.is_ancestor(&missing, &second),
+            Err(Failure::Refused(_))
+        ));
+        assert!(matches!(
+            git.is_strict_ancestor(&missing, &second),
+            Err(Failure::Refused(_))
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn relation_propagates_blocked_failure_from_git() {
+        let dir = TempDir::new("relation-blocked");
+        let fake_bin = dir.0.join("bin");
+        fs::create_dir_all(&fake_bin).unwrap();
+        fs::write(
+            fake_bin.join("git.cmd"),
+            "@echo off\r\necho error: could not execute process (os error 4551) 1>&2\r\nexit /b 101\r\n",
+        )
+        .unwrap();
+        let path_env = std::ffi::OsString::from(&fake_bin);
+        let tools = Tools::new_with_path_for_test(&path_env, &dir.0.join("cache"));
+        let git = Git::new(&tools, &dir.0);
+        let err = git.relation(&"a".repeat(40), &"b".repeat(40)).unwrap_err();
+        assert!(matches!(err, Failure::Blocked(_)), "{err}");
     }
 
     #[test]

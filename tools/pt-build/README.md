@@ -32,16 +32,6 @@ is strictly behind `dev`), and, when `--installed <full SHA>` is passed, `relati
 (`same`, `newer`, `older`, `diverged`, or `unknown`). Equivalent summary lines are printed on
 standard error.
 
-## Exit codes
-
-- `0`: success.
-- `1`: refusal or ordinary failure.
-- `2`: invalid command-line usage.
-- `4`: `AppData` virtualization probe failed or detected redirection (refuses before creating cache
-  directories or locks; ADR 0047 §5).
-- `5`: Windows blocked a program needed by `pt-build` or one of its children, such as a Cargo build
-  script or proc-macro (ADR 0046 §2). The message never suggests changing Smart App Control.
-
 ```powershell
 cargo run --locked --release -p pt-build -- compile --commit <full SHA> `
   --source-digest <digest> --recipe-digest <digest>
@@ -66,6 +56,16 @@ Cargo settings file that includes other files is refused.
 
 If a build fails, for example without a network, run `prepare` again. It gives the same digests while
 nothing changed, so the approval still holds.
+
+## Exit codes
+
+- `0`: success.
+- `1`: refusal or ordinary failure.
+- `2`: invalid command-line usage.
+- `4`: `AppData` virtualization probe failed or detected redirection (refuses before creating cache
+  directories or locks; ADR 0047 §5).
+- `5`: Windows blocked a program needed by `pt-build` or one of its children, such as a Cargo build
+  script or proc-macro (ADR 0046 §2). The message never suggests changing Smart App Control.
 
 ## Where it works
 

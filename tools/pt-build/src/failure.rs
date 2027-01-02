@@ -104,38 +104,115 @@ pub(crate) fn blocked_exit_code(code: Option<i32>) -> Option<&'static str> {
         .find_map(|(known, label)| (*known == code).then_some(*label))
 }
 
-/// Scans child output for structured OS error markers emitted when a nested process (such as a
-/// Cargo build script or proc-macro) is blocked by Windows.
+/// Scans child output line by line for structured OS error markers emitted when a nested process
+/// (such as a Cargo build script or proc-macro) is blocked by Windows.
+///
+/// Bare hex literals and source-code / compiler-snippet lines are ignored so ordinary diagnostics
+/// never trigger exit code `5`.
 pub(crate) fn blocked_in_text(text: &str) -> Option<String> {
-    let lower = text.to_ascii_lowercase();
+    for line in text.lines() {
+        if let Some(found) = blocked_in_line(line) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn blocked_in_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
     for (code, label) in BLOCKED_WIN32_CODES {
         let marker = format!("(os error {code})");
         if lower.contains(&marker) {
             return Some(format!("{label} ({code})"));
         }
     }
+    if looks_like_source_or_snippet(trimmed) {
+        return None;
+    }
     for (_, hex) in BLOCKED_HEX_CODES {
-        if contains_bounded_hex(&lower, hex) {
+        if contains_structured_hex(&lower, hex) {
             return Some((*hex).to_owned());
         }
     }
     None
 }
 
-fn contains_bounded_hex(haystack: &str, needle: &str) -> bool {
-    let bytes = haystack.as_bytes();
+fn looks_like_source_or_snippet(trimmed: &str) -> bool {
+    if trimmed.starts_with("//")
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with('*')
+        || trimmed.starts_with('|')
+        || trimmed.starts_with('+')
+        || trimmed.starts_with('-')
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("let ")
+        || trimmed.starts_with("const ")
+        || trimmed.starts_with("static ")
+        || trimmed.starts_with("pub ")
+        || trimmed.starts_with("fn ")
+        || trimmed.starts_with("return ")
+        || trimmed.starts_with("assert")
+        || trimmed.starts_with("--> ")
+        || trimmed.starts_with("warning:")
+    {
+        return true;
+    }
+    // Reject rustc/diagnostic source snippet gutters such as `12 | ...` or `   | ...`.
+    if let Some((before_pipe, _)) = trimmed.split_once('|')
+        && !before_pipe.is_empty()
+        && before_pipe.trim().bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return true;
+    }
+    false
+}
+
+fn contains_structured_hex(line: &str, needle: &str) -> bool {
+    let bytes = line.as_bytes();
     let mut start = 0;
-    while let Some(offset) = haystack[start..].find(needle) {
+    while let Some(offset) = line[start..].find(needle) {
         let index = start + offset;
         let end = index + needle.len();
         let before_ok = index == 0 || !bytes[index - 1].is_ascii_hexdigit();
         let after_ok = end == bytes.len() || !bytes[end].is_ascii_hexdigit();
-        if before_ok && after_ok {
+        if before_ok
+            && after_ok
+            && has_error_prefix(&line[..index])
+            && !line[end..].trim_start().starts_with(';')
+        {
             return true;
         }
         start = end;
     }
     false
+}
+
+fn has_error_prefix(before: &str) -> bool {
+    let trimmed = before.trim_end_matches(|ch: char| {
+        ch.is_ascii_whitespace() || matches!(ch, ':' | '=' | '(' | '[')
+    });
+    let word = trimmed
+        .rsplit(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .next()
+        .unwrap_or("");
+    matches!(
+        word,
+        "error"
+            | "failed"
+            | "status"
+            | "ntstatus"
+            | "hresult"
+            | "hr"
+            | "code"
+            | "win32"
+            | "returned"
+            | "exception"
+            | "violation"
+    )
 }
 
 /// Converts a failed process spawn/wait `io::Error` into `Failure::Blocked` or `Failure::Refused`.
@@ -200,7 +277,27 @@ mod tests {
             Some("0xc0000428".into())
         );
         assert_eq!(
+            blocked_in_text("NTSTATUS: 0xC0000428"),
+            Some("0xc0000428".into())
+        );
+        assert_eq!(
             blocked_in_text("hresult 0x800711C7"),
+            Some("0x800711c7".into())
+        );
+        assert_eq!(
+            blocked_in_text("Failed with HRESULT: 0x800711c7"),
+            Some("0x800711c7".into())
+        );
+        assert_eq!(
+            blocked_in_text("exit code: 0x800704ec"),
+            Some("0x800704ec".into())
+        );
+        assert_eq!(
+            blocked_in_text("Windows error (0x80070241)"),
+            Some("0x80070241".into())
+        );
+        assert_eq!(
+            blocked_in_text("failed (0x800711c7)"),
             Some("0x800711c7".into())
         );
         assert_eq!(
@@ -215,6 +312,16 @@ mod tests {
             "issue #1260 is fixed",
             "note: (os error 45510)",
             "digest 0xc00004280abc",
+            "digest 0xc0000428",
+            "0x800711c7",
+            "let x = 0x800711c7;",
+            "const ERR_POLICY: u32 = 0x800711c7;",
+            "// error 0x800711c7",
+            "/* status 0xc0000428 */",
+            "12 |     let x = 0x800711c7;",
+            "12 | // error 0x800711c7",
+            "warning: unused constant 0x800711c7",
+            "error: failed to compile foo with value 0x800711c7",
             "not found (os error 2)",
             "access denied (os error 5)",
         ] {

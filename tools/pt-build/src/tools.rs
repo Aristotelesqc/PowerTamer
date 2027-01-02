@@ -116,6 +116,11 @@ impl Tools {
         Ok(tools)
     }
 
+    #[cfg(test)]
+    pub(crate) fn new_with_path_for_test(path: &OsString, cache: &Path) -> Self {
+        Self::with_path(path, cache).expect("valid test PATH")
+    }
+
     fn with_path(path: &OsString, cache: &Path) -> Result<Self> {
         let entries = env::split_paths(path)
             .filter(|entry| entry.is_absolute() && !is_same_or_inside(entry, cache));
@@ -208,13 +213,28 @@ pub(crate) fn run(mut command: Command) -> BuildResult<()> {
         .map_err(|error| failure::spawn_error(&name, &error))?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let blocked: Mutex<Option<String>> = Mutex::new(None);
+    let blocked_stderr: Mutex<Option<String>> = Mutex::new(None);
+    let blocked_stdout: Mutex<Option<String>> = Mutex::new(None);
     fn forward<R: Read + Send>(stream: Option<R>, blocked: &Mutex<Option<String>>) {
+        const MAX_LINE_BYTES: usize = 2048;
         let Some(mut stream) = stream else {
             return;
         };
         let mut buffer = [0u8; 8192];
-        let mut tail = Vec::new();
+        let mut line = Vec::new();
+        let mut truncated = false;
+        let scan_line = |bytes: &[u8], truncated: bool| {
+            if truncated || bytes.is_empty() {
+                return;
+            }
+            let text = String::from_utf8_lossy(bytes);
+            if let Some(found) = failure::blocked_in_text(&text) {
+                let mut slot = blocked.lock().unwrap_or_else(|e| e.into_inner());
+                if slot.is_none() {
+                    *slot = Some(found);
+                }
+            }
+        };
         while let Ok(read) = stream.read(&mut buffer) {
             if read == 0 {
                 break;
@@ -225,24 +245,28 @@ pub(crate) fn run(mut command: Command) -> BuildResult<()> {
             let _ = out.flush();
             drop(out);
 
-            // Keep a small overlap so markers split across read boundaries are still detected.
-            tail.extend_from_slice(chunk);
-            let text = String::from_utf8_lossy(&tail);
-            if let Some(found) = failure::blocked_in_text(&text) {
-                let mut slot = blocked.lock().unwrap_or_else(|e| e.into_inner());
-                if slot.is_none() {
-                    *slot = Some(found);
+            // Scan complete lines only so comment prefixes and snippet gutters stay visible and
+            // markers split across read boundaries are still matched cleanly.
+            for &byte in chunk {
+                if byte == b'\n' {
+                    scan_line(&line, truncated);
+                    line.clear();
+                    truncated = false;
+                } else if !truncated {
+                    if line.len() < MAX_LINE_BYTES {
+                        line.push(byte);
+                    } else {
+                        line.clear();
+                        truncated = true;
+                    }
                 }
             }
-            if tail.len() > 256 {
-                let keep_from = tail.len() - 256;
-                tail.drain(..keep_from);
-            }
         }
+        scan_line(&line, truncated);
     }
     let status = std::thread::scope(|scope| {
-        let t_out = scope.spawn(|| forward(stdout, &blocked));
-        let t_err = scope.spawn(|| forward(stderr, &blocked));
+        let t_out = scope.spawn(|| forward(stdout, &blocked_stdout));
+        let t_err = scope.spawn(|| forward(stderr, &blocked_stderr));
         let status = child
             .wait()
             .map_err(|error| failure::spawn_error(&name, &error));
@@ -256,7 +280,15 @@ pub(crate) fn run(mut command: Command) -> BuildResult<()> {
     if let Some(label) = failure::blocked_exit_code(status.code()) {
         return Err(crate::Failure::Blocked(format!("{name}: {label}")));
     }
-    if let Some(label) = blocked.into_inner().unwrap_or_else(|e| e.into_inner()) {
+    let found = blocked_stderr
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .or_else(|| {
+            blocked_stdout
+                .into_inner()
+                .unwrap_or_else(|e| e.into_inner())
+        });
+    if let Some(label) = found {
         return Err(crate::Failure::Blocked(format!("{name}: {label}")));
     }
     Err(crate::Failure::Refused(format!("{name} failed ({status})")))
@@ -440,5 +472,30 @@ mod tests {
         let err = run(cmd).unwrap_err();
         assert!(matches!(err, Failure::Refused(_)), "{err}");
         assert_eq!(err.exit_code(), std::process::ExitCode::from(1));
+
+        // Bare hex literals and source/comment lines must not trigger exit code 5.
+        for noise in [
+            "echo 0x800711c7",
+            "echo let x = 0x800711c7;",
+            "echo // error 0x800711c7",
+            "echo 12 ^| let x = 0x800711c7;",
+        ] {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/d", "/c", &format!("{noise} & exit /b 1")]);
+            let err = run(cmd).unwrap_err();
+            assert!(matches!(err, Failure::Refused(_)), "{noise}: {err}");
+            assert_eq!(err.exit_code(), std::process::ExitCode::from(1), "{noise}");
+        }
+
+        // Structured HRESULT on stderr still triggers exit code 5.
+        let mut cmd = Command::new("cmd");
+        cmd.args([
+            "/d",
+            "/c",
+            "echo Failed with HRESULT: 0x800711c7 1>&2 & exit /b 1",
+        ]);
+        let err = run(cmd).unwrap_err();
+        assert!(matches!(err, Failure::Blocked(_)), "{err}");
+        assert_eq!(err.exit_code(), std::process::ExitCode::from(5));
     }
 }
