@@ -20,6 +20,8 @@ use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
 pub enum Error {
     Offline,
     Peer,
+    /// Same session and user, `powertamer.exe`, in a different folder than expected.
+    PeerOtherFolder,
     Version,
     Timeout(&'static str),
     LostAfterExit,
@@ -105,7 +107,10 @@ pub fn run(
         };
         // Pin before verifying the image and before any command can cause the server to exit.
         let process = call.quit.then(|| pin_server(&client, peer)).transpose()?;
-        pipe::verify_peer(&client, peer).map_err(|_| Error::Peer)?;
+        pipe::verify_peer_detailed(&client, peer).map_err(|err| match err {
+            pipe::PeerError::OtherFolder(_) => Error::PeerOtherFolder,
+            pipe::PeerError::Other(_) => Error::Peer,
+        })?;
 
         let hello = Hello {
             kind: HelloType::Hello,
@@ -230,6 +235,11 @@ mod tests {
         let mut server = pipe::listen(&name, true).unwrap();
         println!("fixture-ready");
         server.connect().await.unwrap();
+        if case == "other-folder" {
+            // Foreign-folder core must never receive Hello from the client.
+            assert!(matches!(receive(&mut server).await, Err(FrameError::Io(_))));
+            return;
+        }
         let hello = receive(&mut server).await.unwrap();
         assert_eq!(hello["client_name"], "pwrtmr");
         assert_eq!(hello["client_version"], identity("pwrtmr"));
@@ -376,5 +386,56 @@ mod tests {
         }
         std::fs::remove_file(renamed).unwrap();
         std::fs::remove_dir(folder).unwrap();
+    }
+
+    #[test]
+    fn distinguishes_other_folder_core_from_other_peer_failures() {
+        use std::io::{BufRead, BufReader, Read};
+        use std::process::{Command, Stdio};
+        let image = std::env::current_exe().unwrap();
+        let dir_a = std::env::temp_dir().join(pipe::new_instance_id().unwrap());
+        let dir_b = std::env::temp_dir().join(pipe::new_instance_id().unwrap());
+        std::fs::create_dir(&dir_a).unwrap();
+        std::fs::create_dir(&dir_b).unwrap();
+        let core_a = dir_a.join("powertamer.exe");
+        let core_b = dir_b.join("powertamer.exe");
+        std::fs::copy(&image, &core_a).unwrap();
+        std::fs::copy(&image, &core_b).unwrap();
+
+        let tag = pipe::new_instance_id().unwrap().replace('-', "");
+        let mut child = Command::new(&core_a)
+            .args([
+                "--exact",
+                "transport::tests::isolated_session",
+                "--nocapture",
+            ])
+            .env("PWRTMR_TEST_CASE", "other-folder")
+            .env("PWRTMR_TEST_TAG", &tag)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        assert!(
+            output
+                .by_ref()
+                .lines()
+                .any(|line| line.unwrap().contains("fixture-ready"))
+        );
+        // Connecting when expecting `core_b` sees same-user, same-session `powertamer.exe` in
+        // another folder and returns `PeerOtherFolder` without sending Hello.
+        let reply = run(
+            &core_b,
+            &target(&tag),
+            &Call {
+                request: None,
+                quit: false,
+                no_wait: false,
+            },
+            Duration::from_secs(5),
+        );
+        assert_eq!(reply, Err(Error::PeerOtherFolder));
+        assert!(child.wait().unwrap().success());
+        let _ = std::fs::remove_dir_all(dir_a);
+        let _ = std::fs::remove_dir_all(dir_b);
     }
 }

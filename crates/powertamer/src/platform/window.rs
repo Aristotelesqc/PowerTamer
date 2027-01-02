@@ -68,7 +68,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::GUID;
 
-const WINDOW_CLASS_NAME: &str = "PowerTamerCoreWindow";
+pub(crate) const WINDOW_CLASS_NAME: &str = "PowerTamerCoreWindow";
 const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
 
 // Give a responsive scheduler a chance to supply fresh state before showing the menu.
