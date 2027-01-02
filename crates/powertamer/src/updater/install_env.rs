@@ -254,6 +254,9 @@ pub(crate) fn other_session_active(install_dir: &Path) -> bool {
 }
 
 #[cfg(windows)]
+pub(super) use win32::session_core_image;
+
+#[cfg(windows)]
 mod win32 {
     use super::{is_program_basename, path_is_inside};
     use std::ffi::OsString;
@@ -506,6 +509,32 @@ mod win32 {
         // SAFETY: `buf` was populated by GetTokenInformation(TokenUser) and is pointer-aligned.
         let user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
         user.User.Sid
+    }
+
+    /// The class name alone does not identify our own session's core. The caller pins the
+    /// process through both the PID checks and this inspection.
+    pub(crate) fn session_core_image(
+        process: &std::os::windows::io::OwnedHandle,
+        pid: u32,
+    ) -> io::Result<PathBuf> {
+        use std::os::windows::io::AsRawHandle;
+        let current = powertamer_contracts::windows_pipe::session_id()
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let mut session = 0;
+        // SAFETY: The process is pinned and session points to writable storage.
+        if unsafe { ProcessIdToSessionId(pid, &mut session) } == 0 || session != current {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let error = |code: u32| io::Error::from_raw_os_error(code as i32);
+        let owner = token_user_sid(process.as_raw_handle()).map_err(error)?;
+        // SAFETY: The pseudo-handle is valid for this process.
+        let user = token_user_sid(unsafe { GetCurrentProcess() }).map_err(error)?;
+        // SAFETY: Both SID buffers remain live through comparison.
+        if unsafe { EqualSid(sid_ptr(&owner), sid_ptr(&user)) } == 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let image = process_image_path(process.as_raw_handle()).map_err(error)?;
+        final_path(&image)
     }
 
     fn process_image_path(process: HANDLE) -> Result<PathBuf, u32> {

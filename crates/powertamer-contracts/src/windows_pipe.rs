@@ -267,6 +267,23 @@ pub fn peer_process_id(pipe: &impl AsRawHandle, peer: Peer<'_>) -> io::Result<u3
     Ok(pid)
 }
 
+/// Failure returned by [`verify_peer_detailed`].
+#[derive(Debug)]
+pub enum PeerError {
+    /// Same session and account SID, basename `powertamer.exe`, different canonical path.
+    OtherFolder(io::Error),
+    /// Any other session, account, image, or OS query failure.
+    Other(io::Error),
+}
+
+impl PeerError {
+    pub fn into_io_error(self) -> io::Error {
+        match self {
+            Self::OtherFolder(err) | Self::Other(err) => err,
+        }
+    }
+}
+
 /// Check the account and session of a peer on the ordinary PowerTamer pipe.
 ///
 /// The DACL and session check isolate other accounts and sessions. A basename
@@ -277,6 +294,12 @@ pub fn peer_process_id(pipe: &impl AsRawHandle, peer: Peer<'_>) -> io::Result<u3
 /// writable portable installation. Never reuse this check for the elevated
 /// helper (#47).
 pub fn verify_peer(pipe: &impl AsRawHandle, peer: Peer<'_>) -> io::Result<()> {
+    verify_peer_detailed(pipe, peer).map_err(PeerError::into_io_error)
+}
+
+/// Like [`verify_peer`], distinguishing a same-session, same-user `powertamer.exe`
+/// located in another folder from other verification failures.
+pub fn verify_peer_detailed(pipe: &impl AsRawHandle, peer: Peer<'_>) -> Result<(), PeerError> {
     let pipe = pipe.as_raw_handle();
     let mut pid = 0;
     let mut client_session = 0;
@@ -286,15 +309,16 @@ pub fn verify_peer(pipe: &impl AsRawHandle, peer: Peer<'_>) -> io::Result<()> {
         check(match peer {
             Peer::Client => GetNamedPipeClientProcessId(pipe, &mut pid),
             Peer::Server { .. } => GetNamedPipeServerProcessId(pipe, &mut pid),
-        })?;
-        check(GetNamedPipeClientSessionId(pipe, &mut client_session))?;
-        check(GetNamedPipeServerSessionId(pipe, &mut server_session))?;
+        })
+        .map_err(PeerError::Other)?;
+        check(GetNamedPipeClientSessionId(pipe, &mut client_session)).map_err(PeerError::Other)?;
+        check(GetNamedPipeServerSessionId(pipe, &mut server_session)).map_err(PeerError::Other)?;
     }
-    verify_session(client_session, server_session)?;
+    verify_session(client_session, server_session).map_err(PeerError::Other)?;
     // SAFETY: pid was obtained from the connected pipe. OpenProcess returns an owned handle.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
-        return Err(io::Error::last_os_error());
+        return Err(PeerError::Other(io::Error::last_os_error()));
     }
     // SAFETY: OpenProcess succeeded and the handle has not been transferred elsewhere.
     let process = unsafe { OwnedHandle::from_raw_handle(process) };
@@ -303,22 +327,23 @@ pub fn verify_peer(pipe: &impl AsRawHandle, peer: Peer<'_>) -> io::Result<()> {
     // SAFETY: image has room for len UTF-16 units; process is open for query.
     check(unsafe {
         QueryFullProcessImageNameW(process.as_raw_handle(), 0, image.as_mut_ptr(), &mut len)
-    })?;
+    })
+    .map_err(PeerError::Other)?;
     let image = std::ffi::OsString::from_wide(&image[..len as usize]);
     match TokenUserBuffer::read(process.as_raw_handle()) {
         Ok(peer) => {
-            let user = TokenUserBuffer::current()?;
+            let user = TokenUserBuffer::current().map_err(PeerError::Other)?;
             // SAFETY: Both token buffers own valid SIDs for the duration of the call.
-            unsafe { verify_user(peer.sid(), user.sid()) }?;
+            unsafe { verify_user(peer.sid(), user.sid()) }.map_err(PeerError::Other)?;
         }
         // An elevated same-user process may deny token query. The DACL,
         // session checks and accessible process image still apply.
         Err(error)
             if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
                 && matches!(peer, Peer::Client) => {}
-        Err(error) => return Err(error),
+        Err(error) => return Err(PeerError::Other(error)),
     }
-    verify_image(Path::new(&image), peer, Path::canonicalize)
+    verify_image_detailed(Path::new(&image), peer, Path::canonicalize)
 }
 
 fn verify_session(client: u32, server: u32) -> io::Result<()> {
@@ -335,19 +360,34 @@ unsafe fn verify_user(peer: *mut c_void, current: *mut c_void) -> io::Result<()>
         .ok_or_else(|| io::ErrorKind::PermissionDenied.into())
 }
 
+#[cfg(test)]
 fn verify_image(
     image: &Path,
     peer: Peer<'_>,
     canonicalize: impl Fn(&Path) -> io::Result<PathBuf>,
 ) -> io::Result<()> {
+    verify_image_detailed(image, peer, canonicalize).map_err(PeerError::into_io_error)
+}
+
+fn verify_image_detailed(
+    image: &Path,
+    peer: Peer<'_>,
+    canonicalize: impl Fn(&Path) -> io::Result<PathBuf>,
+) -> Result<(), PeerError> {
     let Some(basename) = image.file_name() else {
-        return Err(io::ErrorKind::PermissionDenied.into());
+        return Err(PeerError::Other(io::ErrorKind::PermissionDenied.into()));
     };
-    if let Peer::Server { expected_image } = peer
-        && (!basename.eq_ignore_ascii_case("powertamer.exe")
-            || canonicalize(image)? != canonicalize(expected_image)?)
-    {
-        return Err(io::ErrorKind::PermissionDenied.into());
+    if let Peer::Server { expected_image } = peer {
+        if !basename.eq_ignore_ascii_case("powertamer.exe") {
+            return Err(PeerError::Other(io::ErrorKind::PermissionDenied.into()));
+        }
+        let actual = canonicalize(image).map_err(PeerError::Other)?;
+        let expected = canonicalize(expected_image).map_err(PeerError::Other)?;
+        if actual != expected {
+            return Err(PeerError::OtherFolder(
+                io::ErrorKind::PermissionDenied.into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -513,6 +553,20 @@ mod tests {
                 .kind(),
             io::ErrorKind::PermissionDenied
         );
+        assert!(matches!(
+            verify_image_detailed(Path::new(r"other\powertamer.exe"), peer, normalized),
+            Err(PeerError::OtherFolder(_))
+        ));
+        assert!(matches!(
+            verify_image_detailed(Path::new(r"other\impostor.exe"), peer, normalized),
+            Err(PeerError::Other(_))
+        ));
+        assert!(matches!(
+            verify_image_detailed(Path::new(r"other\powertamer.exe"), peer, |_| Err(
+                io::ErrorKind::NotFound.into()
+            )),
+            Err(PeerError::Other(_))
+        ));
     }
 
     #[test]

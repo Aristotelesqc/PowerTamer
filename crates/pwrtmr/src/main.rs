@@ -94,21 +94,10 @@ fn online(options: Options) -> Output {
     let pipe = |timeout| transport::run(&core, &target, &call, timeout);
     let not_running = || Output(10, json!({"status":"not_running"}));
     if options.command == Command::Version {
-        return match pipe(options.timeout) {
-            Ok((welcome, _)) => text(format!(
-                "{}\n{}",
-                version("pwrtmr"),
-                welcome["core_version"]
-                    .as_str()
-                    .unwrap()
-                    .split('@')
-                    .next()
-                    .unwrap()
-            )),
-            Err(Error::Offline) if matches!(target, PipeTarget::Mock(..)) => not_running(),
-            Err(Error::Offline) => text(version("pwrtmr")),
-            Err(error) => transport_error(error),
-        };
+        return version_from_pipe(
+            matches!(target, PipeTarget::Mock(..)),
+            pipe(options.timeout),
+        );
     }
     let mut launched = None;
     let answer = if matches!(target, PipeTarget::Mock(..)) {
@@ -119,6 +108,10 @@ fn online(options: Options) -> Output {
                 Error::Offline => not_running(),
                 error => transport_error(error),
             })
+    } else if options.command == Command::Status {
+        status_from_pipe(options.timeout, pipe, |budget| {
+            offline::status(&core, budget)
+        })
     } else {
         offline::dispatch(
             options.timeout,
@@ -187,6 +180,55 @@ fn online(options: Options) -> Output {
 }
 
 #[cfg(windows)]
+fn version_from_pipe(is_mock: bool, outcome: Result<(Value, Value), transport::Error>) -> Output {
+    use transport::Error;
+    match outcome {
+        Ok((welcome, _)) => text(format!(
+            "{}\n{}",
+            version("pwrtmr"),
+            welcome["core_version"]
+                .as_str()
+                .unwrap()
+                .split('@')
+                .next()
+                .unwrap()
+        )),
+        Err(Error::Offline) if is_mock => Output(10, json!({"status":"not_running"})),
+        Err(Error::Offline) => text(version("pwrtmr")),
+        Err(Error::PeerOtherFolder) if !is_mock => text(version("pwrtmr")),
+        Err(error) => transport_error(error),
+    }
+}
+
+#[cfg(windows)]
+fn status_from_pipe(
+    timeout: std::time::Duration,
+    mut pipe: impl FnMut(std::time::Duration) -> Result<(Value, Value), transport::Error>,
+    offline: impl FnOnce(std::time::Duration) -> Result<bool, Output>,
+) -> Result<Value, Output> {
+    use transport::Error;
+    let until = std::time::Instant::now() + timeout;
+    let remaining = || until.saturating_duration_since(std::time::Instant::now());
+    match pipe(remaining()) {
+        Ok((_, frame)) => Ok(frame),
+        Err(Error::Offline | Error::PeerOtherFolder) => {
+            let left = remaining();
+            if left.is_zero() {
+                return Err(transport_error(Error::Timeout("connecting")));
+            }
+            Err(match offline(left) {
+                Err(output) => output,
+                Ok(running) => Output(
+                    0,
+                    json!({"status":"ok","result":{"running":running,"source":"saved"}}),
+                ),
+            })
+        }
+        Err(error) => Err(transport_error(error)),
+    }
+}
+
+#[cfg(windows)]
 fn transport_error(error: transport::Error) -> Output {
     use transport::Error;
     match error {
@@ -198,7 +240,7 @@ fn transport_error(error: transport::Error) -> Output {
         ),
         Error::Unanswered => failure("degraded", &json!({"write_outcome":"uncertain"})),
         Error::JobNoBreakaway => failure("job_no_breakaway", &Value::Null),
-        Error::Peer => failure("peer_check_failed", &Value::Null),
+        Error::Peer | Error::PeerOtherFolder => failure("peer_check_failed", &Value::Null),
         Error::Version => failure("version_mismatch", &Value::Null),
         Error::Failed => failure("os_error", &Value::Null),
     }
@@ -289,5 +331,58 @@ mod tests {
             }
             assert!(!help.contains("--installer-stop"));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn foreign_folder_core_reports_installed_identity_only_for_real_version_and_status() {
+        use super::{
+            status_from_pipe, transport::Error, transport_error, version, version_from_pipe,
+        };
+        use std::time::Duration;
+
+        // Real `--version` with a foreign-folder core prints only pwrtmr's own version.
+        let real_ver = version_from_pipe(false, Err(Error::PeerOtherFolder));
+        assert_eq!(real_ver.0, 0);
+        assert_eq!(real_ver.1["result"]["text"], version("pwrtmr"));
+
+        // Mock `--version` and any non-folder peer failure still return peer_check_failed (13).
+        let mock_ver = version_from_pipe(true, Err(Error::PeerOtherFolder));
+        assert_eq!(mock_ver.0, 13);
+        assert_eq!(mock_ver.1["reason"], "peer_check_failed");
+        let bad_peer_ver = version_from_pipe(false, Err(Error::Peer));
+        assert_eq!(bad_peer_ver.0, 13);
+        assert_eq!(bad_peer_ver.1["reason"], "peer_check_failed");
+
+        // Real `status` with a foreign-folder core falls back to the local standalone check.
+        let mut asked = false;
+        let out = status_from_pipe(
+            Duration::from_secs(5),
+            |_| Err(Error::PeerOtherFolder),
+            |_| {
+                asked = true;
+                Ok(true)
+            },
+        )
+        .unwrap_err();
+        assert!(asked);
+        assert_eq!(out.0, 0);
+        assert_eq!(out.1["result"]["running"], true);
+        assert_eq!(out.1["result"]["source"], "saved");
+
+        // Other peer failures never fall back.
+        let out = status_from_pipe(
+            Duration::from_secs(5),
+            |_| Err(Error::Peer),
+            |_| panic!("must not fall back on non-folder peer failure"),
+        )
+        .unwrap_err();
+        assert_eq!(out.0, 13);
+        assert_eq!(out.1["reason"], "peer_check_failed");
+
+        // Other live commands still map PeerOtherFolder to peer_check_failed (13).
+        let other_cmd = transport_error(Error::PeerOtherFolder);
+        assert_eq!(other_cmd.0, 13);
+        assert_eq!(other_cmd.1["reason"], "peer_check_failed");
     }
 }

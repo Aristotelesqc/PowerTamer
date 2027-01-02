@@ -66,6 +66,7 @@ fn exit_code(error: &RpcError) -> u8 {
         | (ErrorCode::ActionUnavailable, Some("unknown_action")) => 11,
         (ErrorCode::ActionUnavailable, Some("requires_core" | "core_not_answering")) => 10,
         (ErrorCode::ActionUnavailable, _) => 5,
+        (ErrorCode::Timeout, _) => 12,
         _ => 1,
     }
 }
@@ -78,9 +79,11 @@ enum DispatchLock {
 
 fn lock_mode_for(method: &str) -> Option<DispatchLock> {
     match method {
-        "core.status" | "section.get" | "section.action" | "updates.source_install_precheck" => {
-            Some(DispatchLock::Shared)
-        }
+        "core.status"
+        | "core.close_window"
+        | "section.get"
+        | "section.action"
+        | "updates.source_install_precheck" => Some(DispatchLock::Shared),
         "updates.source_install_swap" => Some(DispatchLock::ExclusiveSwap),
         _ => None,
     }
@@ -98,6 +101,7 @@ fn answer(
     acquire_swap_locks: impl FnOnce() -> Result<ExclusiveSwapLease, SwapLockError>,
     saved: impl FnOnce(&Value) -> Result<Value, RpcError>,
     running: impl FnOnce() -> Result<bool, u32>,
+    close_window: impl FnOnce() -> Result<Value, RpcError>,
     precheck: impl FnOnce(&Value) -> Result<Value, RpcError>,
     swap: impl FnOnce(&Value, ExclusiveSwapLease) -> Result<Value, RpcError>,
 ) -> (u8, Response) {
@@ -165,9 +169,10 @@ fn answer(
                 Err(LockError::Io { .. }) => return error(1, ErrorCode::InternalError),
             };
             match request.method.as_str() {
-                "core.status" if request.params != json!({}) => {
+                "core.status" | "core.close_window" if request.params != json!({}) => {
                     Err(RpcError::new(ErrorCode::InvalidParams))
                 }
+                "core.close_window" => close_window(),
                 "core.status" => running()
                     .map(|running| json!({"running":running,"source":"saved"}))
                     .map_err(|_| RpcError::new(ErrorCode::InternalError)),
@@ -259,6 +264,7 @@ fn serve() -> Result<u8, u8> {
             },
             saved,
             crate::singleton::is_running,
+            crate::updater::readiness::close_window,
             |params| match data_dir.as_deref() {
                 Some(dir) => crate::updater::detached_source::handle_precheck(dir, params),
                 None => Err(crate::updater::detached_source::unavailable(
@@ -338,6 +344,7 @@ mod tests {
                 || panic!("unexpected exclusive swap lock"),
                 |_| panic!("unexpected read"),
                 || state,
+                || panic!("unexpected close_window"),
                 |_| panic!("unexpected precheck"),
                 |_, _| panic!("unexpected swap"),
             );
@@ -369,6 +376,7 @@ mod tests {
                 || panic!("unexpected exclusive swap lock"),
                 |params| crate::pipe::real::saved_section(dir, params),
                 || panic!("unexpected singleton probe"),
+                || panic!("unexpected close_window"),
                 |_| panic!("unexpected precheck"),
                 |_, _| panic!("unexpected swap"),
             )
@@ -403,6 +411,7 @@ mod tests {
                 || panic!("unexpected exclusive swap lock"),
                 |_| panic!("unexpected read"),
                 || Ok(running),
+                || panic!("unexpected close_window"),
                 |_| panic!("unexpected precheck"),
                 |_, _| panic!("unexpected swap"),
             );
@@ -431,6 +440,7 @@ mod tests {
                 || panic!("unexpected exclusive swap lock"),
                 |_| panic!("unexpected read"),
                 || panic!("unexpected singleton probe"),
+                || panic!("unexpected close_window"),
                 |_| panic!("unexpected precheck"),
                 |_, _| panic!("unexpected swap"),
             )
@@ -475,6 +485,7 @@ mod tests {
             || panic!("precheck must never take exclusive swap locks"),
             |_| panic!("unexpected read"),
             || panic!("unexpected singleton probe"),
+            || panic!("unexpected close_window"),
             |_| Ok(json!({"source_install_version": 1})),
             |_, _| panic!("unexpected swap"),
         );
@@ -503,6 +514,7 @@ mod tests {
             },
             |_| panic!("unexpected read"),
             || panic!("unexpected singleton probe"),
+            || panic!("unexpected close_window"),
             |_| panic!("unexpected precheck"),
             |_, _locks| Ok(json!({"status": "handed_off"})),
         );
@@ -523,6 +535,7 @@ mod tests {
                 || Err(lock_err),
                 |_| panic!("unexpected read"),
                 || panic!("unexpected singleton probe"),
+                || panic!("unexpected close_window"),
                 |_| panic!("unexpected precheck"),
                 |_, _| panic!("unexpected swap"),
             );
@@ -579,6 +592,7 @@ mod tests {
                     || panic!("swap locks must not be acquired when virtualization probe fails"),
                     |_| panic!("unexpected read"),
                     || panic!("unexpected singleton probe"),
+                    || panic!("unexpected close_window"),
                     |_| panic!("unexpected precheck"),
                     |_, _| panic!("unexpected swap"),
                 );
@@ -596,6 +610,88 @@ mod tests {
                 assert!(!data_dir.join("updates").join("update.lock").exists());
                 assert!(!data_dir.exists());
             }
+        }
+    }
+
+    #[test]
+    fn core_close_window_checks_params_lock_and_maps_exit_codes() {
+        let id = identity();
+        let req = |params: Value| {
+            json!({
+                "envelope": "request",
+                "id": "cw1",
+                "correlation_id": "ccw1",
+                "method": "core.close_window",
+                "params": params
+            })
+            .to_string()
+        };
+
+        // Non-empty params rejected with exit 11 before invoking close_window.
+        let (code, _) = answer(
+            req(json!({"pid": 123})).as_bytes(),
+            Some(&id),
+            || panic!("unexpected virt probe"),
+            fake_shared,
+            || panic!("unexpected exclusive swap lock"),
+            |_| panic!("unexpected read"),
+            || panic!("unexpected singleton probe"),
+            || panic!("unexpected close_window"),
+            |_| panic!("unexpected precheck"),
+            |_, _| panic!("unexpected swap"),
+        );
+        assert_eq!(code, 11);
+
+        // Held update.lock returns exit 5.
+        let (code, reply) = answer(
+            req(json!({})).as_bytes(),
+            Some(&id),
+            || panic!("unexpected virt probe"),
+            || Err(LockError::Held),
+            || panic!("unexpected exclusive swap lock"),
+            |_| panic!("unexpected read"),
+            || panic!("unexpected singleton probe"),
+            || panic!("unexpected close_window"),
+            |_| panic!("unexpected precheck"),
+            |_, _| panic!("unexpected swap"),
+        );
+        assert_eq!(code, 5);
+        assert_eq!(
+            reply.error.unwrap().details.unwrap()["unavailable_reason"],
+            "update_in_progress"
+        );
+
+        // Expected outcomes map cleanly to 0, 5 and 12.
+        for (outcome, expected_code) in [
+            (Ok(json!({"closed": true})), 0),
+            (
+                Err(crate::updater::detached_source::unavailable(
+                    "core_outside_install_folder",
+                    None,
+                )),
+                5,
+            ),
+            (
+                Err(RpcError::with_details(
+                    ErrorCode::Timeout,
+                    json!({"stage": "exiting"}),
+                )),
+                12,
+            ),
+        ] {
+            let (code, _) = answer(
+                req(json!({})).as_bytes(),
+                Some(&id),
+                || panic!("unexpected virt probe"),
+                fake_shared,
+                || panic!("unexpected exclusive swap lock"),
+                |_| panic!("unexpected read"),
+                || panic!("unexpected singleton probe"),
+                || outcome,
+                |_| panic!("unexpected precheck"),
+                |_, _| panic!("unexpected swap"),
+            );
+            assert_eq!(code, expected_code);
         }
     }
 }
